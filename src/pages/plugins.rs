@@ -9,6 +9,7 @@ use crate::{
     components::icons::Icon,
     components::import_source::{ImportSource, ImportSourceDialog},
     components::ui::button::{Button, ButtonSize, ButtonVariant},
+    components::workflow_transfer::export_json_data_url,
     pages::shared::{ErrorPanel, LoadingPanel, Shell},
 };
 
@@ -413,11 +414,16 @@ pub(crate) fn PluginDetailPage(plugin_id: String) -> Element {
                 Link { class: "button button-quiet", to: crate::Route::Plugins {}, "Back to plugins" }
             },
             match loaded {
-                Some(Ok(plugin)) => rsx! {
+                Some(Ok(plugin)) => {
+                    let package = serde_json::json!({"manifest": plugin.manifest, "files": plugin.files});
+                    let export_url = export_json_data_url(&package);
+                    let export_name = format!("{}.plugin.json", plugin.uid.replace('.', "-"));
+                    rsx! {
                     section { class: "plugins-main panel plugin-detail-page",
                         div { class: "plugins-heading",
                             div { span { class: "data-eyebrow", "PLUGIN / {plugin.uid}" } h2 { "{plugin.name}" } p { "Version {plugin.version}" } if let Some(description) = plugin.description.as_ref() { p { "{description}" } } }
                             div { class: "plugins-actions",
+                                a { class: "button button-primary", href: "{export_url}", download: "{export_name}", "Export plugin" }
                                 button { class: "button button-quiet", r#type: "button", disabled: plugin.manifest["builtin"] == true, onclick: move |_| { versioning.set(true); error.set(None); }, "New version" }
                                 button { class: "button button-ghost", r#type: "button", disabled: (plugin.manifest["builtin"] == true) || busy(), title: if plugin.manifest["builtin"] == true { "Built-in plugins stay enabled" } else { "" }, onclick: { let uid = plugin.uid.clone(); let enabled = !plugin.enabled; move |_| {
                                     let uid = uid.clone();
@@ -488,6 +494,7 @@ pub(crate) fn PluginDetailPage(plugin_id: String) -> Element {
                                 on_saved: move |_| { versioning.set(false); plugin_result.restart(); }
                             }
                         }
+                    }
                     }
                 },
                 Some(Err(message)) => rsx! { ErrorPanel { message } },

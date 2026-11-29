@@ -506,6 +506,9 @@
   .text-warning-foreground {
     color: var(--warning-foreground);
   }
+  .lowercase {
+    text-transform: lowercase;
+  }
   .decoration-primary {
     text-decoration-color: var(--primary);
   }

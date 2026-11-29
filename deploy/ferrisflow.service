@@ -1,0 +1,18 @@
+[Unit]
+Description=Ferrisflow fullstack workflow service
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/ferrisflow
+WorkingDirectory=%h/.local/share/ferrisflow
+Environment=IP=127.0.0.1
+Environment=PORT=8080
+Environment=DATABASE_URL=sqlite://%h/.local/share/ferrisflow/ferris-workflow.db?mode=rwc
+Environment=DIOXUS_PUBLIC_PATH=%h/.local/share/ferrisflow/public
+EnvironmentFile=-%h/.config/ferrisflow/ferrisflow.env
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=default.target
