@@ -43,6 +43,11 @@ pub fn export_data_url(json: &str) -> String {
     encode_data_url("application/json", json)
 }
 
+pub fn export_json_data_url(value: &Value) -> String {
+    let json = serde_json::to_string_pretty(value).unwrap_or_else(|_| "{}".to_owned());
+    export_data_url(&json)
+}
+
 pub fn export_yaml_data_url(json: &str) -> String {
     let yaml = serde_json::from_str::<Value>(json)
         .ok()

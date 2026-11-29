@@ -8,6 +8,7 @@ use crate::components::data_table::{DataTable, DataTableCell, DataTableRow};
 use crate::{
     Route,
     components::workflow_run::WorkflowRunDialog,
+    components::workflow_transfer::export_json_data_url,
     pages::{
         api::list_workflows,
         models::Workflow,
@@ -106,6 +107,8 @@ pub(crate) fn NovelViewer(id: String) -> Element {
             let first = chapters.iter().min_by_key(|chapter| chapter["number"].as_i64().or_else(|| chapter["number"].as_f64().map(|n| n as i64)).unwrap_or(0)).cloned();
             let latest_date = latest.as_ref().and_then(|chapter| chapter["downloaded_at"].as_str()).unwrap_or("").to_owned();
             let sort_label = if newest_first() { "Latest" } else { "Oldest" };
+            let export_name = format!("{}.novel.json", safe_download_name(&title));
+            let export_url = export_json_data_url(&serde_json::json!({"format":"ferrisflow.novel-export","version":1,"novel":novel,"chapters":chapters}));
             rsx! {
                 main { class: "novel-reader-page",
                     section { class: "novel-reader-hero",
@@ -126,6 +129,7 @@ pub(crate) fn NovelViewer(id: String) -> Element {
                                 }
                                 if !synopsis.trim().is_empty() { p { class: "novel-reader-synopsis", "{synopsis}" } }
                                 div { class: "novel-reader-actions",
+                                    a { class: "novel-reader-button", href: "{export_url}", download: "{export_name}", "Export data" }
                                     if let Some(first_chapter) = first {
                                         button { class: "novel-reader-button novel-reader-button--primary", r#type: "button", onclick: move |_| reading.set(Some(first_chapter.clone())), "Start Reading" }
                                     }
@@ -187,6 +191,11 @@ fn relative_date(value: &str) -> String {
     value.split('T').next().unwrap_or(value).to_owned()
 }
 
+fn safe_download_name(value: &str) -> String {
+    let name = value.chars().map(|character| if character.is_ascii_alphanumeric() || matches!(character, '-' | '_') { character } else { '-' }).collect::<String>();
+    name.trim_matches('-').to_lowercase()
+}
+
 #[component]
 pub(crate) fn ContentTypeViewer(id: String) -> Element {
     let uid = id.clone();
@@ -195,6 +204,23 @@ pub(crate) fn ContentTypeViewer(id: String) -> Element {
         Some(Ok(content_type)) => {
             let title = content_type["display_name"].as_str().unwrap_or(&id).to_owned();
             let fields = content_type["schema"]["fields"].as_array().cloned().unwrap_or_default();
+            let package = serde_json::json!({
+                "manifest": {
+                    "schemaVersion": 1,
+                    "id": format!("export.{}", safe_download_name(&id)),
+                    "name": title,
+                    "version": "1.0.0",
+                    "description": format!("Content type definition for {title}."),
+                    "database": { "contentTypes": [content_type] },
+                    "workflows": [],
+                    "menuItems": [],
+                    "views": [],
+                    "pages": []
+                },
+                "files": {}
+            });
+            let export_url = export_json_data_url(&package);
+            let export_name = format!("{}.plugin.json", safe_download_name(&id));
             rsx! {
                 Shell { active: "datatables", header: "Content type", intro: "Content type definition", actions: rsx! {},
                     section { class: "panel content-type-viewer",
@@ -204,6 +230,7 @@ pub(crate) fn ContentTypeViewer(id: String) -> Element {
                                 h2 { "{title}" }
                             }
                             Link { class: "button button-quiet", to: Route::DataTables {}, "Back to data tables" }
+                            a { class: "button button-primary", href: "{export_url}", download: "{export_name}", "Export type plugin" }
                         }
                         div { class: "content-type-viewer__fields",
                             for field in fields.iter() {
@@ -708,7 +735,7 @@ fn PluginDataTableView(
     };
     rsx! {
         if embedded { {content} } else {
-            Shell { active: "plugins", header: "Plugin data table", intro: "Plugin-provided data table", actions: rsx! {}, {content} }
+            Shell { active: "plugins", header: "", intro: "", actions: rsx! {}, {content} }
         }
         if let Some((workflow_id, _label)) = selected() {
             WorkflowRunDialog { workflows: workflows.clone(), selected_workflow: Some(workflow_id), initial_input: initial_input(), on_close: move |_| selected.set(None), on_complete: move |_| { rows.restart(); } }
