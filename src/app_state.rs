@@ -17,13 +17,19 @@ impl AppState {
             use migration::MigratorTrait;
             migration::Migrator::up(&db, None).await.expect("seaorm migrations failed");
         }
-        if let Some(password) = ensure_admin_password(&db).await {
-            tracing::warn!(
-                admin_password = %password,
-                "Generated the initial admin password. Save it securely; it is stored in app config."
+        if crate::auth::internal_auth_enabled() {
+            if let Some(password) = ensure_admin_password(&db).await {
+                tracing::warn!(
+                    admin_password = %password,
+                    "Generated the initial admin password. Save it securely; it is stored in app config."
+                );
+            }
+            ensure_admin_user(&db).await;
+        } else {
+            tracing::info!(
+                "OIDC is enabled; built-in password sign-in and user administration are disabled"
             );
         }
-        ensure_admin_user(&db).await;
         // Built-in packages use the same resource lifecycle as imported packages.
         for package in [include_str!("../plugins/ferrisflow.content-types.json")] {
             let manifest: serde_json::Value =

@@ -11,8 +11,11 @@ use crate::app_state::AppState;
 use axum::Router;
 
 /// Returns a Router with all entity controllers and health endpoint merged.
+///
+/// Built-in user administration is only mounted when internal authentication
+/// is enabled; with OIDC enabled, users are managed by the identity provider.
 pub fn routes() -> Router<AppState> {
-    Router::new()
+    let router = Router::new()
         .route("/api/health", axum::routing::get(health::health))
         .route("/api/ai/workflow-chat", axum::routing::post(ai::workflow_chat))
         .route(
@@ -24,7 +27,7 @@ pub fn routes() -> Router<AppState> {
             axum::routing::put(ai::update_provider).delete(ai::delete_provider),
         )
         .merge(workflow::routes())
-        .merge(users::routes())
         .merge(plugins::routes())
-        .merge(content_views::routes())
+        .merge(content_views::routes());
+    if crate::auth::internal_auth_enabled() { router.merge(users::routes()) } else { router }
 }

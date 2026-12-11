@@ -40,6 +40,10 @@ pub struct AuthMiddlewareState {
     pub db: sea_orm::DatabaseConnection,
     pub oidc_codec: Option<Arc<OidcCodec>>,
     pub oidc_issuer: Option<String>,
+    /// Whether built-in password authentication (the local `admin` account and
+    /// database users) and user administration are available. This is `false`
+    /// when OIDC is enabled, so the identity provider is the only sign-in path.
+    pub internal_auth_enabled: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -148,13 +152,22 @@ async fn current_principal(
 #[derive(Serialize)]
 struct AuthUiConfig {
     oidc_enabled: bool,
+    internal_auth_enabled: bool,
 }
 
 async fn auth_config() -> Json<AuthUiConfig> {
-    Json(AuthUiConfig { oidc_enabled: oidc_enabled() })
+    let oidc_enabled = oidc_enabled();
+    Json(AuthUiConfig { oidc_enabled, internal_auth_enabled: !oidc_enabled })
 }
 
-fn oidc_enabled() -> bool {
+/// Returns whether built-in password sign-in and user administration are
+/// available. They are disabled whenever OIDC sign-in is enabled.
+pub fn internal_auth_enabled() -> bool {
+    !oidc_enabled()
+}
+
+/// Returns whether OIDC browser sign-in is enabled through `OIDC_ENABLED`.
+pub fn oidc_enabled() -> bool {
     std::env::var("OIDC_ENABLED")
         .ok()
         .is_some_and(|value| matches!(value.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
@@ -708,11 +721,25 @@ pub async fn authorize_request(
         return next.run(request).await;
     }
     let admin_endpoint = path == "/api/users" || path.starts_with("/api/users/");
+    if admin_endpoint && !state.internal_auth_enabled {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error":"internal_user_management_disabled"})),
+        )
+            .into_response();
+    }
     let auth_header = request
         .headers()
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok());
     if let Some(credentials) = auth_header.and_then(|value| value.strip_prefix("Basic ")) {
+        if !state.internal_auth_enabled {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(serde_json::json!({"error":"internal_auth_disabled"})),
+            )
+                .into_response();
+        }
         let decoded = BASE64
             .decode(credentials)
             .ok()
@@ -1113,6 +1140,12 @@ mod tests {
     }
 
     fn app(db: sea_orm::DatabaseConnection, required: bool) -> Router {
+        app_with_internal_auth(db, required, true)
+    }
+
+    fn app_with_internal_auth(
+        db: sea_orm::DatabaseConnection, required: bool, internal_auth_enabled: bool,
+    ) -> Router {
         let protected_routes = Router::new()
             .route("/", get(|| async { "login page" }))
             .route("/api/health", get(|| async { StatusCode::OK }))
@@ -1125,6 +1158,7 @@ mod tests {
                     db,
                     oidc_codec: None,
                     oidc_issuer: None,
+                    internal_auth_enabled,
                 },
                 authorize_request,
             ));
@@ -1539,6 +1573,35 @@ mod tests {
             .unwrap();
         assert!(setting.value.starts_with("$argon2"));
         assert!(!setting.value.starts_with("sha256:"));
+    }
+
+    #[tokio::test]
+    async fn password_sign_in_is_rejected_when_internal_auth_is_disabled() {
+        let db = test_db(crate::app_state::hash_admin_password(ADMIN_PASSWORD)).await;
+        let app = app_with_internal_auth(db, false, false);
+
+        let admin = request(app.clone(), "/api/auth/me", Some(("admin", ADMIN_PASSWORD))).await;
+        assert_eq!(admin.status(), StatusCode::UNAUTHORIZED);
+
+        let user = request(app.clone(), "/api/auth/me", Some((USERNAME, USER_PASSWORD))).await;
+        assert_eq!(user.status(), StatusCode::UNAUTHORIZED);
+
+        // Requests without password credentials keep the configured behavior.
+        let anonymous = request(app, "/api/workflows", None).await;
+        assert_eq!(anonymous.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn user_administration_is_unavailable_when_internal_auth_is_disabled() {
+        let db = test_db(crate::app_state::hash_admin_password(ADMIN_PASSWORD)).await;
+        let app = app_with_internal_auth(db, true, false);
+
+        let admin = request(app.clone(), "/api/users", Some(("admin", ADMIN_PASSWORD))).await;
+        assert_eq!(admin.status(), StatusCode::NOT_FOUND);
+        assert_security_headers(&admin);
+
+        let anonymous = request(app, "/api/users/1", None).await;
+        assert_eq!(anonymous.status(), StatusCode::NOT_FOUND);
     }
 
     fn assert_security_headers(response: &Response) {

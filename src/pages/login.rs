@@ -9,11 +9,11 @@ pub(crate) fn LoginPage() -> Element {
     let mut password = use_signal(String::new);
     let mut error = use_signal(|| None::<String>);
     let mut signing_in = use_signal(|| false);
-    let mut oidc_enabled = use_signal(|| false);
+    let mut auth_config = use_signal(|| None::<api::AuthConfig>);
 
     use_effect(move || {
         spawn(async move {
-            oidc_enabled.set(api::oidc_enabled().await);
+            auth_config.set(Some(api::auth_config().await));
         });
     });
 
@@ -32,48 +32,64 @@ pub(crate) fn LoginPage() -> Element {
         });
     };
 
+    let Some(config) = auth_config() else {
+        return rsx! { main { class: "login-screen", div { class: "login-loading", "Loading sign-in options…" } } };
+    };
+    let password_sign_in = config.internal_auth_enabled;
+    let intro = if password_sign_in {
+        "Enter your Ferrisflow username and password to continue."
+    } else {
+        "Sign in with your organization's identity provider to continue."
+    };
+
     rsx! {
         main { class: "login-screen",
             section { class: "login-card",
                 div { class: "login-brand", span { class: "login-brand__mark", "F" } span { "Ferrisflow" } }
                 h1 { "Sign in to your workspace" }
-                p { class: "login-intro", "Enter your Ferrisflow username and password to continue." }
-                if oidc_enabled() {
+                p { class: "login-intro", "{intro}" }
+                if config.oidc_enabled {
                     a { class: "button button-primary login-submit", href: "/auth/oidc/login", "Continue with single sign-on" }
-                    p { class: "login-footnote", "Sign in with your organization's identity provider." }
+                    if password_sign_in {
+                        p { class: "login-footnote", "Sign in with your organization's identity provider." }
+                    }
                 }
-                if let Some(message) = error() {
-                    div { class: "login-error", role: "alert", "{message}" }
-                }
-                form { onsubmit: submit,
-                    label { class: "field",
-                        span { "Username" }
-                        input {
-                            r#type: "text",
-                            name: "username",
-                            autocomplete: "username",
-                            required: true,
-                            autofocus: true,
-                            value: "{username}",
-                            oninput: move |event| username.set(event.value()),
+                if password_sign_in {
+                    if let Some(message) = error() {
+                        div { class: "login-error", role: "alert", "{message}" }
+                    }
+                    form { onsubmit: submit,
+                        label { class: "field",
+                            span { "Username" }
+                            input {
+                                r#type: "text",
+                                name: "username",
+                                autocomplete: "username",
+                                required: true,
+                                autofocus: true,
+                                value: "{username}",
+                                oninput: move |event| username.set(event.value()),
+                            }
+                        }
+                        label { class: "field",
+                            span { "Password" }
+                            input {
+                                r#type: "password",
+                                name: "password",
+                                autocomplete: "current-password",
+                                required: true,
+                                value: "{password}",
+                                oninput: move |event| password.set(event.value()),
+                            }
+                        }
+                        button { class: "button button-primary login-submit", r#type: "submit", disabled: signing_in(),
+                            if signing_in() { "Signing in…" } else { "Sign in" }
                         }
                     }
-                    label { class: "field",
-                        span { "Password" }
-                        input {
-                            r#type: "password",
-                            name: "password",
-                            autocomplete: "current-password",
-                            required: true,
-                            value: "{password}",
-                            oninput: move |event| password.set(event.value()),
-                        }
-                    }
-                    button { class: "button button-primary login-submit", r#type: "submit", disabled: signing_in(),
-                        if signing_in() { "Signing in…" } else { "Sign in" }
-                    }
+                    p { class: "login-footnote", "Account passwords are provided by your Ferrisflow administrator." }
+                } else {
+                    p { class: "login-footnote", "Accounts and passwords are managed by your identity provider." }
                 }
-                p { class: "login-footnote", "Account passwords are provided by your Ferrisflow administrator." }
             }
         }
     }
