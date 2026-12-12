@@ -6,7 +6,7 @@
     "version": "1.0.0",
     "metadata": {
       "test": {
-        "description": "Select opted-in novels and isolate per-novel failures.",
+        "description": "Select opted-in novels, download every new free chapter, and isolate per-novel failures.",
         "endpoint": "@TEST_BASE_URL@"
       }
     }
@@ -45,9 +45,15 @@
             "response": {
               "chapters": [
                 {
-                  "number": 1,
+                  "chapter_number": 1,
                   "slug": "chapter-1",
                   "name": "Chapter 1",
+                  "is_premium": false
+                },
+                {
+                  "number": 2,
+                  "slug": "chapter-2",
+                  "name": "Chapter 2",
                   "is_premium": false
                 }
               ]
@@ -146,7 +152,7 @@
     },
     {
       "assertSelection": {
-        "set": "${ if ((.chapters|length)==1 and (.requests|map(select(.endpoint|contains(\"/disabled\")))|length)==0 and (.requests|map(select(.endpoint|endswith(\"/dune/chapter-1\")))|length)==1) then (.) else error(\"Auto refresh must continue after one novel fails and skip opted-out novels: \" + (.autoRefresh|tostring) + \" requests=\" + (.requests|tostring) + \" chapters=\" + (.chapters|tostring)) end }"
+        "set": "${ if ((.chapters|length)==2 and (.requests|map(select(.endpoint|endswith(\"/dune/chapter-2\")))|length)==1 and (.requests|map(select(.endpoint|contains(\"/disabled\")))|length)==0 and (.requests|map(select(.endpoint|endswith(\"/dune/chapter-1\")))|length)==1) then (.) else error(\"Auto refresh must continue after one novel fails and skip opted-out novels, and download every new free chapter in order: \" + (.autoRefresh|tostring) + \" requests=\" + (.requests|tostring) + \" chapters=\" + (.chapters|tostring)) end }"
       }
     },
     {

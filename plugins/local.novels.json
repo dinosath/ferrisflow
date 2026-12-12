@@ -29,7 +29,7 @@
     }
   ],
   "schemaVersion": 1,
-  "version": "0.9.33",
+  "version": "0.9.34",
   "views": [
     {
       "id": "local_novels_novel-table",
@@ -1735,7 +1735,7 @@
         },
         {
           "prepareChapters": {
-            "set": "${ . + {chapters:(.chaptersResponse.chapters | map(select(.is_premium != true)) | reverse | map(select(.number > ($input.stored.last_downloaded_chapter // 0))) | if length > 0 then [.[0]] else [] end | map({number:.number,name:.name,url:($input.novel_url + \"/\" + .slug)}))} }"
+            "set": "${ . + {chapters:(.chaptersResponse.chapters | map(select(.is_premium != true)) | map(. + {number:(.number // .chapter_number)}) | reverse | map(select(.number != null and .number > ($input.stored.last_downloaded_chapter // 0) and .number <= (($input.stored.last_downloaded_chapter // 0) + 10))) | map({number:.number,name:.name,url:($input.novel_url + \"/\" + .slug)}))} }"
           }
         },
         {
@@ -1752,7 +1752,7 @@
         "metadata": {
           "ferrisflow": {
             "plugin": "local.novels",
-            "description": "Check the newest free Bright Novels chapter beyond the saved checkpoint.",
+            "description": "Check up to ten free Bright Novels chapters beyond the saved checkpoint, oldest first.",
             "network_allowlist": [
               {
                 "endpoint": "https://brightnovels.com/"
@@ -1816,7 +1816,7 @@
         "metadata": {
           "ferrisflow": {
             "plugin": "local.novels",
-            "description": "Download the next missing Bright Novels chapter and save it.",
+            "description": "Download the missing Bright Novels chapters found by the checker and save them.",
             "network_allowlist": [
               {
                 "endpoint": "https://brightnovels.com/"
