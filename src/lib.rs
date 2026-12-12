@@ -44,6 +44,7 @@ pub fn build_router(state: app_state::AppState) -> axum::Router {
                 db: state.db.clone(),
                 oidc_codec,
                 oidc_issuer,
+                internal_auth_enabled: auth::internal_auth_enabled(),
             },
             auth::authorize_request,
         ))

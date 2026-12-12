@@ -89,19 +89,24 @@ pub(crate) async fn current_principal() -> Result<AuthPrincipal, String> {
     decode_response(response).await
 }
 
-#[derive(Deserialize)]
-struct AuthConfigResponse {
-    oidc_enabled: bool,
+/// Sign-in options advertised by the server.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+pub(crate) struct AuthConfig {
+    pub oidc_enabled: bool,
+    /// Built-in username/password sign-in; the server disables it when OIDC is on.
+    #[serde(default = "enabled")]
+    pub internal_auth_enabled: bool,
 }
 
-pub(crate) async fn oidc_enabled() -> bool {
+fn enabled() -> bool {
+    true
+}
+
+pub(crate) async fn auth_config() -> AuthConfig {
+    let fallback = AuthConfig { oidc_enabled: false, internal_auth_enabled: true };
     match reqwest::get(api_url("/api/auth/config")).await {
-        Ok(response) => response
-            .json::<AuthConfigResponse>()
-            .await
-            .ok()
-            .is_some_and(|config| config.oidc_enabled),
-        Err(_) => false,
+        Ok(response) => response.json::<AuthConfig>().await.unwrap_or(fallback),
+        Err(_) => fallback,
     }
 }
 

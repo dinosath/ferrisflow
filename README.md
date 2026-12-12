@@ -143,7 +143,15 @@ and `OIDC_TOKEN_URL` for providers that use different paths. The signing-key
 endpoint defaults to `{OIDC_ISSUER}/protocol/openid-connect/jwks.json`; set
 `OIDC_JWKS_URL` for providers that use a different JWKS path. API requests verify
 the signed local session cookie without contacting the identity provider.
-`OIDC_ENABLED` defaults to false. The existing password login remains available.
+`OIDC_ENABLED` defaults to false, which keeps the built-in password login.
+
+When `OIDC_ENABLED=true`, the identity provider is the only sign-in path.
+Built-in authentication is turned off: HTTP Basic credentials (the local
+`admin` account and database users) are rejected with `401`, the user
+administration endpoints under `/api/users` return `404`, no admin password is
+generated at startup, and the sign-in page shows only the single sign-on
+button. `GET /api/auth/config` reports this as `internal_auth_enabled: false`.
+Bearer tokens validated through OAuth introspection keep working.
 
 WebGates requires a Ferrisflow session signing key pair when OIDC is enabled.
 Generate one for local development and keep both files private:
@@ -186,7 +194,9 @@ The default compose profile is unchanged and does not start FerrisKey.
 
 ### User administration
 
-The service includes admin-only user CRUD endpoints: `GET` and `POST
+User administration is only available while OIDC is disabled; with OIDC
+enabled, manage users in the identity provider. The service includes admin-only
+user CRUD endpoints: `GET` and `POST
 /api/users`, plus `GET`, `PUT`, and `DELETE /api/users/:id`. OAuth access tokens
 must include `ferrisflow:admin` (or the configured `OAUTH_ADMIN_SCOPE`). The
 local admin can use HTTP Basic authentication with username `admin` and the
