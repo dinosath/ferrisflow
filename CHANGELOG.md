@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0](https://github.com/dinosath/ferrisflow/compare/v0.2.0...v0.3.0) - 2026-12-12
+
+### Added
+
+- *(auth)* disable internal auth and user management when OIDC is enabled
+- export plugin packages and add fullstack service unit
+
+### Fixed
+
+- *(novels)* download all new Bright Novels chapters per check
+
 ## [0.2.0](https://github.com/dinosath/ferrisflow/compare/v0.1.2...v0.2.0) - 2026-11-27
 
 ### Added
