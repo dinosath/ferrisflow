@@ -126,9 +126,8 @@ fn build_server(root: &Path) -> Result<PathBuf, AnyError> {
         .args([
             "build",
             "--locked",
-            "--no-default-features",
-            "--features",
-            "api-server",
+            "-p",
+            "ferrisflow-server",
             "--bin",
             "ferrisflow",
         ])

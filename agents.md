@@ -1,6 +1,6 @@
 # Ferrisflow contributor guide
 
-This repository contains Ferrisflow, a Rust and Dioxus workflow application.
+This repository contains Ferrisflow, a Rust workflow application. Its UI is written once with GPUI and GPUI Kit and runs on the web, desktop and mobile.
 
 ## Commit messages
 
@@ -12,31 +12,30 @@ This repository contains Ferrisflow, a Rust and Dioxus workflow application.
 - Run the configured hooks manually with `mise run prek run --all-files`.
 - Do not create Bash or Python scripts. Use existing CLI tools or inline commands instead.
 
-## Sidebar conventions
+## Crate layout
 
-- Build sidebar sections with the shared `SidebarSection` component in `src/pages/shared.rs`.
-- Build every navigable sidebar item with the shared `SidebarItem` component. Do not duplicate link markup, active-state classes, or icon layout in the sidebar.
-- Keep menu item styling unified through the `sidebar-link` and `sidebar-icon` classes in `assets/workspace.css`. Add a shared component prop when an item needs new behavior instead of creating a one-off item style.
-- Keep section heading styles unified through `sidebar-section-label`. Use `SidebarSection` for all sidebar groups, including Settings.
-- Add new settings destinations as normal `SidebarItem`s in the Settings section.
-- Remove obsolete sidebar-specific styles when their markup is removed.
+- `ferrisflow-core`: SeaORM models, migrations and CRUD services (`core.workflows()`, `core.ai()`). No HTTP and no UI. Put new data logic here, not in controllers.
+- `ferrisflow-server`: the axum REST API. Controllers stay thin wrappers over core services. `FERRISFLOW_WEB_DIR` makes it also serve the built web app.
+- `ferrisflow-client`: the `Backend` trait the UI talks to. `HttpBackend` calls the REST API (web); `LocalBackend` (feature `local`) calls the core directly (desktop, mobile, offline). Add every new operation to the trait, both backends and the integration tests.
+- `ferrisflow-ui`: GPUI views, shared by every app. It only knows `Backend`; never import `ferrisflow-core` or `reqwest` there.
+- `ferrisflow-local`: opens the on-device SQLite store and a runtime for `LocalBackend`.
+- `ferrisflow-desktop`, `ferrisflow-mobile`, `ferrisflow-web`: thin entry points. The web crate must stay wasm-only and must not depend on the core.
 
-## List pages and imports
+## UI conventions
 
-- Build record lists with the shared `DataTable`, `DataTableRow`, and `DataTableCell` components. Put search and import controls in the table toolbar, and keep the primary create action in `Shell.actions`.
-- Use the shared `ImportSourceDialog` for import flows that accept a URL, file, or pasted text. When a JSON package can reference companion files, support selecting those files alongside the primary JSON file; keep import controls shared rather than creating page-specific source controls.
-- Add tests for import source parsing and request routing when introducing or changing an import flow.
+- Follow the `gpui-kit` and `gpui-kit-design-guides` skills in `.claude/skills/`. Check real APIs in the dependency source instead of guessing.
+- Colors, radii and spacing come from `cx.theme()` and the rem scale; no raw hex, rgb or px values in views.
+- Use `Button` for commands, stable domain-based `ElementId`s (never list indexes), sentence-case copy, and an `…` on commands that open a dialog.
+- Confirm destructive actions with an alert dialog whose button names the action ("Delete"). Error messages say what happened and how to recover.
+- Hold view state in `Entity<T>`; load data with `cx.spawn` and `Remote<T>` so stale replies are ignored and old data stays visible while refreshing.
+- Keep logic that does not need GPUI (formatting, load state) in `ferrisflow-client` so it can be unit-tested without a window.
 
-## Cargo launch modes
+## Building and checking
 
-- The supported local web experience is the Dioxus fullstack app: `dx serve --fullstack --features fullstack`. It serves the UI and REST API from one Axum server.
-- The `server` Cargo feature is API-only and must not imply `ui`. Its minimal build is `cargo check --no-default-features --features server`.
-- The `fullstack` feature combines `server` and `ui`, and adds Dioxus fullstack/server support. The `router(app)` entry point belongs only to this mode; the API-only entry point must serve `api` directly.
-- `api-server` is a compatibility alias for `server` and must stay API-only.
-- The web client feature set is `cargo check --no-default-features --features web`.
-- When changing entry points or Cargo features, preserve all four modes and verify these feature combinations: `server`, `fullstack`, `api-server`, and `web`, each with `--no-default-features`.
-- Do not fix an unresolved `app` in `dioxus::server::router(app)` by substituting the local `api` variable. Make sure the fullstack entry point is gated by both server and UI features; the API-only entry point serves `api` directly.
-- Keep these feature-mode checks in CI so `--no-default-features` builds cannot regress silently.
+- Server and core: `cargo check -p ferrisflow-core -p ferrisflow-server`.
+- Offline path: `cargo test -p ferrisflow-client --features local` and `cargo test -p ferrisflow-local`.
+- Web: `cargo check -p ferrisflow-web --target wasm32-unknown-unknown`; bundle with `mise run frontend-build` (trunk).
+- Desktop on Linux needs system libraries for GPUI (fontconfig, freetype, xkbcommon, wayland, xcb, alsa, vulkan). The mobile crate targets iOS only: GPUI has no Android backend.
 
 ## cargo-dist release workflow
 
