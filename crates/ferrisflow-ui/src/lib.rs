@@ -4,6 +4,7 @@
 //! [`Backend`](ferrisflow_client::Backend). The app crates choose which one.
 
 mod app;
+mod assets;
 mod executions;
 mod nav;
 mod parts;
@@ -12,6 +13,7 @@ mod sign_in;
 mod workflows;
 
 pub use app::FerrisflowApp;
+pub use assets::AppAssets;
 
 use ferrisflow_client::Backend;
 use gpui_kit::{App, AppContext as _, TaskExt as _, WindowOptions};

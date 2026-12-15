@@ -1,6 +1,6 @@
 [package]
 name = "ferrisflow-desktop"
-description = "Ferrisflow desktop app"
+description = "Ferrisflow desktop app: works offline on an embedded database"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,5 +12,6 @@ name = "ferrisflow-desktop"
 path = "src/main.rs"
 
 [dependencies]
+ferrisflow-local = { path = "../ferrisflow-local" }
 ferrisflow-ui = { path = "../ferrisflow-ui" }
 gpui-kit = { version = "1", features = ["x11"] }

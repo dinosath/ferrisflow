@@ -45,7 +45,7 @@ serde_json.workspace = true
 sha2 = "0.10"
 tokio.workspace = true
 tower = { version = "0.5", features = ["util"] }
-tower-http = { version = "0.6", features = ["set-header"] }
+tower-http = { version = "0.6", features = ["fs", "set-header"] }
 tracing.workspace = true
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt"] }
 url.workspace = true

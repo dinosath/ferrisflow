@@ -5,7 +5,10 @@ members = [
     "crates/ferrisflow-server",
     "crates/ferrisflow-client",
     "crates/ferrisflow-ui",
+    "crates/ferrisflow-local",
     "crates/ferrisflow-desktop",
+    "crates/ferrisflow-mobile",
+    "crates/ferrisflow-web",
 ]
 exclude = ["e2e"]
 default-members = ["crates/ferrisflow-server"]

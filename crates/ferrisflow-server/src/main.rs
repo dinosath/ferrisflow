@@ -15,7 +15,13 @@ async fn main() {
     .expect("failed to open the Ferrisflow data store");
     core.start_background();
 
-    let api = ferrisflow::build_router(core);
+    let mut api = ferrisflow::build_router(core);
+    // Serve the built web app (`trunk build`) next to the API when asked to.
+    if let Some(web_dir) = std::env::var_os("FERRISFLOW_WEB_DIR") {
+        use tower_http::services::{ServeDir, ServeFile};
+        let index = std::path::Path::new(&web_dir).join("index.html");
+        api = api.fallback_service(ServeDir::new(&web_dir).fallback(ServeFile::new(index)));
+    }
     let ip = std::env::var("IP").unwrap_or_else(|_| "0.0.0.0".to_owned());
     let port = std::env::var("PORT")
         .unwrap_or_else(|_| "8080".to_owned())
