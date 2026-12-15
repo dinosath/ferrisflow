@@ -16,6 +16,8 @@ pub fn api_error(error: CoreError) -> ApiError {
             StatusCode::UNPROCESSABLE_ENTITY
         }
         CoreError::Conflict(_) => StatusCode::CONFLICT,
+        CoreError::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
+        CoreError::Upstream(_) => StatusCode::BAD_GATEWAY,
         CoreError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
     };
     let body = match &error {

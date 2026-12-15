@@ -1,0 +1,11 @@
+[package]
+name = "ferrisflow-ui"
+description = "Ferrisflow GPUI views shared by the desktop, web and mobile apps"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+gpui-kit = { version = "1", default-features = false, features = ["gpui-pre", "component", "assets"] }

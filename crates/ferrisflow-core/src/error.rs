@@ -18,6 +18,12 @@ pub enum CoreError {
     /// The caller's input could not be processed.
     #[error("{0}")]
     Unprocessable(String),
+    /// A required service is not configured.
+    #[error("{0}")]
+    Unavailable(String),
+    /// A remote service failed or returned something unusable.
+    #[error("{0}")]
+    Upstream(String),
     /// Something failed that the caller cannot fix.
     #[error("{0}")]
     Internal(String),

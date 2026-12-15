@@ -4,6 +4,7 @@
 //! rules (validation, normalisation, trigger reconciliation). The REST server
 //! maps these calls to HTTP; the desktop and mobile apps call them directly.
 
+pub mod ai;
 pub mod workflows;
 
 use serde::{Deserialize, Serialize};
@@ -55,6 +56,11 @@ pub struct Page<T> {
 }
 
 impl crate::Core {
+    /// AI provider settings and the workflow assistant.
+    pub fn ai(&self) -> ai::AiProviders<'_> {
+        ai::AiProviders::new(self)
+    }
+
     /// Workflow definitions, executions and database tooling.
     pub fn workflows(&self) -> workflows::Workflows<'_> {
         workflows::Workflows::new(self)
