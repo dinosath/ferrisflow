@@ -5,13 +5,16 @@
 //! `local`), which calls the embedded core directly and works offline.
 
 mod error;
+pub mod format;
 mod http;
 #[cfg(feature = "local")]
 mod local;
+mod remote;
 mod types;
 
 pub use error::{BackendError, ErrorKind};
 pub use http::HttpBackend;
+pub use remote::Remote;
 #[cfg(feature = "local")]
 pub use local::LocalBackend;
 pub use types::{

@@ -1,0 +1,361 @@
+//! The workflow list: search, create, run and delete.
+
+use crate::parts;
+use ferrisflow_client::{Remote, format};
+use ferrisflow_client::{Backend, ListQuery, Page, Workflow, WorkflowDraft};
+use gpui_kit::assets::IconName;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AppContext as _, Context, Entity, EventEmitter, IntoElement,
+    ParentElement as _, Render, Styled as _, Subscription, Task, Window, div,
+    component::{
+        ActiveTheme as _, Sizable as _, WindowExt as _,
+        button::{Button, ButtonVariants as _},
+        empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle},
+        h_flex,
+        input::{Input, InputEvent, InputState},
+        menu::{DropdownMenu as _, PopupMenuItem},
+        notification::NotificationType,
+        pagination::Pagination,
+        skeleton::Skeleton,
+        table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow},
+        v_flex,
+    },
+};
+use std::rc::Rc;
+
+const PAGE_SIZE: u64 = 25;
+
+/// What a [`WorkflowList`] asks its owner to do.
+pub enum ListEvent {
+    Open(i32),
+}
+
+impl EventEmitter<ListEvent> for WorkflowList {}
+
+pub struct WorkflowList {
+    backend: Rc<dyn Backend>,
+    search: Entity<InputState>,
+    page: u64,
+    workflows: Remote<Page<Workflow>>,
+    /// The workflow currently running, so it cannot be started twice.
+    running: Option<i32>,
+    _load: Option<Task<()>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl WorkflowList {
+    pub fn new(backend: Rc<dyn Backend>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search workflows"));
+        let on_search = cx.subscribe_in(&search, window, |this, _, event: &InputEvent, _, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.page = 1;
+                this.reload(cx);
+            }
+        });
+        let mut this = Self {
+            backend,
+            search,
+            page: 1,
+            workflows: Remote::default(),
+            running: None,
+            _load: None,
+            _subscriptions: vec![on_search],
+        };
+        this.reload(cx);
+        this
+    }
+
+    /// Fetch the current page again.
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        let revision = self.workflows.begin();
+        let search = self.search.read(cx).value().trim().to_owned();
+        let query = ListQuery {
+            page: self.page,
+            page_size: PAGE_SIZE,
+            search: (!search.is_empty()).then_some(search),
+            sort: Some("last_updated".to_owned()),
+            order: Some("desc".to_owned()),
+        };
+        let backend = self.backend.clone();
+        self._load = Some(cx.spawn(async move |this, cx| {
+            let result = backend.list_workflows(&query).await;
+            this.update(cx, |this, cx| {
+                this.workflows.finish(revision, result);
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    fn go_to_page(&mut self, page: u64, cx: &mut Context<Self>) {
+        self.page = page.max(1);
+        self.reload(cx);
+    }
+
+    fn ask_for_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
+        let list = cx.entity();
+        window.open_dialog(cx, move |dialog, _, _| {
+            let list = list.clone();
+            let name_input = name.clone();
+            dialog
+                .title("New workflow")
+                .child(Input::new(&name))
+                .footer(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            Button::new("create-workflow").primary().label("Create").on_click({
+                                let list = list.clone();
+                                let name_input = name_input.clone();
+                                move |_, window, cx| {
+                                    let name = name_input.read(cx).value().trim().to_owned();
+                                    if name.is_empty() {
+                                        window.push_notification(
+                                            (NotificationType::Warning, "Name the workflow to create it."),
+                                            cx,
+                                        );
+                                        return;
+                                    }
+                                    window.close_dialog(cx);
+                                    list.update(cx, |list, cx| list.create(name, window, cx));
+                                }
+                            }),
+                        )
+                        .child(
+                            Button::new("cancel-new-workflow")
+                                .label("Cancel")
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        ),
+                )
+        });
+    }
+
+    fn create(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let backend = self.backend.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let created = backend.create_workflow(&WorkflowDraft::blank(name)).await;
+            this.update_in(cx, |this, window, cx| match created {
+                Ok(workflow) => cx.emit(ListEvent::Open(workflow.id)),
+                Err(error) => {
+                    window.push_notification((NotificationType::Error, error.message().to_owned()), cx);
+                    this.reload(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn run(&mut self, workflow: &Workflow, window: &mut Window, cx: &mut Context<Self>) {
+        if self.running.is_some() {
+            return;
+        }
+        self.running = Some(workflow.id);
+        cx.notify();
+        let (id, name) = (workflow.id, workflow.name.clone());
+        let backend = self.backend.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = backend.run_workflow(id, None).await;
+            this.update_in(cx, |this, window, cx| {
+                this.running = None;
+                let notice = match outcome {
+                    Ok(run) if run.success => (
+                        NotificationType::Success,
+                        format!("{name} ran in {}.", format::duration(run.duration_ms)),
+                    ),
+                    Ok(run) => (
+                        NotificationType::Error,
+                        format!("{name} failed. {}", run.error.unwrap_or_default()),
+                    ),
+                    Err(error) => (NotificationType::Error, error.message().to_owned()),
+                };
+                window.push_notification(notice, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn confirm_delete(&mut self, workflow: &Workflow, window: &mut Window, cx: &mut Context<Self>) {
+        let (id, name) = (workflow.id, workflow.name.clone());
+        let list = cx.entity();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let list = list.clone();
+            alert
+                .title(format!("Delete “{name}”?"))
+                .description("Its execution history stays, but the workflow can’t be recovered.")
+                .confirm()
+                .ok_text("Delete")
+                .show_cancel(true)
+                .on_ok(move |_, window, cx| {
+                    list.update(cx, |list, cx| list.delete(id, window, cx));
+                    true
+                })
+        });
+    }
+
+    fn delete(&mut self, id: i32, window: &mut Window, cx: &mut Context<Self>) {
+        let backend = self.backend.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = backend.delete_workflow(id).await;
+            this.update_in(cx, |this, window, cx| {
+                if let Err(error) = result {
+                    window.push_notification((NotificationType::Error, error.message().to_owned()), cx);
+                }
+                this.reload(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn render_row(&self, workflow: &Workflow, cx: &mut Context<Self>) -> TableRow {
+        let id = workflow.id;
+        let view = cx.entity();
+        let for_run = workflow.clone();
+        let for_delete = workflow.clone();
+        let running = self.running == Some(id);
+        TableRow::new().id(("workflow", id as usize)).child(
+            TableCell::new().child(
+                v_flex()
+                    .child(workflow.name.clone())
+                    .when_some(workflow.description.clone(), |column, description| {
+                        column.child(div().text_sm().text_color(cx.theme().muted_foreground).child(description))
+                    }),
+            ),
+        )
+        .child(TableCell::new().w_24().child(if workflow.active { "Active" } else { "Inactive" }))
+        .child(
+            TableCell::new()
+                .w_48()
+                .text_color(cx.theme().muted_foreground)
+                .child(format::timestamp(&workflow.last_updated)),
+        )
+        .child(
+            TableCell::new().w_56().child(
+                h_flex()
+                    .gap_2()
+                    .justify_end()
+                    .child(
+                        Button::new(("open-workflow", id as usize))
+                            .small()
+                            .label("Open")
+                            .on_click(cx.listener(move |_, _, _, cx| cx.emit(ListEvent::Open(id)))),
+                    )
+                    .child(
+                        Button::new(("workflow-actions", id as usize))
+                            .small()
+                            .ghost()
+                            .icon(IconName::Ellipsis)
+                            .tooltip(format!("More actions for {}", workflow.name))
+                            .dropdown_menu(move |menu, window, _| {
+                                let run_view = view.clone();
+                                let delete_view = view.clone();
+                                let run_target = for_run.clone();
+                                let delete_target = for_delete.clone();
+                                menu.item(
+                                    PopupMenuItem::new(if running { "Running…" } else { "Run now" })
+                                        .disabled(running)
+                                        .on_click(window.listener_for(&run_view, move |this, _, window, cx| {
+                                            this.run(&run_target, window, cx)
+                                        })),
+                                )
+                                .separator()
+                                .item(PopupMenuItem::new("Delete…").on_click(window.listener_for(
+                                    &delete_view,
+                                    move |this, _, window, cx| this.confirm_delete(&delete_target, window, cx),
+                                )))
+                            }),
+                    ),
+            ),
+        )
+    }
+
+    fn render_table(&self, page: &Page<Workflow>, cx: &mut Context<Self>) -> impl IntoElement {
+        Table::new()
+            .child(
+                TableHeader::new().child(
+                    TableRow::new()
+                        .child(TableHead::new().child("Name"))
+                        .child(TableHead::new().w_24().child("Status"))
+                        .child(TableHead::new().w_48().child("Updated"))
+                        .child(TableHead::new().w_56().child("")),
+                ),
+            )
+            .child(TableBody::new().children(page.items.iter().map(|workflow| self.render_row(workflow, cx))))
+    }
+
+    fn render_empty(&self, searching: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let (title, description) = if searching {
+            ("No matching workflows", "Try a different name, or clear the search.")
+        } else {
+            ("No workflows yet", "Create one to automate a task.")
+        };
+        Empty::new()
+            .header(
+                EmptyHeader::new()
+                    .title(EmptyTitle::new().child(title))
+                    .description(EmptyDescription::new().child(description)),
+            )
+            .when(!searching, |empty| {
+                empty.content(
+                    EmptyContent::new().child(
+                        Button::new("create-first-workflow")
+                            .label("New workflow…")
+                            .on_click(cx.listener(|this, _, window, cx| this.ask_for_name(window, cx))),
+                    ),
+                )
+            })
+    }
+}
+
+impl Render for WorkflowList {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let searching = !self.search.read(cx).value().trim().is_empty();
+        let total_pages = self.workflows.value().map_or(1, |page| page.total.div_ceil(PAGE_SIZE).max(1));
+        let body = if self.workflows.is_first_load() {
+            v_flex()
+                .gap_2()
+                .children((0..5usize).map(|_| Skeleton::new().h_8().w_full()))
+                .into_any_element()
+        } else if let (Some(message), None) = (self.workflows.error(), self.workflows.value()) {
+            parts::load_error("workflows-error", message.to_owned().into(), cx.listener(|this, _, _, cx| this.reload(cx)))
+                .into_any_element()
+        } else if let Some(page) = self.workflows.value() {
+            if page.items.is_empty() {
+                self.render_empty(searching, cx).into_any_element()
+            } else {
+                self.render_table(page, cx).into_any_element()
+            }
+        } else {
+            div().into_any_element()
+        };
+        v_flex()
+            .size_full()
+            .child(parts::page_header(
+                "Workflows",
+                Button::new("new-workflow")
+                    .label("New workflow…")
+                    .icon(IconName::Plus)
+                    .on_click(cx.listener(|this, _, window, cx| this.ask_for_name(window, cx))),
+                cx,
+            ))
+            .child(
+                v_flex().flex_1().min_h_0().gap_3().p_6().child(Input::new(&self.search).prefix(IconName::Search).cleanable(true)).child(body).when(
+                    total_pages > 1,
+                    |column| {
+                        column.child(
+                            Pagination::new("workflow-pages")
+                                .current_page(self.page as usize)
+                                .total_pages(total_pages as usize)
+                                .on_click(cx.listener(|this, page: &usize, _, cx| this.go_to_page(*page as u64, cx))),
+                        )
+                    },
+                ),
+            )
+    }
+}

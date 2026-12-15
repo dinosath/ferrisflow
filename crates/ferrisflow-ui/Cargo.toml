@@ -8,4 +8,6 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
+ferrisflow-client = { path = "../ferrisflow-client" }
 gpui-kit = { version = "1", default-features = false, features = ["gpui-pre", "component", "assets"] }
+serde_json.workspace = true
