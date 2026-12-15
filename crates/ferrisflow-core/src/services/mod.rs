@@ -1,0 +1,62 @@
+//! CRUD and workflow services.
+//!
+//! Each service is a thin, typed wrapper over SeaORM that owns the business
+//! rules (validation, normalisation, trigger reconciliation). The REST server
+//! maps these calls to HTTP; the desktop and mobile apps call them directly.
+
+pub mod workflows;
+
+use serde::{Deserialize, Serialize};
+
+/// Largest page any list call will return.
+pub const MAX_PAGE_SIZE: u64 = 100;
+
+/// Pagination, search and sorting shared by list calls.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ListQuery {
+    #[serde(default = "default_page")]
+    pub page: u64,
+    #[serde(default = "default_page_size")]
+    pub page_size: u64,
+    /// Case-insensitive substring search on the primary name field.
+    pub search: Option<String>,
+    /// Column to sort by; unknown names fall back to `id`.
+    pub sort: Option<String>,
+    /// `asc` (default) or `desc`.
+    pub order: Option<String>,
+}
+
+impl Default for ListQuery {
+    fn default() -> Self {
+        Self {
+            page: default_page(),
+            page_size: default_page_size(),
+            search: None,
+            sort: None,
+            order: None,
+        }
+    }
+}
+
+fn default_page() -> u64 {
+    1
+}
+
+fn default_page_size() -> u64 {
+    25
+}
+
+/// One page of results plus the unpaged total.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Page<T> {
+    pub items: Vec<T>,
+    pub total: u64,
+    pub offset: u64,
+}
+
+impl crate::Core {
+    /// Workflow definitions, executions and database tooling.
+    pub fn workflows(&self) -> workflows::Workflows<'_> {
+        workflows::Workflows::new(self)
+    }
+}

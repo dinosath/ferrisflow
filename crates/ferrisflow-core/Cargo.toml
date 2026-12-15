@@ -1,0 +1,30 @@
+[package]
+name = "ferrisflow-core"
+description = "Ferrisflow data model, migrations, workflow engine and CRUD services shared by every front end"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+argon2 = "0.5"
+async-trait.workspace = true
+automod.workspace = true
+chrono.workspace = true
+ows = { git = "https://github.com/dinosath/ows-rs", rev = "3e62718bb250fe4b34f944f6337f385daf74bc5c" }
+ows-core = { git = "https://github.com/dinosath/ows-rs", rev = "3e62718bb250fe4b34f944f6337f385daf74bc5c" }
+ows-dsl = { git = "https://github.com/dinosath/ows-rs", rev = "3e62718bb250fe4b34f944f6337f385daf74bc5c" }
+rand = "0.9"
+sea-orm.workspace = true
+sea-orm-migration.workspace = true
+semver = "1"
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml = "0.9"
+serverless_workflow_core = { git = "https://github.com/open-workflow-specification/sdk-rust", rev = "12d7c5b2ef76bc5186f949e3a3d649db6a3f3ba5" }
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+validator.workspace = true
