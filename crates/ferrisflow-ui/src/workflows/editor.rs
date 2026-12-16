@@ -1,5 +1,10 @@
 //! Editing one workflow: its details, its definition, and running it.
 
+mod canvas;
+mod logs;
+mod node_form;
+mod triggers;
+
 use super::assistant::{AssistantEvent, AssistantPanel};
 use super::settings_dialog::SettingsDialog;
 use crate::nav::{Navigate, Route};
@@ -9,7 +14,7 @@ use ferrisflow_client::{Backend, RunOutcome, Workflow, WorkflowDraft};
 use gpui_kit::assets::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::component::Disableable as _;
-use gpui_kit::InteractiveElement as _;
+use gpui_kit::{Focusable as _, InteractiveElement as _};
 use gpui_kit::{
     App, AppContext as _, Context, Div, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
     SharedString, Styled as _, Subscription, Window, div,
@@ -20,7 +25,7 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         form::{Field, Form},
         h_flex,
-        input::{Input, InputEvent, InputState, Textarea, TextareaState},
+        input::{Escape, Input, InputEvent, InputState, Textarea, TextareaState},
         notification::NotificationType,
         scroll::ScrollableElement as _,
         spinner::Spinner,
@@ -38,12 +43,20 @@ enum Check {
     Invalid(SharedString),
 }
 
+/// How the definition is shown: as a node canvas, or as the JSON itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EditorView {
+    Canvas,
+    Json,
+}
+
 pub struct WorkflowEditor {
     backend: Rc<dyn Backend>,
     id: i32,
     /// The workflow as last loaded or saved; edits are measured against it.
     saved: Remote<Workflow>,
     name: Entity<InputState>,
+    rename_name: Entity<InputState>,
     description: Entity<InputState>,
     definition: Entity<TextareaState>,
     output: Entity<TextareaState>,
@@ -55,12 +68,33 @@ pub struct WorkflowEditor {
     checking: bool,
     check: Option<Check>,
     last_run: Option<RunOutcome>,
+    /// The logs drawer under the editor, which opens after a run, and its height in pixels.
+    logs_open: bool,
+    logs_height: f32,
     _subscriptions: Vec<Subscription>,
+    /// The name is being edited in the title.
+    renaming: bool,
+    view: EditorView,
+    /// The node a link is being drawn from, until its target is picked.
+    connecting_from: Option<String>,
+    /// The link a node is being inserted into, until a kind is picked.
+    inserting: Option<(String, String)>,
+    /// The node being dragged and where it would land, in canvas pixels.
+    moving: Option<(String, (f64, f64))>,
+    /// The step of the last run whose input and output are shown.
+    selected_step: Option<usize>,
+    _listen_task: Option<gpui_kit::Task<()>>,
+    _tables_task: Option<gpui_kit::Task<()>>,
+    /// The text typed into the canvas node search.
+    node_search: Entity<InputState>,
+    /// The canvas zoom, in percent.
+    zoom: i32,
 }
 
 impl WorkflowEditor {
     pub fn new(backend: Rc<dyn Backend>, id: i32, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
+        let rename_name = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
         let description = cx.new(|cx| InputState::new(window, cx).placeholder("What does it do?"));
         let definition = cx.new(|cx| TextareaState::new(window, cx).rows(12));
         let output = cx.new(|cx| TextareaState::new(window, cx).rows(8));
@@ -69,7 +103,9 @@ impl WorkflowEditor {
             cx.subscribe_in(state, window, |_, _, _: &InputEvent, _, cx| cx.notify())
         };
         let assistant = cx.new(|cx| AssistantPanel::new(backend.clone(), definition.clone(), window, cx));
+        let node_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search nodes"));
         let subscriptions = vec![
+            watch(cx, &node_search, window),
             cx.subscribe_in(&assistant, window, |this, _, event: &AssistantEvent, window, cx| {
                 let AssistantEvent::Proposed(definition) = event;
                 this.definition.update(cx, |state, cx| {
@@ -81,6 +117,11 @@ impl WorkflowEditor {
                 );
             }),
             watch(cx, &name, window),
+            cx.subscribe_in(&rename_name, window, |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    this.finish_rename(window, cx);
+                }
+            }),
             watch(cx, &description, window),
             cx.subscribe_in(&definition, window, |this, _, _: &InputEvent, _, cx| {
                 this.check = None;
@@ -92,6 +133,7 @@ impl WorkflowEditor {
             id,
             saved: Remote::default(),
             name,
+            rename_name,
             description,
             definition,
             output,
@@ -103,7 +145,19 @@ impl WorkflowEditor {
             checking: false,
             check: None,
             last_run: None,
+            logs_open: false,
+            logs_height: LOGS_DEFAULT_HEIGHT,
             _subscriptions: subscriptions,
+            renaming: false,
+            view: EditorView::Canvas,
+            connecting_from: None,
+            inserting: None,
+            moving: None,
+            selected_step: None,
+            _listen_task: None,
+            _tables_task: None,
+            node_search,
+            zoom: 100,
         };
         this.load(window, cx);
         this
@@ -293,7 +347,9 @@ impl WorkflowEditor {
                         this.output.update(cx, |state, cx| {
                             state.set_value(shown.unwrap_or_default(), window, cx)
                         });
+                        this.selected_step = None;
                         this.last_run = Some(run);
+                        this.logs_open = true;
                     }
                     Err(error) => {
                         window.push_notification((NotificationType::Error, error.message().to_owned()), cx);
@@ -374,6 +430,7 @@ impl WorkflowEditor {
                         .child(summary),
                 )
                 .when_some(run.error.clone(), |column, error| column.child(Alert::error("run-error", error)))
+                .child(self.render_steps(run, cx))
                 .when(run.output.is_some(), |column| {
                     column.child(
                         v_flex()
@@ -386,10 +443,139 @@ impl WorkflowEditor {
     }
 }
 
+/// The logs drawer's height when it opens, and the limits it is resized within, in pixels.
+const LOGS_DEFAULT_HEIGHT: f32 = 300.0;
+const LOGS_MIN_HEIGHT: f32 = 150.0;
+const LOGS_MAX_HEIGHT: f32 = 700.0;
+const LOGS_STEP: f32 = 40.0;
+
+/// The drawer's height after a change of `change` pixels, kept within its limits.
+fn resized_logs(height: f32, change: f32) -> f32 {
+    (height + change).clamp(LOGS_MIN_HEIGHT, LOGS_MAX_HEIGHT)
+}
+
+impl WorkflowEditor {
+    /// The logs drawer under the editor: a toggle, and when open the last run's steps and output,
+    /// with its height adjusted by the Taller and Shorter buttons.
+    fn render_logs(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let toggle = Button::new("toggle-logs")
+            .ghost()
+            .label("Logs")
+            .icon(if self.logs_open { IconName::ChevronDown } else { IconName::ChevronUp })
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.logs_open = !this.logs_open;
+                cx.notify();
+            }));
+        let mut column = v_flex().border_t_1().border_color(cx.theme().border).child(h_flex().p_2().child(toggle));
+        if self.logs_open {
+            let resize = h_flex()
+                .gap_2()
+                .child(
+                    Button::new("logs-taller")
+                        .outline()
+                        .label("Taller")
+                        .disabled(self.logs_height >= LOGS_MAX_HEIGHT)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.logs_height = resized_logs(this.logs_height, LOGS_STEP);
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("logs-shorter")
+                        .outline()
+                        .label("Shorter")
+                        .disabled(self.logs_height <= LOGS_MIN_HEIGHT)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.logs_height = resized_logs(this.logs_height, -LOGS_STEP);
+                            cx.notify();
+                        })),
+                );
+            column = column.child(
+                v_flex()
+                    .id("workflow-logs")
+                    .h(gpui_kit::px(self.logs_height))
+                    .px_6()
+                    .pb_4()
+                    .gap_3()
+                    .child(resize)
+                    .child(
+                        v_flex()
+                            .id("workflow-logs-content")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scrollbar()
+                            .gap_3()
+                            .children(self.render_last_run(cx))
+                            .when(self.last_run.is_none(), |content| {
+                                content.child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child("Run the workflow to see its logs here."),
+                                )
+                            }),
+                    ),
+            );
+        }
+        column
+    }
+
+    /// Edit the name in the title. The name is the draft, so Save still decides what is stored.
+    fn begin_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.renaming = true;
+        let current = self.name.read(cx).value().to_string();
+        self.rename_name.update(cx, |state, cx| state.set_value(current, window, cx));
+        self.rename_name.read(cx).focus_handle(cx).focus(window, cx);
+        cx.notify();
+    }
+
+    /// Escape: leave the title as it was before the rename.
+    fn cancel_rename(&mut self, cx: &mut Context<Self>) {
+        if !self.renaming {
+            return;
+        }
+        self.renaming = false;
+        cx.notify();
+    }
+
+    fn finish_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.renaming {
+            return;
+        }
+        self.renaming = false;
+        let renamed = self.rename_name.read(cx).value().trim().to_owned();
+        if renamed.is_empty() {
+            // A blank name can't be saved, so the last saved name comes back.
+            let previous = self.saved.value().map(|workflow| workflow.name.clone()).unwrap_or_default();
+            self.name.update(cx, |state, cx| state.set_value(previous, window, cx));
+            window.push_notification((NotificationType::Warning, "Name the workflow to keep it."), cx);
+        } else {
+            self.name.update(cx, |state, cx| state.set_value(renamed, window, cx));
+        }
+        cx.notify();
+    }
+}
+
 impl Render for WorkflowEditor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dirty = self.is_dirty(cx);
-        let title = self.saved.value().map_or_else(|| "Workflow".to_owned(), |workflow| workflow.name.clone());
+        let draft = self.name.read(cx).value().trim().to_owned();
+        let title = if draft.is_empty() { "Workflow".to_owned() } else { draft };
+        let title_element = if self.renaming {
+            div()
+                .on_action(cx.listener(|this, _: &Escape, _, cx| this.cancel_rename(cx)))
+                .child(Input::new(&self.rename_name).w_64().aria_label("Workflow name"))
+                .into_any_element()
+        } else if self.saved.value().is_some() {
+            Button::new("rename-workflow")
+                .ghost()
+                .label(title)
+                .tooltip("Rename workflow")
+                .on_click(cx.listener(|this, _, window, cx| this.begin_rename(window, cx)))
+                .into_any_element()
+        } else {
+            div().child(title).into_any_element()
+        };
         let body = if self.saved.is_first_load() {
             v_flex().p_6().child(Spinner::new()).into_any_element()
         } else if let (Some(message), None) = (self.saved.error(), self.saved.value()) {
@@ -405,6 +591,8 @@ impl Render for WorkflowEditor {
                 .overflow_y_scrollbar()
                 .gap_4()
                 .p_6()
+                // The result of the check sits above the form, where it is seen first.
+                .children(self.render_check(cx))
                 .child(
                     Form::new()
                         .child(Field::new().label("Name").child(Input::new(&self.name)))
@@ -420,21 +608,15 @@ impl Render for WorkflowEditor {
                                     })),
                             ),
                         )
-                        .child(
-                            Field::new()
-                                .label("Definition")
-                                .child(code(cx, Textarea::new(&self.definition).aria_label("Workflow definition"))),
-                        ),
+                        .child(self.render_definition(cx)),
                 )
-                .children(self.render_check(cx))
-                .children(self.render_last_run(cx))
                 .child(self.assistant.clone())
                 .into_any_element()
         };
         v_flex()
             .size_full()
-            .child(parts::page_header(
-                title,
+            .child(parts::page_header_with(
+                title_element,
                 h_flex()
                     .gap_2()
                     .child(
@@ -448,10 +630,24 @@ impl Render for WorkflowEditor {
                 cx,
             ))
             .child(body)
+            .when(self.saved.value().is_some(), |column| column.child(self.render_logs(cx)))
     }
 }
 
 /// JSON reads better in the theme's monospace font.
 fn code(cx: &App, field: impl IntoElement) -> Div {
     div().font_family(cx.theme().mono_font_family.clone()).child(field)
+}
+
+#[cfg(test)]
+mod logs_tests {
+    use super::*;
+
+    #[test]
+    fn the_logs_drawer_resizes_within_its_limits() {
+        assert_eq!(resized_logs(300.0, LOGS_STEP), 340.0);
+        assert_eq!(resized_logs(300.0, -LOGS_STEP), 260.0);
+        assert_eq!(resized_logs(LOGS_MAX_HEIGHT, LOGS_STEP), LOGS_MAX_HEIGHT);
+        assert_eq!(resized_logs(LOGS_MIN_HEIGHT, -LOGS_STEP), LOGS_MIN_HEIGHT);
+    }
 }

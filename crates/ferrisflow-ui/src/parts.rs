@@ -13,6 +13,11 @@ use gpui_kit::{
 
 /// Title row of a page: the object on the left, its commands on the right.
 pub fn page_header(title: impl Into<SharedString>, actions: impl IntoElement, cx: &App) -> impl IntoElement {
+    page_header_with(title.into(), actions, cx)
+}
+
+/// [`page_header`] for a title that is more than text, such as a button that turns into a rename field.
+pub fn page_header_with(title: impl IntoElement, actions: impl IntoElement, cx: &App) -> impl IntoElement {
     h_flex()
         .w_full()
         .px_6()
@@ -21,7 +26,7 @@ pub fn page_header(title: impl Into<SharedString>, actions: impl IntoElement, cx
         .justify_between()
         .border_b_1()
         .border_color(cx.theme().border)
-        .child(div().text_xl().font_weight(gpui_kit::FontWeight::SEMIBOLD).child(title.into()))
+        .child(div().text_xl().font_weight(gpui_kit::FontWeight::SEMIBOLD).child(title))
         .child(h_flex().gap_2().child(actions))
 }
 

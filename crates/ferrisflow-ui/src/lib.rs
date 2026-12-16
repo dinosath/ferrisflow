@@ -8,13 +8,17 @@ mod app;
 mod data_tables;
 mod assets;
 mod executions;
+mod images;
 mod nav;
 mod overview;
+mod page_editor;
+mod pages;
 mod plugins;
 mod resources;
 mod parts;
 mod settings;
 mod sign_in;
+mod workflow_records;
 mod workflows;
 
 pub use app::FerrisflowApp;

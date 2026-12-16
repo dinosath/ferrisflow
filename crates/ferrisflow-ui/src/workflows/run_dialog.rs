@@ -8,7 +8,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, SharedString, Styled as _, Window, div,
     component::{
         ActiveTheme as _,
@@ -23,6 +23,11 @@ use gpui_kit::{
 };
 use std::rc::Rc;
 
+/// Emitted when a run finished, whether or not the workflow succeeded, so a list behind the dialog can refresh.
+pub struct RunFinished;
+
+impl EventEmitter<RunFinished> for RunDialog {}
+
 pub struct RunDialog {
     backend: Rc<dyn Backend>,
     workflow: Workflow,
@@ -36,20 +41,49 @@ pub struct RunDialog {
     result: Option<RunOutcome>,
 }
 
+/// How a starting value reads in a text field: strings as they are, anything else as JSON.
+fn field_text(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Null => String::new(),
+        serde_json::Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
 impl RunDialog {
     pub fn new(backend: Rc<dyn Backend>, workflow: Workflow, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::with_input(backend, workflow, None, window, cx)
+    }
+
+    /// A dialog that starts with `initial` filled in, such as a table row's values.
+    pub fn with_input(
+        backend: Rc<dyn Backend>, workflow: Workflow, initial: Option<serde_json::Value>, window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let form = RunForm::read(&workflow.definition_json);
         let fields = form
             .iter()
             .flat_map(|form| form.fields.iter())
             .map(|field| {
                 let placeholder = field.placeholder.clone();
-                (field.name.clone(), cx.new(|cx| InputState::new(window, cx).placeholder(placeholder)))
+                let start = initial.as_ref().and_then(|input| input.get(&field.name)).map(field_text);
+                let state = cx.new(|cx| {
+                    let mut state = InputState::new(window, cx).placeholder(placeholder);
+                    if let Some(start) = start {
+                        state.set_value(start, window, cx);
+                    }
+                    state
+                });
+                (field.name.clone(), state)
             })
             .collect();
+        let raw_start = initial
+            .as_ref()
+            .and_then(|input| serde_json::to_string_pretty(input).ok())
+            .unwrap_or_else(|| "{}".to_owned());
         let raw = cx.new(|cx| {
             let mut state = TextareaState::new(window, cx).rows(8);
-            state.set_value("{}", window, cx);
+            state.set_value(raw_start, window, cx);
             state
         });
         let output = cx.new(|cx| TextareaState::new(window, cx).rows(10));
@@ -102,6 +136,7 @@ impl RunDialog {
                             .unwrap_or_default();
                         this.output.update(cx, |state, cx| state.set_value(shown, window, cx));
                         this.result = Some(run);
+                        cx.emit(RunFinished);
                     }
                     Err(error) => this.error = Some(error.message().to_owned().into()),
                 }
@@ -168,7 +203,7 @@ impl Render for RunDialog {
                     Form::vertical().children(form.fields.iter().zip(&self.fields).map(|(field, (_, state))| {
                         Field::new()
                             .label(if field.required { format!("{} *", field.label) } else { field.label.clone() })
-                            .child(Input::new(state))
+                            .child(Input::new(state).aria_label(field.label.clone()))
                     })),
                 )
                 .into_any_element(),

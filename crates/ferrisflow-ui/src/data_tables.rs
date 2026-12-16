@@ -1,18 +1,29 @@
 //! Browsing the tables of the connected database.
 
-use crate::parts;
-use ferrisflow_client::{Backend, DatabaseTables, Remote, TableRecords};
+use crate::{
+    nav::{Navigate, Route},
+    parts,
+    plugins::{
+        view::all_workflows,
+        view_model::{PluginTable, plugin_tables},
+    },
+    workflow_records::{RecordForm, Saved, board, matches_query, record_option},
+};
+use ferrisflow_client::{Backend, DatabaseTables, Remote, TableRecords, Workflow};
 use gpui_kit::assets::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Context, Entity, InteractiveElement as _, StatefulInteractiveElement as _, IntoElement, ParentElement as _, Render,
-    Styled as _, Subscription, Task, Window, div,
+    AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, StatefulInteractiveElement as _, Subscription, Task, Window, div,
     component::{
-        ActiveTheme as _,
-        button::Button,
+        ActiveTheme as _, WindowExt as _,
+        button::{Button, ButtonVariants as _},
+        dialog::DialogButtonProps,
         empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle},
+        form::Field,
         h_flex,
         input::{Input, InputEvent, InputState},
+        notification::NotificationType,
         scroll::ScrollableElement as _,
         skeleton::Skeleton,
         table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow},
@@ -25,16 +36,47 @@ use std::rc::Rc;
 /// Rows shown at once; the rest is reachable by narrowing the search.
 const ROW_LIMIT: usize = 200;
 
+/// How the workflows table is shown. Other tables are always a plain table.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Layout {
+    Table,
+    Board,
+    Form,
+}
+
+/// A search the person named so they can come back to it. Kept until the app closes.
+#[derive(Clone, Debug, PartialEq)]
+struct SavedSearch {
+    name: String,
+    /// The table it was saved on, and the text it searches for.
+    table: String,
+    query: String,
+}
+
 pub struct DataTables {
     backend: Rc<dyn Backend>,
     tables: Remote<DatabaseTables>,
     selected: Option<String>,
     records: Remote<TableRecords>,
     search: Entity<InputState>,
+    /// Tables that enabled plugins add. They open as their own screen.
+    plugin_tables: Vec<PluginTable>,
+    saved: Vec<SavedSearch>,
+    /// The custom view applied last, as an index into `saved`. Its tab shows until another view is picked.
+    active_custom: Option<usize>,
+    layout: Layout,
+    workflows: Remote<Vec<Workflow>>,
+    /// The record the form shows, with the form itself.
+    form: Option<(i32, Entity<RecordForm>)>,
+    _form_subscription: Option<Subscription>,
+    _workflows_task: Option<Task<()>>,
     _tables_task: Option<Task<()>>,
     _records_task: Option<Task<()>>,
+    _plugins_task: Option<Task<()>>,
     _subscription: Subscription,
 }
+
+impl EventEmitter<Navigate> for DataTables {}
 
 /// A cell as text: strings as they are, everything else as compact JSON.
 fn cell_text(value: &Value) -> String {
@@ -66,12 +108,132 @@ impl DataTables {
             selected: None,
             records: Remote::default(),
             search,
+            plugin_tables: Vec::new(),
+            saved: Vec::new(),
+            active_custom: None,
+            layout: Layout::Table,
+            workflows: Remote::default(),
+            form: None,
+            _form_subscription: None,
+            _workflows_task: None,
             _tables_task: None,
             _records_task: None,
+            _plugins_task: None,
             _subscription: subscription,
         };
         this.load_tables(cx);
+        this.load_plugin_tables(cx);
         this
+    }
+
+    /// A failed load leaves the plugin list empty: the database tables are the screen's job.
+    fn load_plugin_tables(&mut self, cx: &mut Context<Self>) {
+        let backend = self.backend.clone();
+        self._plugins_task = Some(cx.spawn(async move |this, cx| {
+            let found = backend.plugins().await.map(|plugins| plugin_tables(&plugins)).unwrap_or_default();
+            this.update(cx, |this, cx| {
+                this.plugin_tables = found;
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn ask_for_search_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(table) = self.selected.clone() else { return };
+        let query = self.search.read(cx).value().trim().to_owned();
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
+        let page = cx.entity();
+        let muted = cx.theme().muted_foreground;
+        let description = if query.is_empty() {
+            format!("Saves {table} without a search.")
+        } else {
+            format!("Saves the search “{query}” on {table}.")
+        };
+        window.open_dialog(cx, move |dialog, _, _| {
+            let (page, name, table, query) = (page.clone(), name.clone(), table.clone(), query.clone());
+            dialog
+                .title("Save custom view")
+                .child(
+                    v_flex()
+                        .gap_2()
+                        .child(div().text_sm().text_color(muted).child(description.clone()))
+                        .child(Field::new().label("Name").child(Input::new(&name).aria_label("View name"))),
+                )
+                .button_props(DialogButtonProps::default().ok_text("Save"))
+                .footer(parts::confirm_footer("Save"))
+                .on_ok(move |_, window, cx| {
+                    let name = name.read(cx).value().trim().to_owned();
+                    if name.is_empty() {
+                        window.push_notification((NotificationType::Warning, "Name the search to save it."), cx);
+                        return false;
+                    }
+                    page.update(cx, |this, cx| {
+                        this.saved.push(SavedSearch { name, table: table.clone(), query: query.clone() });
+                        cx.notify();
+                    });
+                    true
+                })
+        });
+    }
+
+    /// Load the workflows for the board and the form, then show the form's record.
+    fn load_workflows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let revision = self.workflows.begin();
+        let backend = self.backend.clone();
+        self._workflows_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = all_workflows(&*backend).await;
+            this.update_in(cx, |this, window, cx| {
+                this.workflows.finish(revision, result);
+                this.show_record(None, window, cx);
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    /// Open `id` in the form, or the first matching record when `id` is `None` or gone.
+    fn show_record(&mut self, id: Option<i32>, window: &mut Window, cx: &mut Context<Self>) {
+        let wanted = id.or(self.form.as_ref().map(|(id, _)| *id));
+        let query = self.search.read(cx).value().to_string();
+        let found = self.workflows.value().and_then(|all| {
+            all.iter()
+                .find(|workflow| Some(workflow.id) == wanted)
+                .or_else(|| all.iter().find(|workflow| matches_query(workflow, &query)))
+                .cloned()
+        });
+        let Some(workflow) = found else {
+            self.form = None;
+            self._form_subscription = None;
+            return;
+        };
+        let (backend, record) = (self.backend.clone(), workflow.id);
+        let form = cx.new(|cx| RecordForm::new(backend, workflow, window, cx));
+        self._form_subscription = Some(cx.subscribe_in(&form, window, |this, _, _: &Saved, window, cx| {
+            this.load_workflows(window, cx);
+        }));
+        self.form = Some((record, form));
+    }
+
+    fn set_layout(&mut self, layout: Layout, window: &mut Window, cx: &mut Context<Self>) {
+        self.layout = layout;
+        self.active_custom = None;
+        if layout != Layout::Table {
+            self.load_workflows(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn apply_search(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(saved) = self.saved.get(index).cloned() else { return };
+        self.search.update(cx, |input, cx| input.set_value(saved.query, window, cx));
+        if self.selected.as_deref() != Some(saved.table.as_str()) {
+            self.select(saved.table, cx);
+        }
+        self.active_custom = Some(index);
+        self.layout = Layout::Table;
+        cx.notify();
     }
 
     fn load_tables(&mut self, cx: &mut Context<Self>) {
@@ -140,7 +302,10 @@ impl DataTables {
                         .when(!selected, |row| row.hover(|style| style.bg(theme.accent.opacity(0.5))))
                         .child(IconName::Table)
                         .child(table.clone())
-                        .on_click(cx.listener(move |this, _, _, cx| this.select(name.clone(), cx)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.active_custom = None;
+                            this.select(name.clone(), cx)
+                        }))
                 }))
                 .into_any_element(),
             None if self.tables.is_first_load() => v_flex()
@@ -173,9 +338,118 @@ impl DataTables {
                 ),
             )
             .child(list)
+            .when(!self.plugin_tables.is_empty(), |column| {
+                column
+                    .child(div().px_2().pt_2().text_sm().text_color(muted).child("PLUGIN TABLES"))
+                    .children(self.plugin_tables.iter().map(|table| {
+                        let route = Route::PluginView(table.plugin_uid.clone(), table.view_id.clone());
+                        Button::new(SharedString::from(format!("plugin-table-{}-{}", table.plugin_uid, table.view_id)))
+                            .ghost()
+                            .w_full()
+                            .justify_start()
+                            .icon(IconName::Table)
+                            .label(table.name.clone())
+                            .on_click(cx.listener(move |_, _, _, cx| cx.emit(Navigate(route.clone()))))
+                    }))
+            })
+            .when(!self.saved.is_empty(), |column| {
+                column
+                    .child(div().px_2().pt_2().text_sm().text_color(muted).child("CUSTOM VIEWS"))
+                    .children(self.saved.iter().enumerate().map(|(index, saved)| {
+                        Button::new(SharedString::from(format!("saved-search-{}-{}", saved.table, saved.name)))
+                            .ghost()
+                            .w_full()
+                            .justify_start()
+                            .icon(IconName::Search)
+                            .label(saved.name.clone())
+                            .on_click(cx.listener(move |this, _, window, cx| this.apply_search(index, window, cx)))
+                    }))
+            })
+    }
+
+    /// The board or the form of the workflows table, with their own loading and error states.
+    fn render_workflow_layout(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let Some(workflows) = self.workflows.value() else {
+            if self.workflows.is_first_load() {
+                return v_flex()
+                    .gap_2()
+                    .children((0..6usize).map(|_| Skeleton::new().h_8().w_full()))
+                    .into_any_element();
+            }
+            return parts::load_error(
+                "workflows-error",
+                self.workflows.error().unwrap_or_default().to_owned().into(),
+                cx.listener(|this, _, window, cx| this.load_workflows(window, cx)),
+            )
+            .into_any_element();
+        };
+        let query = self.search.read(cx).value().to_string();
+        match self.layout {
+            Layout::Form => {
+                let selected = self.form.as_ref().map(|(id, _)| *id);
+                let options: Vec<_> = workflows
+                    .iter()
+                    .filter(|workflow| matches_query(workflow, &query))
+                    .map(|workflow| {
+                        let id = workflow.id;
+                        record_option(workflow, selected == Some(id))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.show_record(Some(id), window, cx);
+                                cx.notify();
+                            }))
+                    })
+                    .collect();
+                h_flex()
+                    .gap_4()
+                    .items_start()
+                    .child(v_flex().w_64().flex_none().gap_1().children(options))
+                    .child(match &self.form {
+                        Some((_, form)) => form.clone().into_any_element(),
+                        None => Empty::new()
+                            .header(EmptyHeader::new().title(EmptyTitle::new().child("No records to display")))
+                            .into_any_element(),
+                    })
+                    .into_any_element()
+            }
+            _ => board(workflows, &query, cx).into_any_element(),
+        }
+    }
+
+    /// The views of the workflows table, and the custom view applied to any table: its tab is
+    /// selected in place of the layout tabs, as the old app showed it.
+    fn render_layout_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let custom = self.active_custom.and_then(|index| self.saved.get(index)).map(|saved| saved.name.clone());
+        let on_workflows = self.selected.as_deref() == Some("workflows");
+        h_flex()
+            .gap_1()
+            .when(on_workflows, |row| {
+                row.children([(Layout::Table, "Table"), (Layout::Board, "Board"), (Layout::Form, "Form")].map(
+                    |(layout, label)| {
+                        let button = Button::new(label).label(label);
+                        let selected = custom.is_none() && self.layout == layout;
+                        let button = if selected { button.outline() } else { button.ghost() };
+                        button.on_click(cx.listener(move |this, _, window, cx| this.set_layout(layout, window, cx)))
+                    },
+                ))
+            })
+            .when_some(custom, |row, name| {
+                row.child(
+                    Button::new("active-custom-view")
+                        .outline()
+                        .icon(IconName::Sparkles)
+                        .label(name)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.layout = Layout::Table;
+                            cx.notify();
+                        })),
+                )
+            })
     }
 
     fn render_records(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        if self.selected.as_deref() == Some("workflows") && self.layout != Layout::Table {
+            return self.render_workflow_layout(cx);
+        }
         let Some(table) = self.selected.clone() else {
             return Empty::new()
                 .header(
@@ -267,8 +541,12 @@ impl Render for DataTables {
                     .outline()
                     .icon(IconName::RefreshCw)
                     .label("Refresh")
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_click(cx.listener(|this, _, window, cx| {
                         this.load_tables(cx);
+                        this.load_plugin_tables(cx);
+                        if this.layout != Layout::Table {
+                            this.load_workflows(window, cx);
+                        }
                         if let Some(table) = this.selected.clone() {
                             this.select(table, cx);
                         }
@@ -289,8 +567,25 @@ impl Render for DataTables {
                             .gap_3()
                             .p_6()
                             .overflow_y_scrollbar()
+                            .when(self.selected.as_deref() == Some("workflows") || self.active_custom.is_some(), |column| {
+                                column.child(self.render_layout_tabs(cx))
+                            })
                             .when(self.selected.is_some(), |column| {
-                                column.child(Input::new(&self.search).prefix(IconName::Search).cleanable(true))
+                                column.child(
+                                    h_flex()
+                                        .gap_2()
+                                        .child(div().flex_1().child(
+                                            Input::new(&self.search).prefix(IconName::Search).cleanable(true),
+                                        ))
+                                        .child(
+                                            Button::new("save-search")
+                                                .outline()
+                                                .label("+ Custom view")
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.ask_for_search_name(window, cx)
+                                                })),
+                                        ),
+                                )
                             })
                             .child(self.render_records(cx)),
                     ),

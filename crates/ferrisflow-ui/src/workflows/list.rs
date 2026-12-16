@@ -99,7 +99,7 @@ impl WorkflowList {
             // Enter and the Create button both confirm, so they share this handler.
             dialog
                 .title("New workflow")
-                .child(Input::new(&name))
+                .child(Input::new(&name).aria_label("Workflow name"))
                 .button_props(DialogButtonProps::default().ok_text("Create"))
                 .footer(parts::confirm_footer("Create"))
                 .on_ok(move |_, window, cx| {
@@ -163,18 +163,23 @@ impl WorkflowList {
     /// Read an OWS document from pasted text (or a chosen file) and add it as a workflow.
     pub(crate) fn ask_to_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = cx.new(|cx| TextareaState::new(window, cx).rows(12));
+        let url = cx.new(|cx| InputState::new(window, cx).placeholder("https://example.com/workflow.yaml"));
         let list = cx.entity();
         #[cfg(not(target_family = "wasm"))]
         let chosen = text.clone();
         window.open_dialog(cx, move |dialog, _, _| {
             let list = list.clone();
             let source = text.clone();
+            let address = url.clone();
             #[allow(unused_mut)]
-            let mut body = v_flex().gap_3().child(
-                Field::new()
-                    .label("OWS document (JSON or YAML)")
-                    .child(Textarea::new(&text).aria_label("OWS document")),
-            );
+            let mut body = v_flex()
+                .gap_3()
+                .child(Field::new().label("Workflow URL").child(Input::new(&url).aria_label("Workflow URL")))
+                .child(
+                    Field::new()
+                        .label("Or paste an OWS document (JSON or YAML)")
+                        .child(Textarea::new(&text).aria_label("OWS document")),
+                );
             #[cfg(not(target_family = "wasm"))]
             {
                 let chosen = chosen.clone();
@@ -220,6 +225,12 @@ impl WorkflowList {
                 .button_props(DialogButtonProps::default().ok_text("Import"))
                 .footer(parts::confirm_footer("Import"))
                 .on_ok(move |_, window, cx| {
+                    // A URL wins when both are filled in.
+                    let link = address.read(cx).value().trim().to_owned();
+                    if !link.is_empty() {
+                        list.update(cx, |list, cx| list.import_from_url(link, window, cx));
+                        return true;
+                    }
                     let raw = source.read(cx).value().to_string();
                     match transfer::parse_workflow(&raw) {
                         Ok(imported) => {
@@ -233,6 +244,28 @@ impl WorkflowList {
                     }
                 })
         });
+    }
+
+    /// Fetch the document at `url` through the backend, then import it like pasted text.
+    fn import_from_url(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        let backend = self.backend.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let fetched = backend.fetch_workflow_url(&url).await;
+            this.update_in(cx, |this, window, cx| {
+                let parsed = fetched
+                    .map_err(|error| error.message().to_owned())
+                    .and_then(|text| transfer::parse_workflow(&text));
+                match parsed {
+                    Ok(imported) => this.import(imported, window, cx),
+                    Err(message) => window.push_notification(
+                        (NotificationType::Error, format!("Couldn’t import. {message}")),
+                        cx,
+                    ),
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn import(&mut self, imported: transfer::ImportedWorkflow, window: &mut Window, cx: &mut Context<Self>) {

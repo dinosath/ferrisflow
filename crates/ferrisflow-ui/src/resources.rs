@@ -27,15 +27,6 @@ impl Resource {
         }
     }
 
-    /// A destination whose page is still on its way.
-    pub fn not_yet(title: &str) -> Self {
-        Self {
-            title: title.to_owned().into(),
-            empty_title: "Not available in this version yet".into(),
-            empty_copy: "This page is being ported to the new app.".into(),
-        }
-    }
-
     pub fn variables() -> Self {
         Self {
             title: "Variables".into(),
