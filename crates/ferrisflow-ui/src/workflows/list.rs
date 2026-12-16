@@ -1,12 +1,13 @@
-//! The workflow list: search, create, run and delete.
+//! The workflow list: search, create, import, run, export and delete.
 
 use crate::parts;
-use ferrisflow_client::{Remote, format};
+use super::run_dialog::RunDialog;
+use ferrisflow_client::{Remote, format, transfer};
 use ferrisflow_client::{Backend, ListQuery, Page, Workflow, WorkflowDraft};
 use gpui_kit::assets::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, IntoElement,
+    AppContext as _, ClipboardItem, Context, Entity, EventEmitter, IntoElement,
     ParentElement as _, Render, Styled as _, Subscription, Task, Window, div,
     component::{
         ActiveTheme as _, Sizable as _, WindowExt as _,
@@ -14,7 +15,8 @@ use gpui_kit::{
         dialog::DialogButtonProps,
         empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle},
         h_flex,
-        input::{Input, InputEvent, InputState},
+        form::Field,
+        input::{Input, InputEvent, InputState, Textarea, TextareaState},
         menu::{DropdownMenu as _, PopupMenuItem},
         notification::NotificationType,
         pagination::Pagination,
@@ -35,8 +37,6 @@ pub struct WorkflowList {
     search: Entity<InputState>,
     page: u64,
     workflows: Remote<Page<Workflow>>,
-    /// The workflow currently running, so it cannot be started twice.
-    running: Option<i32>,
     _load: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -55,7 +55,6 @@ impl WorkflowList {
             search,
             page: 1,
             workflows: Remote::default(),
-            running: None,
             _load: None,
             _subscriptions: vec![on_search],
         };
@@ -130,31 +129,129 @@ impl WorkflowList {
         .detach();
     }
 
-    fn run(&mut self, workflow: &Workflow, window: &mut Window, cx: &mut Context<Self>) {
-        if self.running.is_some() {
-            return;
-        }
-        self.running = Some(workflow.id);
-        cx.notify();
-        let (id, name) = (workflow.id, workflow.name.clone());
+    /// Ask for the starting input, then run.
+    fn open_run(&mut self, workflow: &Workflow, window: &mut Window, cx: &mut Context<Self>) {
         let backend = self.backend.clone();
+        let target = workflow.clone();
+        let dialog_view = cx.new(|cx| RunDialog::new(backend, target, window, cx));
+        let title = format!("Run {}", workflow.name);
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog
+                .title(title.clone())
+                .w(gpui_kit::px(576.))
+                .child(dialog_view.clone())
+                .footer(div())
+        });
+    }
+
+    /// Put the workflow on the clipboard as a document, so it can be pasted anywhere.
+    fn export(&mut self, workflow: &Workflow, yaml: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let text = if yaml {
+            transfer::to_yaml(&workflow.definition_json)
+        } else {
+            workflow.definition_json.clone()
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        let file = transfer::file_name(&workflow.name, if yaml { "yaml" } else { "json" });
+        window.push_notification(
+            (NotificationType::Success, format!("Copied {file} to the clipboard.")),
+            cx,
+        );
+    }
+
+    /// Read an OWS document from pasted text (or a chosen file) and add it as a workflow.
+    pub(crate) fn ask_to_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = cx.new(|cx| TextareaState::new(window, cx).rows(12));
+        let list = cx.entity();
+        #[cfg(not(target_family = "wasm"))]
+        let chosen = text.clone();
+        window.open_dialog(cx, move |dialog, _, _| {
+            let list = list.clone();
+            let source = text.clone();
+            #[allow(unused_mut)]
+            let mut body = v_flex().gap_3().child(
+                Field::new()
+                    .label("OWS document (JSON or YAML)")
+                    .child(Textarea::new(&text).aria_label("OWS document")),
+            );
+            #[cfg(not(target_family = "wasm"))]
+            {
+                let chosen = chosen.clone();
+                body = body.child(
+                    h_flex().child(
+                        Button::new("choose-import-file")
+                            .outline()
+                            .icon(IconName::Upload)
+                            .label("Choose a file…")
+                            .on_click(move |_, window, cx| {
+                                let chosen = chosen.clone();
+                                let picked = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+                                    files: true,
+                                    directories: false,
+                                    multiple: false,
+                                    prompt: None,
+                                });
+                                window
+                                    .spawn(cx, async move |cx| {
+                                        let Ok(Ok(Some(paths))) = picked.await else { return };
+                                        let Some(path) = paths.first() else { return };
+                                        let content = std::fs::read_to_string(path);
+                                        cx.update(|window, cx| match content {
+                                            Ok(content) => {
+                                                chosen.update(cx, |state, cx| state.set_value(content, window, cx))
+                                            }
+                                            Err(error) => window.push_notification(
+                                                (NotificationType::Error, format!("Couldn’t read that file: {error}")),
+                                                cx,
+                                            ),
+                                        })
+                                        .ok();
+                                    })
+                                    .detach();
+                            }),
+                    ),
+                );
+            }
+            dialog
+                .title("Import workflow")
+                .w(gpui_kit::px(576.))
+                .child(body)
+                .button_props(DialogButtonProps::default().ok_text("Import").cancel_text("Cancel"))
+                .on_ok(move |_, window, cx| {
+                    let raw = source.read(cx).value().to_string();
+                    match transfer::parse_workflow(&raw) {
+                        Ok(imported) => {
+                            list.update(cx, |list, cx| list.import(imported, window, cx));
+                            true
+                        }
+                        Err(message) => {
+                            window.push_notification((NotificationType::Error, message), cx);
+                            false
+                        }
+                    }
+                })
+        });
+    }
+
+    fn import(&mut self, imported: transfer::ImportedWorkflow, window: &mut Window, cx: &mut Context<Self>) {
+        let backend = self.backend.clone();
+        let draft = WorkflowDraft {
+            name: imported.name,
+            description: imported.description,
+            active: true,
+            version: imported.version,
+            definition_json: imported.definition_json,
+        };
         cx.spawn_in(window, async move |this, cx| {
-            let outcome = backend.run_workflow(id, None).await;
-            this.update_in(cx, |this, window, cx| {
-                this.running = None;
-                let notice = match outcome {
-                    Ok(run) if run.success => (
-                        NotificationType::Success,
-                        format!("{name} ran in {}.", format::duration(run.duration_ms)),
-                    ),
-                    Ok(run) => (
-                        NotificationType::Error,
-                        format!("{name} failed. {}", run.error.unwrap_or_default()),
-                    ),
-                    Err(error) => (NotificationType::Error, error.message().to_owned()),
-                };
-                window.push_notification(notice, cx);
-                cx.notify();
+            let created = backend.create_workflow(&draft).await;
+            this.update_in(cx, |this, window, cx| match created {
+                Ok(workflow) => {
+                    window.push_notification((NotificationType::Success, format!("Imported {}.", workflow.name)), cx);
+                    this.reload(cx);
+                }
+                Err(error) => {
+                    window.push_notification((NotificationType::Error, error.message().to_owned()), cx)
+                }
             })
             .ok();
         })
@@ -197,9 +294,7 @@ impl WorkflowList {
     fn render_row(&self, workflow: &Workflow, cx: &mut Context<Self>) -> TableRow {
         let id = workflow.id;
         let view = cx.entity();
-        let for_run = workflow.clone();
-        let for_delete = workflow.clone();
-        let running = self.running == Some(id);
+        let target = workflow.clone();
         TableRow::new().id(("workflow", id as usize)).child(
             TableCell::new().child(
                 v_flex()
@@ -209,15 +304,16 @@ impl WorkflowList {
                     }),
             ),
         )
-        .child(TableCell::new().w_24().child(if workflow.active { "Active" } else { "Inactive" }))
+        .child(TableCell::new().w_24().flex_none().child(if workflow.active { "Active" } else { "Inactive" }))
         .child(
             TableCell::new()
                 .w_48()
+                .flex_none()
                 .text_color(cx.theme().muted_foreground)
                 .child(format::timestamp(&workflow.last_updated)),
         )
         .child(
-            TableCell::new().w_56().child(
+            TableCell::new().w_56().flex_none().child(
                 h_flex()
                     .gap_2()
                     .justify_end()
@@ -225,7 +321,7 @@ impl WorkflowList {
                         Button::new(("open-workflow", id as usize))
                             .small()
                             .label("Open")
-                            .on_click(cx.listener(move |_, _, _, cx| cx.emit(Navigate(Route::WorkflowEdit(id))))),
+                            .on_click(cx.listener(move |_, _, _, cx| cx.emit(Navigate(Route::WorkflowDetail(id))))),
                     )
                     .child(
                         Button::new(("workflow-actions", id as usize))
@@ -234,22 +330,21 @@ impl WorkflowList {
                             .icon(IconName::Ellipsis)
                             .tooltip(format!("More actions for {}", workflow.name))
                             .dropdown_menu(move |menu, window, _| {
-                                let run_view = view.clone();
-                                let delete_view = view.clone();
-                                let run_target = for_run.clone();
-                                let delete_target = for_delete.clone();
-                                menu.item(
-                                    PopupMenuItem::new(if running { "Running…" } else { "Run now" })
-                                        .disabled(running)
-                                        .on_click(window.listener_for(&run_view, move |this, _, window, cx| {
-                                            this.run(&run_target, window, cx)
-                                        })),
-                                )
-                                .separator()
-                                .item(PopupMenuItem::new("Delete…").on_click(window.listener_for(
-                                    &delete_view,
-                                    move |this, _, window, cx| this.confirm_delete(&delete_target, window, cx),
-                                )))
+                                let view = view.clone();
+                                let item = |label: &'static str, action: fn(&mut WorkflowList, &Workflow, &mut Window, &mut Context<WorkflowList>)| {
+                                    let target = target.clone();
+                                    PopupMenuItem::new(label).on_click(window.listener_for(
+                                        &view,
+                                        move |this, _, window, cx| action(this, &target, window, cx),
+                                    ))
+                                };
+                                menu.item(item("Edit", |_, workflow, _, cx| cx.emit(Navigate(Route::WorkflowEdit(workflow.id)))))
+                                    .item(item("Run…", |this, workflow, window, cx| this.open_run(workflow, window, cx)))
+                                    .separator()
+                                    .item(item("Export as JSON", |this, workflow, window, cx| this.export(workflow, false, window, cx)))
+                                    .item(item("Export as YAML", |this, workflow, window, cx| this.export(workflow, true, window, cx)))
+                                    .separator()
+                                    .item(item("Delete…", |this, workflow, window, cx| this.confirm_delete(workflow, window, cx)))
                             }),
                     ),
             ),
@@ -262,9 +357,9 @@ impl WorkflowList {
                 TableHeader::new().child(
                     TableRow::new()
                         .child(TableHead::new().child("Name"))
-                        .child(TableHead::new().w_24().child("Status"))
-                        .child(TableHead::new().w_48().child("Updated"))
-                        .child(TableHead::new().w_56().child("")),
+                        .child(TableHead::new().w_24().flex_none().child("Status"))
+                        .child(TableHead::new().w_48().flex_none().child("Updated"))
+                        .child(TableHead::new().w_56().flex_none().child("")),
                 ),
             )
             .child(TableBody::new().children(page.items.iter().map(|workflow| self.render_row(workflow, cx))))
@@ -319,10 +414,21 @@ impl Render for WorkflowList {
             .size_full()
             .child(parts::page_header(
                 "Workflows",
-                Button::new("new-workflow")
-                    .label("New workflow…")
-                    .icon(IconName::Plus)
-                    .on_click(cx.listener(|this, _, window, cx| this.ask_for_name(window, cx))),
+                h_flex()
+                    .gap_2()
+                    .child(
+                        Button::new("import-workflow")
+                            .outline()
+                            .icon(IconName::Upload)
+                            .label("Import…")
+                            .on_click(cx.listener(|this, _, window, cx| this.ask_to_import(window, cx))),
+                    )
+                    .child(
+                        Button::new("new-workflow")
+                            .label("New workflow…")
+                            .icon(IconName::Plus)
+                            .on_click(cx.listener(|this, _, window, cx| this.ask_for_name(window, cx))),
+                    ),
                 cx,
             ))
             .child(

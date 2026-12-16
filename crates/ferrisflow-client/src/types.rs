@@ -116,6 +116,9 @@ pub struct RunOutcome {
     pub output: Option<Value>,
     #[serde(default)]
     pub error: Option<String>,
+    /// What each step did, in order.
+    #[serde(default)]
+    pub logs: Vec<ExecutionStep>,
 }
 
 /// One step of an execution.

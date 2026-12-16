@@ -6,10 +6,12 @@
 
 mod error;
 pub mod format;
+pub mod meta;
 mod http;
 #[cfg(feature = "local")]
 mod local;
 mod remote;
+pub mod transfer;
 mod types;
 
 pub use error::{BackendError, ErrorKind};
