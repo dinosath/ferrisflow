@@ -21,6 +21,43 @@ GPUI has no Android backend yet, so Android is not supported.
 
 ## Run locally
 
+### Linux development dependencies
+
+Install the native libraries needed to build and run the GPUI desktop app. The
+development packages provide linker files (such as `libxkbcommon-x11.so`) as
+well as the runtime libraries.
+
+On Fedora, Universal Blue, and other rpm-ostree systems:
+
+```sh
+sudo rpm-ostree install gcc gcc-c++ pkg-config fontconfig-devel freetype-devel \
+  libxkbcommon-devel libxkbcommon-x11-devel wayland-devel libxkbcommon-x11 \
+  libxcb-devel alsa-lib-devel vulkan-loader-devel
+systemctl reboot
+```
+
+On Fedora Workstation or another DNF-based system:
+
+```sh
+sudo dnf install gcc gcc-c++ pkgconf-pkg-config fontconfig-devel freetype-devel \
+  libxkbcommon-devel libxkbcommon-x11-devel wayland-devel libxcb-devel \
+  alsa-lib-devel vulkan-loader-devel
+```
+
+On Debian or Ubuntu:
+
+```sh
+sudo apt install build-essential pkg-config libfontconfig1-dev libfreetype-dev \
+  libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev \
+  libasound2-dev libvulkan-dev
+```
+
+These are needed for desktop builds and desktop end-to-end tests. Server and
+core-only builds do not need the GPUI desktop libraries. On Linux, if the
+fontconfig development package is unavailable, set `RUST_FONTCONFIG_DLOPEN=1`
+when building; installing the development packages above is the recommended
+setup.
+
 Start the REST API with the default local SQLite database
 (`ferris-workflow.db` in the project root):
 

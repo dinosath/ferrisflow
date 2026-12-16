@@ -29,13 +29,28 @@ This repository contains Ferrisflow, a Rust workflow application. Its UI is writ
 - Confirm destructive actions with an alert dialog whose button names the action ("Delete"). Error messages say what happened and how to recover.
 - Hold view state in `Entity<T>`; load data with `cx.spawn` and `Remote<T>` so stale replies are ignored and old data stays visible while refreshing.
 - Keep logic that does not need GPUI (formatting, load state) in `ferrisflow-client` so it can be unit-tested without a window.
+- Give every control a name a test can find: `aria_label` on inputs and textareas, a visible label or tooltip on buttons (`Button` has no `aria_label`).
+
+## Testing
+
+Anything checked by hand in the running app must also exist as a test, in the same change. Do not leave a flow verified only by an ad-hoc driver session.
+
+- Unit tests sit next to the code (`#[cfg(test)]`). Pure logic (manifest and view mapping, form parsing, routes, versions) is tested there, without a window.
+- Core and offline behavior is tested through `LocalBackend` in `crates/ferrisflow-client/tests/local_backend.rs`. Server routes are tested in `ferrisflow-server`.
+- End to end tests live in `crates/ferrisflow-desktop/tests/e2e/` (`harness.rs`, then one module per area: `shell`, `plugins`, `workflows`, `data_tables`). Each test opens the real app in a headless window on a fresh offline database and walks a flow with `#[gpui_kit::test]`. Add a test to the matching module, or a new module listed in `main.rs`.
+  - Use the `Ui` helper: `click`, `fill`, `press`, `wait_for_label`, `has`, `value_of`. It finds controls by accessible label and waits for the database's replies.
+  - Test the failure case too (blank name, invalid input), not only the happy path.
+  - After writing a test, break the code under test once and confirm the test fails.
+  - Text without an accessible label cannot be asserted; add a label to the control instead of testing pixels.
+- The real binary can be driven with the `driver` feature. Run `crates/ferrisflow-desktop/e2e/smoke.txt` with `FERRISFLOW_DATA_DIR=$(mktemp -d) GPUI_KIT_DRIVER=stdin GPUI_KIT_DRIVER_SIZE=1300x800 cargo run -q -p ferrisflow-desktop --features driver < crates/ferrisflow-desktop/e2e/smoke.txt`. It needs a display and starts with `wait 6000` because a cold build races start-up. Screenshots are not supported on every platform; `click label:zzz` lists the visible labels.
 
 ## Building and checking
 
 - Server and core: `cargo check -p ferrisflow-core -p ferrisflow-server`.
 - Offline path: `cargo test -p ferrisflow-client --features local` and `cargo test -p ferrisflow-local`.
+- UI and end to end: `cargo test -p ferrisflow-ui` and `cargo test -p ferrisflow-desktop --test e2e`. Everything: `cargo test --workspace --all-features`.
 - Web: `cargo check -p ferrisflow-web --target wasm32-unknown-unknown`; bundle with `mise run frontend-build` (trunk).
-- Desktop on Linux needs system libraries for GPUI (fontconfig, freetype, xkbcommon, wayland, xcb, alsa, vulkan). The mobile crate targets iOS only: GPUI has no Android backend.
+- Desktop on Linux needs system libraries for GPUI (fontconfig, freetype, xkbcommon, wayland, xcb, alsa, vulkan). Without the fontconfig and xkbcommon development packages, build with `RUST_FONTCONFIG_DLOPEN=1` and a `LIBRARY_PATH` that holds `libxkbcommon.so` and `libxkbcommon-x11.so` symlinks. The mobile crate targets iOS only: GPUI has no Android backend.
 
 ## cargo-dist release workflow
 
