@@ -5,6 +5,7 @@
 
 mod account;
 mod app;
+mod data_tables;
 mod assets;
 mod executions;
 mod nav;

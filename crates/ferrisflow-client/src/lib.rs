@@ -20,8 +20,8 @@ pub use remote::Remote;
 #[cfg(feature = "local")]
 pub use local::LocalBackend;
 pub use types::{
-    AiProvider, AiProviderDraft, AuthOptions, ChatReply, ChatTurn, Execution, ExecutionStep,
-    ListQuery, Page, Principal, RunOutcome, Validation, Workflow, WorkflowDraft,
+    AiProvider, AiProviderDraft, AuthOptions, ChatReply, ChatTurn, DatabaseTables, Execution, ExecutionStep,
+    ListQuery, Page, Principal, RunOutcome, TableRecords, Validation, Workflow, WorkflowDraft,
 };
 
 use async_trait::async_trait;
@@ -62,6 +62,9 @@ pub trait Backend {
     async fn run_workflow(&self, id: i32, input: Option<Value>) -> BackendResult<RunOutcome>;
 
     async fn executions(&self) -> BackendResult<Vec<Execution>>;
+
+    async fn database_tables(&self) -> BackendResult<DatabaseTables>;
+    async fn table_records(&self, table: &str) -> BackendResult<TableRecords>;
 
     async fn ai_providers(&self) -> BackendResult<Vec<AiProvider>>;
     async fn create_ai_provider(&self, draft: &AiProviderDraft) -> BackendResult<AiProvider>;

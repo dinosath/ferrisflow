@@ -229,3 +229,22 @@ pub struct AuthOptions {
 fn default_true() -> bool {
     true
 }
+
+/// The tables of the connected database.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct DatabaseTables {
+    /// `sqlite` or `postgres`.
+    #[serde(default)]
+    pub backend: String,
+    #[serde(default)]
+    pub tables: Vec<String>,
+}
+
+/// Column names and rows of one table. Each row is a JSON object keyed by column.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct TableRecords {
+    #[serde(default)]
+    pub columns: Vec<String>,
+    #[serde(default)]
+    pub rows: Vec<Value>,
+}

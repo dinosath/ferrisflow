@@ -2,6 +2,7 @@
 
 use crate::{
     account::Account,
+    data_tables::DataTables,
     executions::ExecutionList,
     nav::{Destination, Navigate, Route},
     overview::Overview,
@@ -196,7 +197,12 @@ impl Workspace {
             Route::Credentials => self.show_static(Resource::credentials(), cx),
             Route::Variables => self.show_static(Resource::variables(), cx),
             Route::Account => self.show_static(Account::new(self.principal.clone()), cx),
-            Route::DataTables | Route::Pages | Route::Plugins => {
+            Route::DataTables => {
+                let page = cx.new(|cx| DataTables::new(backend, window, cx));
+                self.page = page.into();
+                self._page_subscription = None;
+            }
+            Route::Pages | Route::Plugins => {
                 self.show_static(Resource::not_yet(route.destination().label()), cx)
             }
         }

@@ -1,6 +1,7 @@
 //! REST backend used by the web app (and by anything that talks to a server).
 
 use crate::{
+    DatabaseTables, TableRecords,
     AiProvider, AiProviderDraft, AuthOptions, Backend, BackendError, BackendKind, BackendResult,
     ChatReply, ChatTurn, Execution, ErrorKind, ListQuery, Page, Principal, RunOutcome, Validation,
     Workflow, WorkflowDraft,
@@ -200,6 +201,14 @@ impl Backend for HttpBackend {
 
     async fn executions(&self) -> BackendResult<Vec<Execution>> {
         self.json(self.request(Method::GET, "/api/executions")).await
+    }
+
+    async fn database_tables(&self) -> BackendResult<DatabaseTables> {
+        self.json(self.request(Method::GET, "/api/database/tables")).await
+    }
+
+    async fn table_records(&self, table: &str) -> BackendResult<TableRecords> {
+        self.json(self.request(Method::GET, &format!("/api/database/tables/{table}/records"))).await
     }
 
     async fn ai_providers(&self) -> BackendResult<Vec<AiProvider>> {

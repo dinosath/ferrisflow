@@ -141,3 +141,21 @@ async fn assistant_without_a_provider_says_what_to_do() {
     assert!(!error.message().is_empty());
     let _ = std::fs::remove_file(path);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn database_tables_and_records_are_browsable_offline() {
+    let (backend, path) = backend().await;
+    backend.create_workflow(&WorkflowDraft::blank("Browse me")).await.unwrap();
+
+    let tables = backend.database_tables().await.unwrap();
+    assert_eq!(tables.backend, "sqlite");
+    assert!(tables.tables.iter().any(|table| table == "workflows"));
+
+    let records = backend.table_records("workflows").await.unwrap();
+    assert!(records.columns.iter().any(|column| column == "name"));
+    assert!(records.rows.iter().any(|row| row["name"] == "Browse me"));
+
+    let missing = backend.table_records("no_such_table").await.unwrap_err();
+    assert_eq!(missing.kind(), ErrorKind::NotFound);
+    let _ = std::fs::remove_file(path);
+}

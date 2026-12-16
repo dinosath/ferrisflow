@@ -1,6 +1,7 @@
 //! In-process backend: calls the embedded core directly, so it works offline.
 
 use crate::{
+    DatabaseTables, TableRecords,
     AiProvider, AiProviderDraft, AuthOptions, Backend, BackendError, BackendKind, BackendResult,
     ChatReply, ChatTurn, ErrorKind, Execution, ListQuery, Page, Principal, RunOutcome, Validation,
     Workflow, WorkflowDraft,
@@ -131,6 +132,15 @@ impl Backend for LocalBackend {
 
     async fn executions(&self) -> BackendResult<Vec<Execution>> {
         self.on_core(|core| async move { convert(core.workflows().executions().await?) }).await
+    }
+
+    async fn database_tables(&self) -> BackendResult<DatabaseTables> {
+        self.on_core(|core| async move { convert(core.workflows().database_tables().await?) }).await
+    }
+
+    async fn table_records(&self, table: &str) -> BackendResult<TableRecords> {
+        let table = table.to_owned();
+        self.on_core(move |core| async move { convert(core.workflows().database_records(&table).await?) }).await
     }
 
     async fn ai_providers(&self) -> BackendResult<Vec<AiProvider>> {
