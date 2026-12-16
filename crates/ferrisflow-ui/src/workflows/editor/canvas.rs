@@ -9,6 +9,7 @@ use super::{EditorView, WorkflowEditor};
 use crate::parts;
 use ferrisflow_client::ows_canvas::{self as oc, TASK_KINDS};
 use gpui_kit::assets::IconName;
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::{
     ActiveTheme as _, WindowExt as _,
     alert::Alert,
@@ -58,8 +59,45 @@ impl gpui_kit::Render for NodeChip {
 }
 
 impl WorkflowEditor {
+    /// Ctrl (or Cmd) with the wheel over the canvas zooms it. It is a capture listener on the whole
+    /// editor, registered before the page body: the body scrolls on a wheel event and would
+    /// otherwise consume it before the canvas saw it. Pinch is handled on the canvas itself.
+    pub(super) fn zoom_gesture_layer(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let board = self.board_bounds.clone();
+        let editor = cx.entity();
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let (board, editor) = (board.clone(), editor.clone());
+                window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                    if !phase.capture() || !(event.modifiers.control || event.modifiers.platform) {
+                        return;
+                    }
+                    let Some(bounds) = board.get() else { return };
+                    if !bounds.contains(&window.mouse_position()) {
+                        return;
+                    }
+                    let up = f32::from(event.delta.pixel_delta(px(16.)).y);
+                    if up == 0.0 {
+                        return;
+                    }
+                    let change = if up > 0.0 { ZOOM_STEP } else { -ZOOM_STEP };
+                    editor.update(cx, |this, cx| {
+                        this.zoom = zoomed(this.zoom, change);
+                        cx.notify();
+                    });
+                    cx.stop_propagation();
+                });
+            },
+        )
+        .absolute()
+        .size_full()
+    }
+
     /// The Definition field: the canvas or the JSON, whichever the person picked.
     pub(super) fn render_definition(&self, cx: &mut Context<Self>) -> Field {
+        // Painting the canvas records where it is; if it is not shown, no zoom should land on it.
+        self.board_bounds.set(None);
         let canvas_selected = self.view == EditorView::Canvas;
         let picker = h_flex()
             .gap_2()
@@ -266,7 +304,11 @@ impl WorkflowEditor {
                                 cx.notify();
                             })),
                     )
-                    .child(div().text_sm().text_color(muted).child(format!("{}%", self.zoom))),
+                    .child({
+                        // Recorded for the end-to-end tests, which read the zoom level as text.
+                        let level = format!("{}%", self.zoom);
+                        div().text_sm().text_color(muted).child(level.clone()).test_text(level)
+                    }),
             );
         }
         if nodes.is_empty() {
@@ -301,6 +343,7 @@ impl WorkflowEditor {
             .collect();
         let line_color = cx.theme().muted_foreground;
 
+        let board_bounds = self.board_bounds.clone();
         let mut board = div()
             .id("ows-canvas")
             .relative()
@@ -323,18 +366,6 @@ impl WorkflowEditor {
                     this.edit_canvas(window, cx, move |doc| Ok(oc::move_node(doc, &name, position)));
                 }
             }))
-            // Ctrl (or Cmd) with the wheel zooms; a plain scroll is left to the page around it.
-            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
-                if !(event.modifiers.control || event.modifiers.platform) {
-                    return;
-                }
-                let up = f32::from(event.delta.pixel_delta(px(16.)).y);
-                if up != 0.0 {
-                    let change = if up > 0.0 { ZOOM_STEP } else { -ZOOM_STEP };
-                    this.zoom = zoomed(this.zoom, change);
-                    cx.notify();
-                }
-            }))
             .on_pinch(cx.listener(|this, event: &PinchEvent, _, cx| {
                 this.zoom = zoomed(this.zoom, (this.zoom as f32 * event.delta).round() as i32);
                 cx.notify();
@@ -343,6 +374,7 @@ impl WorkflowEditor {
                 canvas(
                     |_, _, _| {},
                     move |bounds, _, window, _| {
+                        board_bounds.set(Some(bounds));
                         for (start, end) in &segments {
                             let path = link_path(*start, *end, bounds.origin);
                             if let Some(path) = path {

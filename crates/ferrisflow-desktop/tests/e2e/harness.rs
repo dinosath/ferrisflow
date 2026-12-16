@@ -3,7 +3,7 @@
 use ferrisflow_local::LocalStore;
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Bounds, MouseButton, Role, TestAppContext, Window, WindowBounds,
+    AnyWindowHandle, App, AppContext as _, Bounds, Modifiers, MouseButton, PinchEvent, PlatformInput, Role, ScrollDelta, ScrollEvent, ScrollSource, TestAppContext, TouchPhase, Window, WindowBounds,
     WindowOptions, point, px, size,
 };
 use std::time::{Duration, Instant};
@@ -97,6 +97,19 @@ impl<'a> Ui<'a> {
         }
     }
 
+
+    /// Whether a visible text element shows exactly this text. Labels only cover controls, so
+    /// plain copy such as an empty state is read from the text the screen paints.
+    pub fn shows_text(&mut self, text: &str) -> bool {
+        self.settle();
+        self.with(|window, _| {
+            gpui_kit::base::test_support::texts(window).iter().any(|shown| shown.visible() && shown.text() == text)
+        })
+    }
+
+    pub fn wait_for_text(&mut self, text: &str) {
+        self.wait_until(&format!("the text {text:?}"), |ui| ui.shows_text(text));
+    }
     pub fn wait_for_label(&mut self, label: &str) {
         self.wait_until(&format!("“{label}”"), |ui| ui.has(label));
     }
@@ -199,6 +212,55 @@ impl<'a> Ui<'a> {
         })
     }
 
+
+    /// A scroll with Ctrl held at a point, as the canvas zoom gesture sends it. `up` zooms in.
+    pub fn ctrl_scroll(&mut self, at: (f32, f32), up: bool) {
+        self.wheel(at, up, true);
+    }
+
+    /// A wheel scroll at a point, with or without Ctrl held.
+    pub fn wheel(&mut self, at: (f32, f32), up: bool, control: bool) {
+        let lines = if up { 40.0 } else { -40.0 };
+        self.with(|window, cx| {
+            window.pointer_move(point(px(at.0), px(at.1)), None, cx);
+        });
+        // The hit test that routes scroll and pinch events is computed when a frame is drawn.
+        self.settle();
+        self.with(|window, cx| {
+            window.dispatch_event(
+                PlatformInput::Scroll(ScrollEvent {
+                    position: point(px(at.0), px(at.1)),
+                    delta: ScrollDelta::Pixels(point(px(0.), px(lines))),
+                    modifiers: Modifiers { control, ..Default::default() },
+                    touch_phase: TouchPhase::Moved,
+                    source: ScrollSource::Pointer,
+                }),
+                cx,
+            );
+        });
+        self.settle();
+    }
+
+    /// A pinch gesture at a point. A positive `change` zooms in by that fraction.
+    pub fn pinch(&mut self, at: (f32, f32), change: f32) {
+        self.with(|window, cx| {
+            window.pointer_move(point(px(at.0), px(at.1)), None, cx);
+        });
+        // The hit test that routes scroll and pinch events is computed when a frame is drawn.
+        self.settle();
+        self.with(|window, cx| {
+            window.dispatch_event(
+                PlatformInput::Pinch(PinchEvent {
+                    position: point(px(at.0), px(at.1)),
+                    delta: change,
+                    modifiers: Modifiers::default(),
+                    phase: TouchPhase::Moved,
+                }),
+                cx,
+            );
+        });
+        self.settle();
+    }
     pub fn drag(&mut self, from: (f32, f32), to: (f32, f32)) {
         self.with(|window, cx| window.drag(point(px(from.0), px(from.1)), point(px(to.0), px(to.1)), cx));
         self.settle();

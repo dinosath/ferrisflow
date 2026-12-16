@@ -2,7 +2,7 @@ use crate::harness::Ui;
 use gpui_kit::TestAppContext;
 
 /// Create a workflow named `name` from the list and land in its editor.
-fn create(ui: &mut Ui, name: &str) {
+pub(crate) fn create(ui: &mut Ui, name: &str) {
     ui.go("Workflows");
     ui.click("New workflow…");
     ui.fill("Workflow name", name);
@@ -364,4 +364,36 @@ async fn a_trigger_table_can_be_picked_from_the_database(cx: &mut TestAppContext
     ui.wait_until_gone("Trigger table");
     ui.click("Remove trigger Database Trigger");
     ui.wait_until_gone("Remove trigger Database Trigger");
+}
+
+#[gpui_kit::test]
+async fn ctrl_wheel_and_pinch_zoom_the_canvas(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    create(&mut ui, "Daily report");
+    ui.wait_for_label("Edit start");
+    ui.wait_for_text("100%");
+    let at = ui.center_of("Edit start");
+
+    // Ctrl+wheel down zooms out by one step.
+    // Over empty canvas beside the node: the node card itself covers the canvas underneath it.
+    ui.ctrl_scroll((at.0 + 110.0, at.1), false);
+    ui.wait_for_text("90%");
+    let (out_x, out_y) = ui.center_of("Edit start");
+
+    // A pinch that opens by half zooms in by half of the current level: 90% → 135%.
+    ui.pinch(at, 0.5);
+    ui.wait_for_text("135%");
+    let (in_x, in_y) = ui.center_of("Edit start");
+    assert!(in_x > out_x && in_y > out_y, "zooming in should move the node away from the origin: {out_x},{out_y} → {in_x},{in_y}");
+}
+
+#[gpui_kit::test]
+async fn a_plain_wheel_over_the_canvas_does_not_zoom_it(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    create(&mut ui, "Daily report");
+    ui.wait_for_label("Edit start");
+    ui.wait_for_text("100%");
+    let at = ui.center_of("Edit start");
+    ui.wheel((at.0 + 110.0, at.1), false, false);
+    assert!(ui.shows_text("100%"), "a plain scroll must leave the zoom alone");
 }

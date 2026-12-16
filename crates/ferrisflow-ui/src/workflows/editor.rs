@@ -89,6 +89,8 @@ pub struct WorkflowEditor {
     node_search: Entity<InputState>,
     /// The canvas zoom, in percent.
     zoom: i32,
+    /// Where the canvas was last painted, in window pixels; None while it is not shown.
+    board_bounds: Rc<std::cell::Cell<Option<gpui_kit::Bounds<gpui_kit::Pixels>>>>,
 }
 
 impl WorkflowEditor {
@@ -158,6 +160,7 @@ impl WorkflowEditor {
             _tables_task: None,
             node_search,
             zoom: 100,
+            board_bounds: Rc::new(std::cell::Cell::new(None)),
         };
         this.load(window, cx);
         this
@@ -615,6 +618,8 @@ impl Render for WorkflowEditor {
         };
         v_flex()
             .size_full()
+            // First, so its capture listener runs before the body scrolls and swallows Ctrl+wheel.
+            .child(self.zoom_gesture_layer(cx))
             .child(parts::page_header_with(
                 title_element,
                 h_flex()

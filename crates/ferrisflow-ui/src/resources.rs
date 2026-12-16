@@ -2,6 +2,7 @@
 
 use crate::parts;
 use gpui_kit::assets::IconName;
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::{
     App, IntoElement, ParentElement as _, RenderOnce, SharedString, Styled as _, Window, div,
     component::{
@@ -43,7 +44,10 @@ impl RenderOnce for Resource {
             v_flex().flex_1().p_6().child(
                 Empty::new().header(
                     EmptyHeader::new()
-                        .title(EmptyTitle::new().child(self.empty_title))
+                        // The text is recorded for the end-to-end tests, which read what is on screen.
+                        .title(EmptyTitle::new().child(
+                            div().child(self.empty_title.clone()).test_text(self.empty_title),
+                        ))
                         .description(EmptyDescription::new().child(self.empty_copy)),
                 ),
             ),

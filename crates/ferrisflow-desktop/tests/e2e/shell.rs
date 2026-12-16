@@ -49,3 +49,17 @@ async fn the_tenant_switcher_changes_the_header_label(cx: &mut TestAppContext) {
     ui.wait_until_gone("Platform · Engineering team");
     assert!(!ui.has("Ferrisflow"), "the old tenant name should be gone: {:?}", ui.labels());
 }
+
+#[gpui_kit::test]
+async fn credentials_and_variables_keep_their_content_after_a_redraw(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    for (screen, empty_state) in
+        [("Credentials", "No credentials configured yet"), ("Variables", "No variables defined")]
+    {
+        ui.go(screen);
+        ui.wait_for_text(empty_state);
+        // A redraw of the shell used to leave these pages blank.
+        ui.with(|window, _| window.refresh());
+        ui.wait_for_text(empty_state);
+    }
+}

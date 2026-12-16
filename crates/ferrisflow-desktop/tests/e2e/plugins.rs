@@ -99,3 +99,28 @@ async fn the_content_types_page_creates_a_type_and_opens_it(cx: &mut TestAppCont
     ui.click("Article");
     ui.wait_for_label("Export type plugin");
 }
+
+#[gpui_kit::test]
+async fn a_workflow_list_view_lists_only_the_workflows_it_names(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    crate::workflows::create(&mut ui, "Daily report");
+    crate::workflows::create(&mut ui, "Other work");
+
+    ui.go("Plugins");
+    ui.click("Import plugin…");
+    ui.fill(
+        "Plugin package JSON",
+        r#"{"plugin":{"id":"acme.wf","name":"Workflow list plugin","version":"1.0.0"},"menuItems":[{"label":"Acme workflows","path":"/plugins/acme.wf/views/wf"}],"views":[{"id":"wf","name":"Acme workflows","type":"workflow-list","config":{"workflowNames":["daily-report"]}}]}"#,
+    );
+    ui.click("Import");
+    ui.wait_for_label("Remove Workflow list plugin");
+    // The plugin menu reloads when the screen changes, so visit another screen first.
+    ui.go("Overview");
+    ui.wait_for_label("Acme workflows");
+
+    ui.click("Acme workflows");
+    ui.wait_for_label("Configure view…");
+    // One row per named workflow: its run button is the only one on the view.
+    let runs = ui.labels().iter().filter(|label| *label == "Run…").count();
+    assert_eq!(runs, 1, "only the named workflow should be listed: {:?}", ui.labels());
+}
