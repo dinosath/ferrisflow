@@ -8,7 +8,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::InteractiveElement as _;
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
+    App, AppContext as _, Context, Div, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
     SharedString, Styled as _, Subscription, Window, div,
     component::{
         ActiveTheme as _, WindowExt as _,
@@ -61,7 +61,7 @@ impl WorkflowEditor {
     pub fn new(backend: Rc<dyn Backend>, id: i32, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
         let description = cx.new(|cx| InputState::new(window, cx).placeholder("What does it do?"));
-        let definition = cx.new(|cx| TextareaState::new(window, cx).rows(22));
+        let definition = cx.new(|cx| TextareaState::new(window, cx).rows(12));
         let output = cx.new(|cx| TextareaState::new(window, cx).rows(8));
         // Any edit can change whether there is something to save.
         let watch = |cx: &mut Context<Self>, state: &Entity<InputState>, window: &mut Window| {
@@ -318,7 +318,7 @@ impl WorkflowEditor {
                         v_flex()
                             .gap_1()
                             .child(div().text_sm().text_color(cx.theme().muted_foreground).child("Output"))
-                            .child(Textarea::new(&self.output).readonly(true).aria_label("Run output")),
+                            .child(code(cx, Textarea::new(&self.output).readonly(true).aria_label("Run output"))),
                     )
                 })
         })
@@ -362,7 +362,7 @@ impl Render for WorkflowEditor {
                         .child(
                             Field::new()
                                 .label("Definition")
-                                .child(Textarea::new(&self.definition).aria_label("Workflow definition")),
+                                .child(code(cx, Textarea::new(&self.definition).aria_label("Workflow definition"))),
                         ),
                 )
                 .children(self.render_check(cx))
@@ -387,4 +387,9 @@ impl Render for WorkflowEditor {
             ))
             .child(body)
     }
+}
+
+/// JSON reads better in the theme's monospace font.
+fn code(cx: &App, field: impl IntoElement) -> Div {
+    div().font_family(cx.theme().mono_font_family.clone()).child(field)
 }

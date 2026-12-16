@@ -110,7 +110,12 @@ impl Backend for HttpBackend {
         match self.json::<Principal>(self.request(Method::GET, "/api/auth/me")).await {
             Ok(principal) => Ok(Some(principal)),
             Err(error) if error.is_unauthorized() => Ok(None),
-            Err(error) => Err(error),
+            // A server with password sign-in but no token validator answers
+            // requests without credentials with 503. That still means "sign in".
+            Err(error) => match self.auth_options().await {
+                Ok(options) if options.internal_auth_enabled && self.authorization.borrow().is_none() => Ok(None),
+                _ => Err(error),
+            },
         }
     }
 
@@ -126,13 +131,20 @@ impl Backend for HttpBackend {
             .client
             .get(format!("{}/api/auth/me", self.base_url))
             .header(AUTHORIZATION, header.clone());
-        let principal = self.json::<Principal>(request).await.map_err(|error| {
-            if error.is_unauthorized() {
-                BackendError::new(ErrorKind::Unauthorized, "Wrong username or password.")
-            } else {
-                error
+        let principal = match self.json::<Principal>(request).await {
+            Ok(principal) => principal,
+            Err(error) => {
+                // Without a token validator the server answers bad credentials with 503.
+                let rejected = error.is_unauthorized()
+                    || (error.kind() == ErrorKind::Failed
+                        && self.auth_options().await.is_ok_and(|options| options.internal_auth_enabled));
+                return Err(if rejected {
+                    BackendError::new(ErrorKind::Unauthorized, "Wrong username or password.")
+                } else {
+                    error
+                });
             }
-        })?;
+        };
         store_authorization(Some(&header));
         *self.authorization.borrow_mut() = Some(header);
         Ok(principal)

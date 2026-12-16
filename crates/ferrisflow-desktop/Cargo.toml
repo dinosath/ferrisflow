@@ -11,6 +11,11 @@ repository.workspace = true
 name = "ferrisflow-desktop"
 path = "src/main.rs"
 
+[features]
+# Lets scripts drive the running app for screenshots and checks (debug builds only).
+# See https://gpui-kit.com/docs/driver
+driver = ["gpui-kit/driver"]
+
 [dependencies]
 ferrisflow-local = { path = "../ferrisflow-local" }
 ferrisflow-ui = { path = "../ferrisflow-ui" }

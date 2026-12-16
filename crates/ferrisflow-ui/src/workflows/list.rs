@@ -11,6 +11,7 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Sizable as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
+        dialog::DialogButtonProps,
         empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle},
         h_flex,
         input::{Input, InputEvent, InputState},
@@ -100,36 +101,20 @@ impl WorkflowList {
         window.open_dialog(cx, move |dialog, _, _| {
             let list = list.clone();
             let name_input = name.clone();
+            // Enter and the Create button both confirm, so they share this handler.
             dialog
                 .title("New workflow")
                 .child(Input::new(&name))
-                .footer(
-                    h_flex()
-                        .gap_2()
-                        .child(
-                            Button::new("create-workflow").primary().label("Create").on_click({
-                                let list = list.clone();
-                                let name_input = name_input.clone();
-                                move |_, window, cx| {
-                                    let name = name_input.read(cx).value().trim().to_owned();
-                                    if name.is_empty() {
-                                        window.push_notification(
-                                            (NotificationType::Warning, "Name the workflow to create it."),
-                                            cx,
-                                        );
-                                        return;
-                                    }
-                                    window.close_dialog(cx);
-                                    list.update(cx, |list, cx| list.create(name, window, cx));
-                                }
-                            }),
-                        )
-                        .child(
-                            Button::new("cancel-new-workflow")
-                                .label("Cancel")
-                                .on_click(|_, window, cx| window.close_dialog(cx)),
-                        ),
-                )
+                .button_props(DialogButtonProps::default().ok_text("Create").cancel_text("Cancel"))
+                .on_ok(move |_, window, cx| {
+                    let name = name_input.read(cx).value().trim().to_owned();
+                    if name.is_empty() {
+                        window.push_notification((NotificationType::Warning, "Name the workflow to create it."), cx);
+                        return false;
+                    }
+                    list.update(cx, |list, cx| list.create(name, window, cx));
+                    true
+                })
         });
     }
 
