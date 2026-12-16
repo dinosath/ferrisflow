@@ -15,11 +15,9 @@ pub enum Route {
     WorkflowDetail(i32),
     WorkflowEdit(i32),
     Executions,
-    Execution { workflow_id: Option<i32>, execution_id: String },
     Credentials,
     Variables,
     Plugins,
-    PluginDetail(String),
     AiSettings,
     Account,
 }
@@ -37,10 +35,10 @@ impl Route {
             Self::Workflows | Self::NewWorkflow | Self::WorkflowDetail(_) | Self::WorkflowEdit(_) => {
                 Destination::Workflows
             }
-            Self::Executions | Self::Execution { .. } => Destination::Executions,
+            Self::Executions => Destination::Executions,
             Self::Credentials => Destination::Credentials,
             Self::Variables => Destination::Variables,
-            Self::Plugins | Self::PluginDetail(_) => Destination::Plugins,
+            Self::Plugins => Destination::Plugins,
             Self::AiSettings => Destination::AiSettings,
             Self::Account => Destination::Account,
         }

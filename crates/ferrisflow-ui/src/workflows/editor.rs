@@ -1,6 +1,7 @@
 //! Editing one workflow: its details, its definition, and running it.
 
 use super::assistant::{AssistantEvent, AssistantPanel};
+use super::settings_dialog::SettingsDialog;
 use crate::nav::{Navigate, Route};
 use crate::parts;
 use ferrisflow_client::{Remote, format};
@@ -15,6 +16,7 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, WindowExt as _,
         alert::Alert,
+        dialog::DialogButtonProps,
         button::{Button, ButtonVariants as _},
         form::{Field, Form},
         h_flex,
@@ -47,6 +49,7 @@ pub struct WorkflowEditor {
     output: Entity<TextareaState>,
     assistant: Entity<AssistantPanel>,
     active: bool,
+    version: i32,
     saving: bool,
     running: bool,
     checking: bool,
@@ -94,6 +97,7 @@ impl WorkflowEditor {
             output,
             assistant,
             active: false,
+            version: 1,
             saving: false,
             running: false,
             checking: false,
@@ -133,6 +137,7 @@ impl WorkflowEditor {
             state.set_value(format::pretty_json(&workflow.definition_json), window, cx)
         });
         self.active = workflow.active;
+        self.version = workflow.version;
     }
 
     fn draft(&self, cx: &Context<Self>) -> WorkflowDraft {
@@ -141,7 +146,7 @@ impl WorkflowEditor {
             name: self.name.read(cx).value().trim().to_owned(),
             description: (!description.is_empty()).then_some(description),
             active: self.active,
-            version: self.saved.value().map_or(1, |workflow| workflow.version),
+            version: self.version,
             definition_json: self.definition.read(cx).value().to_string(),
         }
     }
@@ -153,7 +158,46 @@ impl WorkflowEditor {
         draft.name != saved.name
             || draft.description != saved.description
             || draft.active != saved.active
+            || draft.version != saved.version
             || draft.definition_json != format::pretty_json(&saved.definition_json)
+    }
+
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let definition = self.definition.read(cx).value().to_string();
+        let (version, id) = (self.version, self.id);
+        let settings = cx.new(|cx| SettingsDialog::new(&definition, version, id, window, cx));
+        let editor = cx.entity();
+        window.open_dialog(cx, move |dialog, _, _| {
+            let (editor, settings_view) = (editor.clone(), settings.clone());
+            dialog
+                .title("Workflow settings")
+                .w(gpui_kit::px(560.))
+                .child(settings.clone())
+                .button_props(DialogButtonProps::default().ok_text("Apply"))
+                .footer(crate::parts::confirm_footer("Apply"))
+                .on_ok(move |_, window, cx| {
+                    editor.update(cx, |editor, cx| editor.apply_settings(&settings_view, window, cx))
+                })
+        });
+    }
+
+    /// Fold the dialog into the form. Returns whether the dialog may close.
+    fn apply_settings(
+        &mut self, settings: &Entity<SettingsDialog>, window: &mut Window, cx: &mut Context<Self>,
+    ) -> bool {
+        let definition = self.definition.read(cx).value().to_string();
+        match settings.read(cx).apply(&definition, cx) {
+            Ok((definition, version)) => {
+                self.definition.update(cx, |state, cx| state.set_value(definition, window, cx));
+                self.version = version;
+                cx.notify();
+                true
+            }
+            Err(message) => {
+                window.push_notification((NotificationType::Error, message), cx);
+                false
+            }
+        }
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -265,6 +309,13 @@ impl WorkflowEditor {
     fn render_toolbar(&self, dirty: bool, cx: &mut Context<Self>) -> impl IntoElement {
         h_flex()
             .gap_2()
+            .child(
+                Button::new("workflow-settings")
+                    .outline()
+                    .icon(IconName::Settings)
+                    .label("Settings…")
+                    .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
+            )
             .child(
                 Button::new("check-definition")
                     .outline()

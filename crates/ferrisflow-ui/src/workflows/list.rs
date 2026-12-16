@@ -100,7 +100,8 @@ impl WorkflowList {
             dialog
                 .title("New workflow")
                 .child(Input::new(&name))
-                .button_props(DialogButtonProps::default().ok_text("Create").cancel_text("Cancel"))
+                .button_props(DialogButtonProps::default().ok_text("Create"))
+                .footer(parts::confirm_footer("Create"))
                 .on_ok(move |_, window, cx| {
                     let name = name_input.read(cx).value().trim().to_owned();
                     if name.is_empty() {
@@ -216,7 +217,8 @@ impl WorkflowList {
                 .title("Import workflow")
                 .w(gpui_kit::px(576.))
                 .child(body)
-                .button_props(DialogButtonProps::default().ok_text("Import").cancel_text("Cancel"))
+                .button_props(DialogButtonProps::default().ok_text("Import"))
+                .footer(parts::confirm_footer("Import"))
                 .on_ok(move |_, window, cx| {
                     let raw = source.read(cx).value().to_string();
                     match transfer::parse_workflow(&raw) {

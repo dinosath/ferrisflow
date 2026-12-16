@@ -188,10 +188,6 @@ impl Workspace {
                 let page = cx.new(|cx| ExecutionList::new(backend, None, window, cx));
                 self.mount(page, window, cx);
             }
-            Route::Execution { execution_id, .. } => {
-                let page = cx.new(|cx| ExecutionList::new(backend, Some(execution_id), window, cx));
-                self.mount(page, window, cx);
-            }
             Route::AiSettings => {
                 let page = cx.new(|cx| AiProviders::new(backend, window, cx));
                 self.page = page.into();
@@ -200,7 +196,7 @@ impl Workspace {
             Route::Credentials => self.show_static(Resource::credentials(), cx),
             Route::Variables => self.show_static(Resource::variables(), cx),
             Route::Account => self.show_static(Account::new(self.principal.clone()), cx),
-            Route::DataTables | Route::Pages | Route::Plugins | Route::PluginDetail(_) => {
+            Route::DataTables | Route::Pages | Route::Plugins => {
                 self.show_static(Resource::not_yet(route.destination().label()), cx)
             }
         }

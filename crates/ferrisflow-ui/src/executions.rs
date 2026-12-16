@@ -2,7 +2,7 @@
 
 use crate::{
     nav::{Navigate, Route},
-    parts,
+    parts::{self, Choice, ChoiceState},
 };
 use ferrisflow_client::{Remote, format};
 use ferrisflow_client::{Backend, Execution, ListQuery};
@@ -10,7 +10,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, Task, Window, div,
+    Styled as _, Subscription, Task, Window, div,
     component::{
         ActiveTheme as _, IndexPath, Sizable as _, WindowExt as _,
         alert::Alert,
@@ -18,7 +18,7 @@ use gpui_kit::{
         empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle},
         h_flex,
         input::{Input, InputEvent, InputState, Textarea, TextareaState},
-        select::{Select, SelectEvent, SelectItem, SelectState},
+        select::{Select, SelectEvent, SelectState},
         scroll::ScrollableElement as _,
         skeleton::Skeleton,
         table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow},
@@ -26,33 +26,6 @@ use gpui_kit::{
     },
 };
 use std::rc::Rc;
-
-/// One entry of a filter drop-down. `value` is "" for "all".
-#[derive(Clone)]
-struct Choice {
-    value: SharedString,
-    title: SharedString,
-}
-
-impl Choice {
-    fn new(value: impl Into<SharedString>, title: impl Into<SharedString>) -> Self {
-        Self { value: value.into(), title: title.into() }
-    }
-}
-
-impl SelectItem for Choice {
-    type Value = SharedString;
-
-    fn title(&self) -> SharedString {
-        self.title.clone()
-    }
-
-    fn value(&self) -> &Self::Value {
-        &self.value
-    }
-}
-
-type ChoiceState = Entity<SelectState<Vec<Choice>>>;
 
 pub struct ExecutionList {
     backend: Rc<dyn Backend>,
