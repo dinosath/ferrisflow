@@ -15,6 +15,7 @@ pub fn api_error(error: CoreError) -> ApiError {
         CoreError::InvalidWorkflow(_) | CoreError::Unprocessable(_) => {
             StatusCode::UNPROCESSABLE_ENTITY
         }
+        CoreError::Forbidden(_) => StatusCode::FORBIDDEN,
         CoreError::Conflict(_) => StatusCode::CONFLICT,
         CoreError::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
         CoreError::Upstream(_) => StatusCode::BAD_GATEWAY,

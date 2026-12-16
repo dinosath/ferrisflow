@@ -6,6 +6,7 @@ use crate::{
     executions::ExecutionList,
     nav::{Destination, Navigate, Route},
     overview::Overview,
+    plugins::Plugins,
     parts,
     resources::Resource,
     settings::ai_providers::AiProviders,
@@ -202,7 +203,12 @@ impl Workspace {
                 self.page = page.into();
                 self._page_subscription = None;
             }
-            Route::Pages | Route::Plugins => {
+            Route::Plugins => {
+                let page = cx.new(|cx| Plugins::new(backend, cx));
+                self.page = page.into();
+                self._page_subscription = None;
+            }
+            Route::Pages => {
                 self.show_static(Resource::not_yet(route.destination().label()), cx)
             }
         }

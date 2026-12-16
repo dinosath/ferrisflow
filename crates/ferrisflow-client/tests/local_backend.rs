@@ -159,3 +159,21 @@ async fn database_tables_and_records_are_browsable_offline() {
     assert_eq!(missing.kind(), ErrorKind::NotFound);
     let _ = std::fs::remove_file(path);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn built_in_plugins_stay_enabled_and_installed() {
+    let (backend, path) = backend().await;
+    let plugins = backend.plugins().await.unwrap();
+    let builtin = plugins.iter().find(|plugin| plugin.is_builtin()).expect("a bundled plugin");
+    assert!(builtin.enabled);
+
+    let refused = backend.set_plugin_enabled(&builtin.uid, false).await.unwrap_err();
+    assert!(refused.message().contains("Built-in"), "{}", refused.message());
+    assert!(backend.delete_plugin(&builtin.uid).await.is_err());
+    assert_eq!(backend.delete_plugin("missing").await.unwrap_err().kind(), ErrorKind::NotFound);
+
+    // Menu entries only come from enabled plugins.
+    let items = backend.plugin_menu_items().await.unwrap();
+    assert!(items.iter().all(|item| plugins.iter().any(|plugin| plugin.uid == item.plugin_uid && plugin.enabled)));
+    let _ = std::fs::remove_file(path);
+}

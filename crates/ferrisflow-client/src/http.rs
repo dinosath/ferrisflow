@@ -1,6 +1,7 @@
 //! REST backend used by the web app (and by anything that talks to a server).
 
 use crate::{
+    MenuItem, Plugin,
     DatabaseTables, TableRecords,
     AiProvider, AiProviderDraft, AuthOptions, Backend, BackendError, BackendKind, BackendResult,
     ChatReply, ChatTurn, Execution, ErrorKind, ListQuery, Page, Principal, RunOutcome, Validation,
@@ -201,6 +202,26 @@ impl Backend for HttpBackend {
 
     async fn executions(&self) -> BackendResult<Vec<Execution>> {
         self.json(self.request(Method::GET, "/api/executions")).await
+    }
+
+    async fn plugins(&self) -> BackendResult<Vec<Plugin>> {
+        self.json(self.request(Method::GET, "/api/plugins")).await
+    }
+
+    async fn set_plugin_enabled(&self, uid: &str, enabled: bool) -> BackendResult<Plugin> {
+        self.json(
+            self.request(Method::PUT, &format!("/api/plugins/{uid}/enabled"))
+                .json(&serde_json::json!({ "enabled": enabled })),
+        )
+        .await
+    }
+
+    async fn delete_plugin(&self, uid: &str) -> BackendResult<()> {
+        self.send(self.request(Method::DELETE, &format!("/api/plugins/{uid}"))).await.map(|_| ())
+    }
+
+    async fn plugin_menu_items(&self) -> BackendResult<Vec<MenuItem>> {
+        self.json(self.request(Method::GET, "/api/plugins/menu-items")).await
     }
 
     async fn database_tables(&self) -> BackendResult<DatabaseTables> {

@@ -248,3 +248,38 @@ pub struct TableRecords {
     #[serde(default)]
     pub rows: Vec<Value>,
 }
+
+/// An installed plugin.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Plugin {
+    pub uid: String,
+    pub name: String,
+    pub version: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub manifest: Value,
+    #[serde(default)]
+    pub source_url: Option<String>,
+    pub enabled: bool,
+}
+
+impl Plugin {
+    /// Built-in plugins ship with the app and cannot be disabled or removed.
+    pub fn is_builtin(&self) -> bool {
+        self.manifest["builtin"] == true
+    }
+}
+
+/// A sidebar entry contributed by a plugin.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct MenuItem {
+    pub plugin_uid: String,
+    pub plugin_name: String,
+    pub label: String,
+    pub path: String,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub position: usize,
+}

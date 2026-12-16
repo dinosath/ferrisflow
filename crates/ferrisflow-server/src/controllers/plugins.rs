@@ -1,4 +1,5 @@
 use crate::{app_state::AppState, models::plugin};
+use ferrisflow_core::services::plugins::{MenuItem, PluginResponse};
 use axum::{
     Json, Router,
     extract::{Path, State},
@@ -7,9 +8,9 @@ use axum::{
     routing::get,
 };
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, Set,
+    ActiveModelTrait, EntityTrait, IntoActiveModel, Set,
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
@@ -19,6 +20,10 @@ use std::{
 type ApiResult<T> = Result<T, (StatusCode, Json<Value>)>;
 fn error(status: StatusCode, message: impl ToString) -> (StatusCode, Json<Value>) {
     (status, Json(serde_json::json!({"error": message.to_string()})))
+}
+fn core_error(e: ferrisflow_core::CoreError) -> (StatusCode, Json<Value>) {
+    let (status, body) = crate::error::api_error(e);
+    (status, body)
 }
 fn db_error(e: sea_orm::DbErr) -> (StatusCode, Json<Value>) {
     error(StatusCode::INTERNAL_SERVER_ERROR, e)
@@ -74,43 +79,10 @@ async fn update_plugin_view_config(
         Set(serde_json::to_string(&manifest).map_err(|e| error(StatusCode::BAD_REQUEST, e))?);
     active.updated_at = Set(chrono::Utc::now().naive_utc());
     let updated = active.update(&state.db).await.map_err(db_error)?;
-    let plugin = PluginResponse::try_from(updated)?;
+    let plugin = PluginResponse::try_from(updated).map_err(core_error)?;
     Ok(Json(
         serde_json::json!({"plugin":plugin.uid,"view":view_id,"config":plugin.manifest["views"].as_array().and_then(|views| views.iter().find(|view| view["id"] == view_id)).and_then(|view| view.get("config")).cloned().unwrap_or(Value::Null)}),
     ))
-}
-
-#[derive(Clone, Debug, Serialize)]
-struct PluginResponse {
-    uid: String,
-    name: String,
-    version: String,
-    description: Option<String>,
-    manifest: Value,
-    files: Value,
-    source_url: Option<String>,
-    enabled: bool,
-    created_at: chrono::NaiveDateTime,
-    updated_at: chrono::NaiveDateTime,
-}
-impl TryFrom<plugin::Model> for PluginResponse {
-    type Error = (StatusCode, Json<Value>);
-    fn try_from(row: plugin::Model) -> Result<Self, Self::Error> {
-        Ok(Self {
-            uid: row.uid,
-            name: row.name,
-            version: row.version,
-            description: row.description,
-            manifest: serde_json::from_str(&row.manifest_json)
-                .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e))?,
-            files: serde_json::from_str(&row.files_json)
-                .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e))?,
-            source_url: row.source_url,
-            enabled: row.enabled,
-            created_at: row.created_at,
-            updated_at: row.updated_at,
-        })
-    }
 }
 
 #[derive(Clone)]
@@ -641,12 +613,7 @@ fn active_from_package(
 }
 
 async fn list_plugins(State(state): State<AppState>) -> ApiResult<Json<Vec<PluginResponse>>> {
-    let rows = plugin::Entity::find()
-        .order_by_asc(plugin::Column::Name)
-        .all(&state.db)
-        .await
-        .map_err(db_error)?;
-    Ok(Json(rows.into_iter().map(PluginResponse::try_from).collect::<ApiResult<Vec<_>>>()?))
+    Ok(Json(state.plugins().list().await.map_err(core_error)?))
 }
 async fn create_plugin(
     State(state): State<AppState>, Json(input): Json<Value>,
@@ -662,7 +629,7 @@ async fn create_plugin(
     let row = super::plugin_resources::persist(&state.db, active)
         .await
         .map_err(|e| error(StatusCode::UNPROCESSABLE_ENTITY, e))?;
-    Ok((StatusCode::CREATED, Json(PluginResponse::try_from(row)?)))
+    Ok((StatusCode::CREATED, Json(PluginResponse::try_from(row).map_err(core_error)?)))
 }
 async fn import_plugin_url(
     State(state): State<AppState>, Json(input): Json<ImportUrl>,
@@ -683,7 +650,7 @@ async fn import_plugin_url(
     let row = super::plugin_resources::persist(&state.db, active)
         .await
         .map_err(|e| error(StatusCode::UNPROCESSABLE_ENTITY, e))?;
-    Ok((StatusCode::CREATED, Json(PluginResponse::try_from(row)?)))
+    Ok((StatusCode::CREATED, Json(PluginResponse::try_from(row).map_err(core_error)?)))
 }
 #[derive(Deserialize)]
 struct ImportUrl {
@@ -692,12 +659,7 @@ struct ImportUrl {
 async fn read_plugin(
     State(state): State<AppState>, Path(uid): Path<String>,
 ) -> ApiResult<Json<PluginResponse>> {
-    let row = plugin::Entity::find_by_id(uid)
-        .one(&state.db)
-        .await
-        .map_err(db_error)?
-        .ok_or_else(|| error(StatusCode::NOT_FOUND, "Plugin not found"))?;
-    Ok(Json(PluginResponse::try_from(row)?))
+    Ok(Json(state.plugins().get(&uid).await.map_err(core_error)?))
 }
 async fn is_builtin(state: &AppState, uid: &str) -> ApiResult<bool> {
     let row = plugin::Entity::find_by_id(uid)
@@ -739,18 +701,13 @@ async fn update_plugin(
         super::plugin_resources::persist(&state.db, row)
             .await
             .map_err(|e| error(StatusCode::UNPROCESSABLE_ENTITY, e))?,
-    )?))
+    )
+    .map_err(core_error)?))
 }
 async fn delete_plugin(
     State(state): State<AppState>, Path(uid): Path<String>,
 ) -> ApiResult<StatusCode> {
-    if is_builtin(&state, &uid).await? {
-        return Err(error(StatusCode::FORBIDDEN, "Built-in plugins cannot be deleted"));
-    }
-    if plugin::Entity::delete_by_id(uid).exec(&state.db).await.map_err(db_error)?.rows_affected == 0
-    {
-        return Err(error(StatusCode::NOT_FOUND, "Plugin not found"));
-    }
+    state.plugins().delete(&uid).await.map_err(core_error)?;
     Ok(StatusCode::NO_CONTENT)
 }
 #[derive(Deserialize)]
@@ -760,65 +717,9 @@ struct EnabledInput {
 async fn set_enabled(
     State(state): State<AppState>, Path(uid): Path<String>, Json(input): Json<EnabledInput>,
 ) -> ApiResult<Json<PluginResponse>> {
-    if !input.enabled && is_builtin(&state, &uid).await? {
-        return Err(error(StatusCode::FORBIDDEN, "Built-in plugins cannot be disabled"));
-    }
-    let mut row = plugin::Entity::find_by_id(uid)
-        .one(&state.db)
-        .await
-        .map_err(db_error)?
-        .ok_or_else(|| error(StatusCode::NOT_FOUND, "Plugin not found"))?
-        .into_active_model();
-    row.enabled = Set(input.enabled);
-    row.updated_at = Set(chrono::Utc::now().naive_utc());
-    Ok(Json(PluginResponse::try_from(row.update(&state.db).await.map_err(db_error)?)?))
+    Ok(Json(state.plugins().set_enabled(&uid, input.enabled).await.map_err(core_error)?))
 }
 
-#[derive(Serialize)]
-struct MenuItemResponse {
-    plugin_uid: String,
-    plugin_name: String,
-    label: String,
-    path: String,
-    icon: Option<String>,
-    position: usize,
-}
-async fn list_menu_items(State(state): State<AppState>) -> ApiResult<Json<Vec<MenuItemResponse>>> {
-    let rows = plugin::Entity::find()
-        .filter(plugin::Column::Enabled.eq(true))
-        .order_by_asc(plugin::Column::Name)
-        .all(&state.db)
-        .await
-        .map_err(db_error)?;
-    let mut output = Vec::new();
-    for row in rows {
-        let manifest: Value = serde_json::from_str(&row.manifest_json)
-            .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e))?;
-        let Some(items) = manifest
-            .get("menuItems")
-            .or_else(|| manifest.get("menu_items"))
-            .and_then(Value::as_array)
-        else {
-            continue;
-        };
-        for (position, item) in items.iter().enumerate() {
-            let label = item.get("label").and_then(Value::as_str).unwrap_or_default();
-            let path = item
-                .get("path")
-                .or_else(|| item.get("href"))
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            if !label.is_empty() && (path.starts_with('/') || path.starts_with("https://")) {
-                output.push(MenuItemResponse {
-                    plugin_uid: row.uid.clone(),
-                    plugin_name: row.name.clone(),
-                    label: label.to_owned(),
-                    path: path.to_owned(),
-                    icon: item.get("icon").and_then(Value::as_str).map(str::to_owned),
-                    position,
-                });
-            }
-        }
-    }
-    Ok(Json(output))
+async fn list_menu_items(State(state): State<AppState>) -> ApiResult<Json<Vec<MenuItem>>> {
+    Ok(Json(state.plugins().menu_items().await.map_err(core_error)?))
 }

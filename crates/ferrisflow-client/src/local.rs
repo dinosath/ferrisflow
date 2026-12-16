@@ -1,6 +1,7 @@
 //! In-process backend: calls the embedded core directly, so it works offline.
 
 use crate::{
+    MenuItem, Plugin,
     DatabaseTables, TableRecords,
     AiProvider, AiProviderDraft, AuthOptions, Backend, BackendError, BackendKind, BackendResult,
     ChatReply, ChatTurn, ErrorKind, Execution, ListQuery, Page, Principal, RunOutcome, Validation,
@@ -52,7 +53,7 @@ fn map_error(error: CoreError) -> BackendError {
             ErrorKind::Invalid
         }
         CoreError::Upstream(_) | CoreError::Unavailable(_) => ErrorKind::Unreachable,
-        CoreError::Conflict(_) | CoreError::Internal(_) => ErrorKind::Failed,
+        CoreError::Forbidden(_) | CoreError::Conflict(_) | CoreError::Internal(_) => ErrorKind::Failed,
     };
     BackendError::new(kind, error.to_string())
 }
@@ -132,6 +133,24 @@ impl Backend for LocalBackend {
 
     async fn executions(&self) -> BackendResult<Vec<Execution>> {
         self.on_core(|core| async move { convert(core.workflows().executions().await?) }).await
+    }
+
+    async fn plugins(&self) -> BackendResult<Vec<Plugin>> {
+        self.on_core(|core| async move { convert(core.plugins().list().await?) }).await
+    }
+
+    async fn set_plugin_enabled(&self, uid: &str, enabled: bool) -> BackendResult<Plugin> {
+        let uid = uid.to_owned();
+        self.on_core(move |core| async move { convert(core.plugins().set_enabled(&uid, enabled).await?) }).await
+    }
+
+    async fn delete_plugin(&self, uid: &str) -> BackendResult<()> {
+        let uid = uid.to_owned();
+        self.on_core(move |core| async move { core.plugins().delete(&uid).await }).await
+    }
+
+    async fn plugin_menu_items(&self) -> BackendResult<Vec<MenuItem>> {
+        self.on_core(|core| async move { convert(core.plugins().menu_items().await?) }).await
     }
 
     async fn database_tables(&self) -> BackendResult<DatabaseTables> {

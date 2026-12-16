@@ -5,6 +5,7 @@
 //! maps these calls to HTTP; the desktop and mobile apps call them directly.
 
 pub mod ai;
+pub mod plugins;
 pub mod workflows;
 
 use serde::{Deserialize, Serialize};
@@ -59,6 +60,11 @@ impl crate::Core {
     /// AI provider settings and the workflow assistant.
     pub fn ai(&self) -> ai::AiProviders<'_> {
         ai::AiProviders::new(self)
+    }
+
+    /// Installed plugins: listing, enabling and removing.
+    pub fn plugins(&self) -> plugins::Plugins<'_> {
+        plugins::Plugins::new(self)
     }
 
     /// Workflow definitions, executions and database tooling.

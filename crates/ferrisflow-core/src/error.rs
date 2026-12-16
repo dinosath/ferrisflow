@@ -12,6 +12,9 @@ pub enum CoreError {
     /// A workflow definition could not be parsed or compiled.
     #[error("{0}")]
     InvalidWorkflow(String),
+    /// The action is not allowed on this record, such as deleting a built-in plugin.
+    #[error("{0}")]
+    Forbidden(String),
     /// The request clashes with existing data.
     #[error("{0}")]
     Conflict(String),

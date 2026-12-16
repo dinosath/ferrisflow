@@ -21,7 +21,7 @@ pub use remote::Remote;
 pub use local::LocalBackend;
 pub use types::{
     AiProvider, AiProviderDraft, AuthOptions, ChatReply, ChatTurn, DatabaseTables, Execution, ExecutionStep,
-    ListQuery, Page, Principal, RunOutcome, TableRecords, Validation, Workflow, WorkflowDraft,
+    ListQuery, MenuItem, Page, Plugin, Principal, RunOutcome, TableRecords, Validation, Workflow, WorkflowDraft,
 };
 
 use async_trait::async_trait;
@@ -62,6 +62,11 @@ pub trait Backend {
     async fn run_workflow(&self, id: i32, input: Option<Value>) -> BackendResult<RunOutcome>;
 
     async fn executions(&self) -> BackendResult<Vec<Execution>>;
+
+    async fn plugins(&self) -> BackendResult<Vec<Plugin>>;
+    async fn set_plugin_enabled(&self, uid: &str, enabled: bool) -> BackendResult<Plugin>;
+    async fn delete_plugin(&self, uid: &str) -> BackendResult<()>;
+    async fn plugin_menu_items(&self) -> BackendResult<Vec<MenuItem>>;
 
     async fn database_tables(&self) -> BackendResult<DatabaseTables>;
     async fn table_records(&self, table: &str) -> BackendResult<TableRecords>;

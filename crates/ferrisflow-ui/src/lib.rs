@@ -10,6 +10,7 @@ mod assets;
 mod executions;
 mod nav;
 mod overview;
+mod plugins;
 mod resources;
 mod parts;
 mod settings;
