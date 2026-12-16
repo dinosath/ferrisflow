@@ -1,0 +1,12 @@
+//! End to end: the real app in a headless window, on a real offline database.
+//!
+//! Each test is a flow someone would walk through by hand. `e2e/smoke.txt` feeds the same
+//! kind of flow to the real binary (see agents.md).
+
+mod account;
+mod data_tables;
+mod harness;
+mod pages;
+mod plugins;
+mod shell;
+mod workflows;

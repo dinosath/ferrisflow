@@ -7,7 +7,7 @@ rust = "latest"
 "cargo:cargo-deny" = "latest"
 "cargo:cargo-nextest" = "latest"
 "github:convco/convco" = "latest"
-"cargo:dioxus-cli" = "latest"
+"cargo:trunk" = "latest"
 prek = "latest"
 
 helm = "latest"
@@ -36,36 +36,36 @@ run = "baker update --non-interactive --skip-confirms all"
 sources = ['.baker/answers.json']
 
 
-[tasks.frontend-dev]
-description = "Run the Dioxus web app and REST API"
-dir = "."
-run = "dx serve --fullstack --features fullstack"
-
 [tasks.backend-dev]
-description = "Run the API server with local SQLite"
-run = "cargo run --no-default-features --features server"
+description = "Run the REST API with local SQLite"
+run = "cargo run -p ferrisflow-server --bin ferrisflow"
+
+[tasks.desktop]
+description = "Run the offline desktop app"
+run = "cargo run -p ferrisflow-desktop"
+
+[tasks.web-dev]
+description = "Serve the web app with live reload (start backend-dev first; /api is proxied)"
+dir = "crates/ferrisflow-web"
+run = "trunk serve --proxy-backend=http://127.0.0.1:8080/api/"
 
 [tasks.dev]
-description = "Run the Dioxus web app and REST API"
-dir = "."
-run = "dx serve --fullstack --features fullstack"
-
-
+description = "Run the REST API (run `mise run web-dev` or `mise run desktop` next to it)"
+run = "cargo run -p ferrisflow-server --bin ferrisflow"
 
 [tasks.frontend-build]
-description = "Build the Dioxus web app and REST API"
-run = "cargo build --release --no-default-features --features fullstack"
-
-
+description = "Build the web app (GPUI on WebAssembly) into crates/ferrisflow-web/dist"
+dir = "crates/ferrisflow-web"
+run = "trunk build --release"
 
 [tasks.build]
-description = "Build the project"
-run = "cargo build --release --no-default-features --features fullstack"
+description = "Build the server and the web app"
+run = "cargo build --release -p ferrisflow-server"
 depends = "frontend-build"
 
 [tasks.test]
 description = "Run tests"
-run = "cargo nextest run --all --test-threads 4 --no-tests=pass"
+run = "cargo nextest run --workspace --test-threads 4 --no-tests=pass"
 
 [tasks.test-coverage]
 description = "Run tests for coverage report"
@@ -91,7 +91,7 @@ depends = ["docker-build"]
 
 [tasks.e2e]
 description = "Run e2e tests"
-sources = ['Cargo.toml', 'src/**/*.rs'] 
+sources = ['Cargo.toml', 'crates/**/*.rs']
 run = "cargo nextest run"
 dir = "e2e"
 depends = ["docker-build"]

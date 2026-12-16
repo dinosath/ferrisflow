@@ -1,0 +1,15 @@
+[package]
+name = "ferrisflow-local"
+description = "Opens the embedded Ferrisflow core for apps that run offline on the device"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+ferrisflow-client = { path = "../ferrisflow-client", features = ["local"] }
+ferrisflow-core.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true

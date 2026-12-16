@@ -131,12 +131,12 @@ jobs:
         uses: "dtolnay/rust-toolchain@stable"
         with:
           "targets": "wasm32-unknown-unknown"
-      - name: "Install Dioxus CLI"
+      - name: "Install trunk"
         uses: "taiki-e/install-action@v2"
         with:
-          "tool": "dioxus-cli@0.7.10"
-      - name: "Build Dioxus fullstack server and frontend assets"
-        run: "dx build --platform web --fullstack true --profile web-release --no-default-features --features web,fullstack"
+          "tool": "trunk"
+      - name: "Build the web app"
+        run: "trunk build --release crates/ferrisflow-web/index.html"
       - uses: swatinem/rust-cache@v2
         with:
           key: ${{ join(matrix.targets, '-') }}
@@ -158,16 +158,6 @@ jobs:
           # Actually do builds and make zips and whatnot
           dist build ${{ needs.plan.outputs.tag-flag }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
           echo "dist ran successfully"
-
-      - name: Patch release CLI with Dioxus fullstack binary
-        if: contains(matrix.targets, 'x86_64-unknown-linux-gnu')
-        run: cargo run --manifest-path e2e/Cargo.toml --bin replace_release_binary -- target/distrib/ferrisflow-x86_64-unknown-linux-gnu.tar.xz target/dx/ferrisflow/release/web/server dist-manifest.json
-
-      - name: Verify release CLI stylesheet assets
-        if: contains(matrix.targets, 'x86_64-unknown-linux-gnu')
-        env:
-          FERRISFLOW_RELEASE_ARCHIVE: ${{ github.workspace }}/target/distrib/ferrisflow-x86_64-unknown-linux-gnu.tar.xz
-        run: cargo test --manifest-path e2e/Cargo.toml --test release_styles
 
       - id: cargo-dist
         name: Post-build

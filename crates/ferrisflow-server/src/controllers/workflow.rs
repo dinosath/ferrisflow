@@ -1,0 +1,200 @@
+//! Workflow, execution and database-tooling endpoints. Business rules live in
+//! `ferrisflow_core::services::workflows`; this module only speaks HTTP.
+
+use crate::{
+    app_state::AppState,
+    error::{ApiError, api_error},
+};
+use axum::{
+    Json,
+    body::{Body, to_bytes},
+    extract::{Path, Query, State},
+    http::{HeaderMap, HeaderValue, Request, StatusCode},
+    response::IntoResponse,
+    routing::{any, get, post},
+};
+use ferrisflow_core::{
+    models::workflow::{WorkflowCreate, WorkflowUpdate},
+    services::{
+        ListQuery,
+        workflows::{ExecuteRequest, RestCall, workflow_endpoint_hosts as endpoint_hosts},
+    },
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+/// Largest request body a workflow-backed REST route accepts.
+const MAX_ROUTE_BODY_BYTES: usize = 2 * 1024 * 1024;
+
+
+pub fn workflow_endpoint_hosts(definition_json: &str) -> Vec<String> {
+    endpoint_hosts(definition_json)
+}
+
+async fn list(
+    State(state): State<AppState>, Query(query): Query<ListQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    let page = state.workflows().list(&query).await.map_err(api_error)?;
+    let count = page.items.len() as u64;
+    let end = if count == 0 { page.offset } else { page.offset + count - 1 };
+    let mut headers = HeaderMap::new();
+    if let Ok(value) = HeaderValue::from_str(&format!("items {}-{}/{}", page.offset, end, page.total))
+    {
+        headers.insert("Content-Range", value);
+    }
+    headers.insert("Accept-Ranges", HeaderValue::from_static("items"));
+    Ok((StatusCode::OK, headers, Json(page.items)))
+}
+
+async fn create(
+    State(state): State<AppState>, Json(input): Json<WorkflowCreate>,
+) -> Result<impl IntoResponse, ApiError> {
+    let created = state.workflows().create(input).await.map_err(api_error)?;
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+async fn update(
+    State(state): State<AppState>, Path(id): Path<i32>, Json(input): Json<WorkflowUpdate>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(state.workflows().update(id, input).await.map_err(api_error)?))
+}
+
+async fn remove(
+    State(state): State<AppState>, Path(id): Path<i32>,
+) -> Result<impl IntoResponse, ApiError> {
+    state.workflows().delete(id).await.map_err(api_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn read_one(
+    State(state): State<AppState>, Path(id): Path<i32>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(state.workflows().get(id).await.map_err(api_error)?))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ValidateRequest {
+    pub definition_json: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RunSavedWorkflowRequest {
+    pub workflow_id: i32,
+    #[serde(default)]
+    pub input: Option<Value>,
+}
+
+async fn list_executions(State(state): State<AppState>) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(state.workflows().executions().await.map_err(api_error)?))
+}
+
+async fn execute_saved_workflow(
+    State(state): State<AppState>, Json(request): Json<RunSavedWorkflowRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    let run = state
+        .workflows()
+        .run_saved(request.workflow_id, request.input)
+        .await
+        .map_err(api_error)?;
+    Ok(Json(run))
+}
+
+/// Validate an OWS document without persisting it.
+async fn validate_ows(
+    State(state): State<AppState>, Json(request): Json<ValidateRequest>,
+) -> impl IntoResponse {
+    Json(state.workflows().validate(&request.definition_json))
+}
+
+async fn execute_ows(
+    State(state): State<AppState>, Json(request): Json<ExecuteRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(state.workflows().run(request).await.map_err(api_error)?))
+}
+
+async fn database_tables(State(state): State<AppState>) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(state.workflows().database_tables().await.map_err(api_error)?))
+}
+
+async fn database_records(
+    State(state): State<AppState>, Path(table): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(state.workflows().database_records(&table).await.map_err(api_error)?))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ListenForDatabaseEventRequest {
+    pub table: String,
+}
+
+async fn listen_for_database_event(
+    State(state): State<AppState>, Json(request): Json<ListenForDatabaseEventRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(
+        state.workflows().listen_for_database_event(&request.table).await.map_err(api_error)?,
+    ))
+}
+
+/// Dispatch configured REST exposure routes to their saved workflow.
+async fn dispatch_rest_api(
+    State(state): State<AppState>, request: Request<Body>,
+) -> Result<impl IntoResponse, ApiError> {
+    let method = request.method().as_str().to_ascii_uppercase();
+    let path = request.uri().path().to_owned();
+    let query = request.uri().query().map(str::to_owned);
+    let headers = request
+        .headers()
+        .iter()
+        .filter_map(|(name, value)| {
+            value.to_str().ok().map(|value| (name.to_string(), Value::String(value.to_string())))
+        })
+        .collect::<serde_json::Map<_, _>>();
+    let body = to_bytes(request.into_body(), MAX_ROUTE_BODY_BYTES).await.map_err(|error| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": format!("could not read request body: {error}")})),
+        )
+    })?;
+    let body = if body.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&body)
+            .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&body).into_owned()))
+    };
+
+    let run = state
+        .workflows()
+        .call_rest(RestCall { method, path, query, headers, body })
+        .await
+        .map_err(api_error)?;
+    Ok(Json(run))
+}
+
+#[derive(serde::Deserialize)]
+struct FetchRequest {
+    url: String,
+}
+
+/// The text at an address, so apps that cannot fetch it themselves can import from it.
+async fn fetch_definition(
+    State(state): State<AppState>, Json(request): Json<FetchRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let contents = state.workflows().fetch_definition(&request.url).await.map_err(api_error)?;
+    Ok(Json(serde_json::json!({ "contents": contents })))
+}
+
+pub fn routes() -> axum::Router<AppState> {
+    axum::Router::new()
+        .route("/api/workflows", get(list).post(create))
+        .route("/api/workflows/validate", post(validate_ows))
+        .route("/api/workflows/fetch", post(fetch_definition))
+        .route("/api/database/tables", get(database_tables))
+        .route("/api/database/tables/{table}/records", get(database_records))
+        .route("/api/database/events/listen", post(listen_for_database_event))
+        .route("/api/workflows/execute", post(execute_ows))
+        .route("/api/executions", get(list_executions).post(execute_saved_workflow))
+        .route("/api/workflows/{id}", get(read_one).put(update).delete(remove))
+        // Custom workflow routes stay inside the API namespace so this catch-all
+        // can coexist with the static web client fallback.
+        .route("/api/{*path}", any(dispatch_rest_api))
+}

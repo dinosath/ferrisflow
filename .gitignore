@@ -18,8 +18,8 @@ oidc-session-public.pem
 generated/**
 **/.DS_Store
 
-# Dioxus build output
-/dist
+# Web build output (trunk)
+/crates/ferrisflow-web/dist
 
 # Local SQLite database
 ferris-workflow.db*

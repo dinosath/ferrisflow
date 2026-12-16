@@ -9,5 +9,29 @@ semver_check = false
 release_commits = "^(feat|fix|perf|refactor|revert)(\\([^)]*\\))?(!)?:"
 
 [[package]]
-name = "migration"
+name = "ferrisflow-core"
+release = false
+
+[[package]]
+name = "ferrisflow-client"
+release = false
+
+[[package]]
+name = "ferrisflow-ui"
+release = false
+
+[[package]]
+name = "ferrisflow-local"
+release = false
+
+[[package]]
+name = "ferrisflow-desktop"
+release = false
+
+[[package]]
+name = "ferrisflow-mobile"
+release = false
+
+[[package]]
+name = "ferrisflow-web"
 release = false

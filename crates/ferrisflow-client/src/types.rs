@@ -1,0 +1,326 @@
+//! Wire types shared by every backend. They match the REST API's JSON.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// A saved workflow.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Workflow {
+    pub id: i32,
+    pub name: String,
+    pub description: Option<String>,
+    pub active: bool,
+    pub version: i32,
+    pub definition_json: String,
+    pub created_at: String,
+    pub last_updated: String,
+}
+
+/// The fields a person edits when saving a workflow.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct WorkflowDraft {
+    pub name: String,
+    pub description: Option<String>,
+    pub active: bool,
+    pub version: i32,
+    pub definition_json: String,
+}
+
+impl WorkflowDraft {
+    /// A starting point for a new workflow: a valid one-step OWS document.
+    pub fn blank(name: impl Into<String>) -> Self {
+        let name = name.into();
+        let definition = serde_json::json!({
+            "document": {
+                "dsl": "1.0.0",
+                "namespace": "default",
+                "name": slug(&name),
+                "version": "0.1.0"
+            },
+            "do": [{ "start": { "set": { "message": "Hello from Ferrisflow" } } }]
+        });
+        Self {
+            name,
+            description: None,
+            active: false,
+            version: 1,
+            definition_json: serde_json::to_string_pretty(&definition).unwrap_or_default(),
+        }
+    }
+}
+
+fn slug(name: &str) -> String {
+    let slug = name
+        .trim()
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .trim_matches('-')
+        .to_owned();
+    if slug.is_empty() { "workflow".to_owned() } else { slug }
+}
+
+/// Pagination, search and sorting for list calls.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct ListQuery {
+    pub page: u64,
+    pub page_size: u64,
+    pub search: Option<String>,
+    pub sort: Option<String>,
+    pub order: Option<String>,
+}
+
+impl Default for ListQuery {
+    fn default() -> Self {
+        Self { page: 1, page_size: 25, search: None, sort: None, order: None }
+    }
+}
+
+/// One page of results plus the unpaged total.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Page<T> {
+    pub items: Vec<T>,
+    pub total: u64,
+}
+
+/// Outcome of checking a workflow definition.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Validation {
+    pub valid: bool,
+    #[serde(default)]
+    pub errors: Vec<ValidationIssue>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct ValidationIssue {
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+impl Validation {
+    /// The first problem, phrased for display.
+    pub fn first_message(&self) -> Option<String> {
+        self.errors.iter().find_map(|issue| issue.message.clone())
+    }
+}
+
+/// Result of running a workflow.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct RunOutcome {
+    pub success: bool,
+    pub execution_id: String,
+    pub status: String,
+    pub duration_ms: i64,
+    #[serde(default)]
+    pub output: Option<Value>,
+    #[serde(default)]
+    pub error: Option<String>,
+    /// What each step did, in order.
+    #[serde(default)]
+    pub logs: Vec<ExecutionStep>,
+}
+
+/// One step of an execution.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct ExecutionStep {
+    pub name: String,
+    pub status: String,
+    #[serde(default)]
+    pub duration_ms: Option<i64>,
+    #[serde(default)]
+    pub input_json: Option<String>,
+    #[serde(default)]
+    pub output_json: Option<String>,
+}
+
+/// A stored execution.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Execution {
+    pub id: i32,
+    /// The identifier shown to people and used in links.
+    #[serde(default)]
+    pub execution_id: String,
+    pub workflow_id: Option<i32>,
+    pub workflow_name: String,
+    pub status: String,
+    pub started_at: String,
+    #[serde(default)]
+    pub finished_at: Option<String>,
+    #[serde(default)]
+    pub duration_ms: Option<i64>,
+    pub input_json: String,
+    #[serde(default)]
+    pub output_json: Option<String>,
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub logs: Vec<ExecutionStep>,
+}
+
+/// A configured AI provider. The API key is never returned, only whether one is set.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct AiProvider {
+    pub id: i32,
+    pub name: String,
+    pub provider: String,
+    pub base_url: String,
+    pub model: String,
+    pub api_key_set: bool,
+    pub active: bool,
+}
+
+/// Fields a person edits for an AI provider. Leave `api_key` empty to keep the stored key.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct AiProviderDraft {
+    pub name: String,
+    pub provider: String,
+    pub base_url: String,
+    pub model: String,
+    pub api_key: Option<String>,
+    pub active: bool,
+}
+
+/// One message in a workflow assistant conversation.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct ChatTurn {
+    pub role: String,
+    pub content: String,
+}
+
+/// The assistant's answer, with a replacement definition when it changed the workflow.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct ChatReply {
+    pub reply: String,
+    #[serde(default)]
+    pub definition_json: Option<String>,
+}
+
+/// The signed-in user.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Principal {
+    pub subject: String,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub scopes: Vec<String>,
+}
+
+impl Principal {
+    /// The name to show for this user.
+    pub fn display_name(&self) -> &str {
+        self.username.as_deref().unwrap_or(&self.subject)
+    }
+
+    /// Whether this user can administer the workspace.
+    pub fn is_admin(&self) -> bool {
+        self.username.as_deref() == Some("admin") || self.scopes.iter().any(|scope| scope == "ferrisflow:admin")
+    }
+}
+
+/// Sign-in methods the server offers.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+pub struct AuthOptions {
+    pub oidc_enabled: bool,
+    #[serde(default = "default_true")]
+    pub internal_auth_enabled: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// The tables of the connected database.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct DatabaseTables {
+    /// `sqlite` or `postgres`.
+    #[serde(default)]
+    pub backend: String,
+    #[serde(default)]
+    pub tables: Vec<String>,
+}
+
+/// Column names and rows of one table. Each row is a JSON object keyed by column.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct TableRecords {
+    #[serde(default)]
+    pub columns: Vec<String>,
+    #[serde(default)]
+    pub rows: Vec<Value>,
+}
+
+/// A content view (page or data view) as listed across content types.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentView {
+    #[serde(default)]
+    pub record_id: Option<i32>,
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "type", default)]
+    pub view_type: String,
+    /// The content type the view belongs to.
+    pub source: String,
+    #[serde(default)]
+    pub is_default: bool,
+}
+
+/// An installed plugin.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Plugin {
+    pub uid: String,
+    pub name: String,
+    pub version: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub manifest: Value,
+    /// Bundle files by path, as stored with the package.
+    #[serde(default)]
+    pub files: Value,
+    #[serde(default)]
+    pub source_url: Option<String>,
+    pub enabled: bool,
+}
+
+impl Plugin {
+    /// Built-in plugins ship with the app and cannot be disabled or removed.
+    pub fn is_builtin(&self) -> bool {
+        self.manifest["builtin"] == true
+    }
+}
+
+/// A sidebar entry contributed by a plugin.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct MenuItem {
+    pub plugin_uid: String,
+    pub plugin_name: String,
+    pub label: String,
+    pub path: String,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub position: usize,
+}
+
+/// An account. The password never comes back from the server.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct User {
+    pub id: i32,
+    pub username: String,
+    #[serde(default)]
+    pub email: Option<String>,
+    pub display_name: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// What a person fills in for an account. Leave `password` empty to keep the current one.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct UserDraft {
+    pub username: String,
+    pub email: Option<String>,
+    pub display_name: String,
+    pub password: Option<String>,
+}

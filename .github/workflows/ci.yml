@@ -48,16 +48,16 @@ jobs:
         run: cargo test --workspace --all-targets
 
       - name: Run plugin workflow tests
-        run: cargo run --locked --no-default-features --features api-server --bin test-workflows
+        run: cargo run --locked -p ferrisflow-server --bin test-workflows
 
-      - name: Check server and compatibility alias feature sets
-        run: cargo check --workspace --no-default-features --features api-server
+      - name: Check the offline core without the server
+        run: cargo check --locked -p ferrisflow-core -p ferrisflow-client --features ferrisflow-client/local
 
-      - name: Check web client feature set
-        run: cargo check --workspace --no-default-features --features web
+      - name: Install the WebAssembly target
+        run: rustup target add wasm32-unknown-unknown
 
-      - name: Check fullstack feature set
-        run: cargo check --workspace --no-default-features --features fullstack
+      - name: Check the web app builds for the browser
+        run: cargo check --locked -p ferrisflow-web --target wasm32-unknown-unknown
 
   helm:
     name: Package Helm chart
@@ -110,7 +110,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/docker-cache-${{ matrix.target }}
-          key: docker-mounts-${{ runner.os }}-${{ matrix.target }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'migration/Cargo.toml', 'Dockerfile') }}
+          key: docker-mounts-${{ runner.os }}-${{ matrix.target }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'crates/*/Cargo.toml', 'Dockerfile') }}
           restore-keys: |
             docker-mounts-${{ runner.os }}-${{ matrix.target }}-
 
@@ -168,19 +168,3 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.target }}
           cache-to: type=gha,mode=max,scope=${{ matrix.target }}
           load: ${{ github.event_name == 'pull_request' }}
-
-      - name: Install Rust toolchain for Docker image tests
-        if: github.event_name == 'pull_request' && (matrix.target == 'frontend' || matrix.target == 'fullstack')
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Test frontend Docker image styling
-        if: github.event_name == 'pull_request' && matrix.target == 'frontend'
-        env:
-          FERRISFLOW_FRONTEND_IMAGE: ghcr.io/${{ github.repository_owner }}/ferrisflow-frontend:e2e
-        run: cargo test --manifest-path e2e/Cargo.toml --test web_styles frontend_client_docker_image_serves_stylesheets
-
-      - name: Test fullstack Docker image stylesheets
-        if: github.event_name == 'pull_request' && matrix.target == 'fullstack'
-        env:
-          FERRISFLOW_FULLSTACK_IMAGE: ghcr.io/${{ github.repository_owner }}/ferrisflow-fullstack:e2e
-        run: cargo test --manifest-path e2e/Cargo.toml --test web_styles fullstack_docker_image_serves_stylesheets

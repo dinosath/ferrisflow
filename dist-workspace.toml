@@ -3,7 +3,7 @@ members = ["cargo:."]
 
 # Config for 'dist'
 [dist]
-# The generated release workflow includes Dioxus binary replacement and validation steps.
+# The release workflow builds the web app with trunk before dist runs.
 allow-dirty = ["ci"]
 # The preferred dist version to use in CI (Cargo.toml SemVer syntax)
 cargo-dist-version = "0.34.0"
@@ -15,14 +15,10 @@ hosting = "github"
 create-release = true
 # Target platforms to build apps for (Rust target-triple syntax)
 targets = ["x86_64-unknown-linux-gnu"]
-# Features to pass to cargo build
-features = ["fullstack"]
-# Whether default-features should be enabled with cargo build
-default-features = false
 # The installers to generate for each app
 installers = ["shell"]
 # Extra static files to include in each App (path relative to this Cargo.toml's dir)
-include = ["target/dx/ferrisflow/release/web/public/"]
+include = ["crates/ferrisflow-web/dist/"]
 github-build-setup = "../dist-build-setup.yml"
 # Which actions to run on pull requests
 pr-run-mode = "upload"

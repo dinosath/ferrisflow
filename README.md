@@ -3,89 +3,95 @@
 Ferris Workflow is a Rust/axum service for storing and editing workflows that
 use the Open Workflow Specification (OWS) / Open Workflow DSL.
 
+## Apps
+
+The UI is written once with [GPUI](https://crates.io/crates/gpui) and
+[GPUI Kit](https://github.com/longbridge/gpui-kit) in `crates/ferrisflow-ui`, and
+ships as three apps:
+
+| App | Crate | Data |
+| --- | --- | --- |
+| Desktop (macOS, Windows, Linux) | `ferrisflow-desktop` | Embedded SQLite on the device, works offline |
+| Mobile (iOS, experimental) | `ferrisflow-mobile` | Embedded SQLite on the device, works offline |
+| Web | `ferrisflow-web` | The REST API of a Ferrisflow server |
+
+Desktop and mobile call the `ferrisflow-core` library directly, so they need no
+server. The web app calls the REST API, which is a thin layer over the same core.
+GPUI has no Android backend yet, so Android is not supported.
+
 ## Run locally
 
-Start the Dioxus fullstack server with the web UI, REST API, and default local
-SQLite database:
+### Linux development dependencies
+
+Install the native libraries needed to build and run the GPUI desktop app. The
+development packages provide linker files (such as `libxkbcommon-x11.so`) as
+well as the runtime libraries.
+
+On Fedora, Universal Blue, and other rpm-ostree systems:
 
 ```sh
-mise run dev
+sudo rpm-ostree install gcc gcc-c++ pkg-config fontconfig-devel freetype-devel \
+  libxkbcommon-devel libxkbcommon-x11-devel wayland-devel libxkbcommon-x11 \
+  libxcb-devel alsa-lib-devel vulkan-loader-devel
+systemctl reboot
 ```
 
-Open `http://localhost:8080`. Dioxus serves the web UI and the existing REST API
-from the same Axum server. The database file is `ferris-workflow.db` in the project root.
-
-You can also start it directly:
+On Fedora Workstation or another DNF-based system:
 
 ```sh
-dx serve --fullstack --features fullstack
+sudo dnf install gcc gcc-c++ pkgconf-pkg-config fontconfig-devel freetype-devel \
+  libxkbcommon-devel libxkbcommon-x11-devel wayland-devel libxcb-devel \
+  alsa-lib-devel vulkan-loader-devel
 ```
 
-The Cargo `server` feature is API-only and deliberately does not enable the UI.
-For a standalone API server, run:
+On Debian or Ubuntu:
 
 ```sh
-cargo run --no-default-features --features server
+sudo apt install build-essential pkg-config libfontconfig1-dev libfreetype-dev \
+  libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev \
+  libasound2-dev libvulkan-dev
 ```
 
-For a single process serving both the Dioxus UI and REST API, use the explicit
-`fullstack` feature:
+These are needed for desktop builds and desktop end-to-end tests. Server and
+core-only builds do not need the GPUI desktop libraries. On Linux, if the
+fontconfig development package is unavailable, set `RUST_FONTCONFIG_DLOPEN=1`
+when building; installing the development packages above is the recommended
+setup.
 
-```sh
-cargo run --no-default-features --features fullstack
-```
-
-For Android or desktop-native UI development, run the API server separately
-with `server`, then launch the UI with the appropriate Dioxus CLI target and
-the `mobile` feature.
-
-## Run on Android
-
-Android Studio is not required. Install the Android command-line tools, an SDK
-platform, Platform Tools, the NDK (side by side), and CMake with `sdkmanager`.
-Install the Rust target and configure the Android tools in your shell. For
-example, on macOS:
-
-```sh
-rustup target add aarch64-linux-android
-export JAVA_HOME="$(/usr/libexec/java_home -v 17)"
-export ANDROID_HOME="$HOME/Library/Android/sdk"
-export ANDROID_SDK_ROOT="$ANDROID_HOME"
-export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
-export NDK_HOME="$ANDROID_NDK_HOME"
-export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
-```
-
-Enable **Developer options** and **USB debugging** on the device, connect it,
-accept the debugging prompt, and verify that ADB sees it:
-
-```sh
-dx doctor
-adb devices
-```
-
-Start the backend in one terminal:
+Start the REST API with the default local SQLite database
+(`ferris-workflow.db` in the project root):
 
 ```sh
 mise run backend-dev
 ```
 
-In another terminal, forward the backend port to the device and serve the mobile
-app:
+Run the offline desktop app. On Linux it needs GPUI's system libraries
+(fontconfig, freetype, xkbcommon, wayland, xcb, alsa and Vulkan):
 
 ```sh
-adb reverse tcp:8080 tcp:8080
-dx serve --android --no-default-features --features mobile
+mise run desktop
 ```
 
-The port forward lets the Android app reach the backend at
-`http://127.0.0.1:8080`. The Android build uses the `mobile` Cargo feature;
-`--no-default-features` prevents the default web renderer from being enabled.
+Its data lives in `$XDG_DATA_HOME/ferrisflow` (or the platform equivalent);
+set `FERRISFLOW_DATA_DIR` to change it.
 
-The UI is written in Dioxus. Its page components live in `src/pages/`, and the
-app configuration and assets live in `Dioxus.toml` and `assets/`. The UI uses
-the plain `/api/workflows` REST endpoints. Set `DATABASE_URL` to use a different
-database, including PostgreSQL.
+Serve the web app with live reload, proxying `/api` to the server above:
+
+```sh
+rustup target add wasm32-unknown-unknown
+mise run web-dev
+```
+
+To serve the web app and the API from one process, build the web app and point
+the server at it:
+
+```sh
+mise run frontend-build
+FERRISFLOW_WEB_DIR=crates/ferrisflow-web/dist cargo run -p ferrisflow-server --bin ferrisflow
+```
+
+Open `http://localhost:8080`. Set `DATABASE_URL` to use a different database,
+including PostgreSQL.
 
 Configure the workflow editor's AI chat overlay in **Settings → AI integration**.
 Add an OpenAI, OpenRouter, Ollama, or custom OpenAI-compatible provider, then
@@ -185,7 +191,7 @@ Ferrisflow web app on the host with the `.env` values exported:
 set -a
 . ./.env
 set +a
-dx serve --fullstack --features fullstack
+FERRISFLOW_WEB_DIR=crates/ferrisflow-web/dist cargo run -p ferrisflow-server --bin ferrisflow
 ```
 
 The provider issuer is `http://localhost:3333/realms/ferrisflow`; its introspection URL is
@@ -329,13 +335,12 @@ to `http://server:8080` for a Docker Compose service named `server`.
 
 CI builds all three images for every pull request and branch push. It publishes
 them to GitHub Container Registry on `main` and on `v*` version tags. The same
-CI run tests and builds the Rust server variants and packages the Helm chart as
+CI run tests and builds the Rust workspace and the web app and packages the Helm chart as
 a downloadable workflow artifact.
 
 Tagged releases also include a cargo-dist Linux archive and shell installer.
-The archive contains the `ferrisflow` server executable and the Dioxus
-frontend files in a sibling `public/` directory; run the executable from the
-extracted directory to serve both the UI and API. The release build targets
+The archive contains the `ferrisflow` server executable and the built web app
+files; set `FERRISFLOW_WEB_DIR` to that folder to serve both the UI and API. The release build targets
 `x86_64-unknown-linux-gnu`.
 
 The cargo-dist workflow at `.github/workflows/release.yml` is generated from
