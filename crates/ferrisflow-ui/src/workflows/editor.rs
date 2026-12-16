@@ -1,5 +1,6 @@
 //! Editing one workflow: its details, its definition, and running it.
 
+use super::assistant::{AssistantEvent, AssistantPanel};
 use crate::parts;
 use ferrisflow_client::{Remote, format};
 use ferrisflow_client::{Backend, RunOutcome, Workflow, WorkflowDraft};
@@ -48,6 +49,7 @@ pub struct WorkflowEditor {
     description: Entity<InputState>,
     definition: Entity<TextareaState>,
     output: Entity<TextareaState>,
+    assistant: Entity<AssistantPanel>,
     active: bool,
     saving: bool,
     running: bool,
@@ -67,7 +69,18 @@ impl WorkflowEditor {
         let watch = |cx: &mut Context<Self>, state: &Entity<InputState>, window: &mut Window| {
             cx.subscribe_in(state, window, |_, _, _: &InputEvent, _, cx| cx.notify())
         };
+        let assistant = cx.new(|cx| AssistantPanel::new(backend.clone(), definition.clone(), window, cx));
         let subscriptions = vec![
+            cx.subscribe_in(&assistant, window, |this, _, event: &AssistantEvent, window, cx| {
+                let AssistantEvent::Proposed(definition) = event;
+                this.definition.update(cx, |state, cx| {
+                    state.set_value(format::pretty_json(definition), window, cx)
+                });
+                window.push_notification(
+                    (NotificationType::Info, "The assistant changed the definition. Review it, then save."),
+                    cx,
+                );
+            }),
             watch(cx, &name, window),
             watch(cx, &description, window),
             cx.subscribe_in(&definition, window, |this, _, _: &InputEvent, _, cx| {
@@ -83,6 +96,7 @@ impl WorkflowEditor {
             description,
             definition,
             output,
+            assistant,
             active: false,
             saving: false,
             running: false,
@@ -367,6 +381,7 @@ impl Render for WorkflowEditor {
                 )
                 .children(self.render_check(cx))
                 .children(self.render_last_run(cx))
+                .child(self.assistant.clone())
                 .into_any_element()
         };
         v_flex()
