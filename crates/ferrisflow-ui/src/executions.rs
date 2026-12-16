@@ -1,20 +1,24 @@
 //! Execution history, with step details in a sheet.
 
-use crate::parts;
+use crate::{
+    nav::{Navigate, Route},
+    parts,
+};
 use ferrisflow_client::{Remote, format};
-use ferrisflow_client::{Backend, Execution};
+use ferrisflow_client::{Backend, Execution, ListQuery};
 use gpui_kit::assets::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    Styled as _, Task, Window, div,
+    AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, Subscription, Task, Window, div,
     component::{
-        ActiveTheme as _, Sizable as _, WindowExt as _,
+        ActiveTheme as _, IndexPath, Sizable as _, WindowExt as _,
         alert::Alert,
-        button::Button,
+        button::{Button, ButtonVariants as _},
         empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle},
         h_flex,
-        input::{Textarea, TextareaState},
+        input::{Input, InputEvent, InputState, Textarea, TextareaState},
+        select::{Select, SelectEvent, SelectItem, SelectState},
         scroll::ScrollableElement as _,
         skeleton::Skeleton,
         table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow},
@@ -23,25 +27,134 @@ use gpui_kit::{
 };
 use std::rc::Rc;
 
+/// One entry of a filter drop-down. `value` is "" for "all".
+#[derive(Clone)]
+struct Choice {
+    value: SharedString,
+    title: SharedString,
+}
+
+impl Choice {
+    fn new(value: impl Into<SharedString>, title: impl Into<SharedString>) -> Self {
+        Self { value: value.into(), title: title.into() }
+    }
+}
+
+impl SelectItem for Choice {
+    type Value = SharedString;
+
+    fn title(&self) -> SharedString {
+        self.title.clone()
+    }
+
+    fn value(&self) -> &Self::Value {
+        &self.value
+    }
+}
+
+type ChoiceState = Entity<SelectState<Vec<Choice>>>;
+
 pub struct ExecutionList {
     backend: Rc<dyn Backend>,
     executions: Remote<Vec<Execution>>,
+    search: Entity<InputState>,
+    started_after: Entity<InputState>,
+    status: ChoiceState,
+    workflow: ChoiceState,
+    /// An execution to open as soon as the list has loaded (from a link).
+    open_on_load: Option<String>,
     _load: Option<Task<()>>,
+    _subscriptions: Vec<Subscription>,
 }
 
+impl EventEmitter<Navigate> for ExecutionList {}
+
 impl ExecutionList {
-    pub fn new(backend: Rc<dyn Backend>, _: &mut Window, cx: &mut Context<Self>) -> Self {
-        let mut this = Self { backend, executions: Remote::default(), _load: None };
-        this.reload(cx);
+    pub fn new(
+        backend: Rc<dyn Backend>, open_on_load: Option<String>, window: &mut Window, cx: &mut Context<Self>,
+    ) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search executions"));
+        let started_after = cx.new(|cx| InputState::new(window, cx).placeholder("Started after, e.g. 2026-12-01"));
+        let status = cx.new(|cx| {
+            SelectState::new(
+                vec![
+                    Choice::new("", "All statuses"),
+                    Choice::new("succeeded", "Succeeded"),
+                    Choice::new("failed", "Failed"),
+                    Choice::new("running", "Running"),
+                ],
+                Some(IndexPath::default()),
+                window,
+                cx,
+            )
+        });
+        let workflow = cx.new(|cx| {
+            SelectState::new(vec![Choice::new("", "All workflows")], Some(IndexPath::default()), window, cx)
+        });
+        let refilter = |cx: &mut Context<Self>| cx.notify();
+        let subscriptions = vec![
+            cx.subscribe_in(&search, window, move |_, _, _: &InputEvent, _, cx| refilter(cx)),
+            cx.subscribe_in(&started_after, window, move |_, _, _: &InputEvent, _, cx| refilter(cx)),
+            cx.subscribe_in(&status, window, move |_, _, _: &SelectEvent<Vec<Choice>>, _, cx| refilter(cx)),
+            cx.subscribe_in(&workflow, window, move |_, _, _: &SelectEvent<Vec<Choice>>, _, cx| refilter(cx)),
+        ];
+        let mut this = Self {
+            backend,
+            executions: Remote::default(),
+            search,
+            started_after,
+            status,
+            workflow,
+            open_on_load,
+            _load: None,
+            _subscriptions: subscriptions,
+        };
+        this.reload(window, cx);
         this
     }
 
-    fn reload(&mut self, cx: &mut Context<Self>) {
+    /// Executions that match every filter.
+    fn visible<'a>(&self, executions: &'a [Execution], cx: &Context<Self>) -> Vec<&'a Execution> {
+        let needle = self.search.read(cx).value().trim().to_lowercase();
+        let status = self.status.read(cx).selected_value().cloned().unwrap_or_default();
+        let workflow = self.workflow.read(cx).selected_value().cloned().unwrap_or_default();
+        let after = self.started_after.read(cx).value().trim().to_owned();
+        executions
+            .iter()
+            .filter(|execution| {
+                (needle.is_empty()
+                    || execution.execution_id.to_lowercase().contains(&needle)
+                    || execution.workflow_name.to_lowercase().contains(&needle)
+                    || execution.error.as_deref().is_some_and(|error| error.to_lowercase().contains(&needle)))
+                    && (status.is_empty() || execution.status == status.as_ref())
+                    && (workflow.is_empty()
+                        || execution.workflow_id.is_some_and(|id| id.to_string() == workflow.as_ref()))
+                    && (after.is_empty() || execution.started_at.get(..10).is_some_and(|date| date >= after.as_str()))
+            })
+            .collect()
+    }
+
+    fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let revision = self.executions.begin();
         let backend = self.backend.clone();
-        self._load = Some(cx.spawn(async move |this, cx| {
+        self._load = Some(cx.spawn_in(window, async move |this, cx| {
             let result = backend.executions().await;
-            this.update(cx, |this, cx| {
+            let workflows = backend
+                .list_workflows(&ListQuery { page_size: 100, sort: Some("name".into()), ..ListQuery::default() })
+                .await
+                .map(|page| page.items)
+                .unwrap_or_default();
+            this.update_in(cx, |this, window, cx| {
+                this.workflow.update(cx, |state, cx| {
+                    let mut choices = vec![Choice::new("", "All workflows")];
+                    choices.extend(workflows.iter().map(|workflow| Choice::new(workflow.id.to_string(), workflow.name.clone())));
+                    state.set_items(choices, window, cx);
+                });
+                if let (Some(wanted), Ok(executions)) = (this.open_on_load.take(), &result) {
+                    if let Some(execution) = executions.iter().find(|execution| execution.execution_id == wanted).cloned() {
+                        this.show_details(&execution, window, cx);
+                    }
+                }
                 this.executions.finish(revision, result);
                 cx.notify();
             })
@@ -98,6 +211,7 @@ impl ExecutionList {
             .child(
                 TableHeader::new().child(
                     TableRow::new()
+                        .child(TableHead::new().w_32().child("Execution"))
                         .child(TableHead::new().child("Workflow"))
                         .child(TableHead::new().w_32().child("Status"))
                         .child(TableHead::new().w_48().child("Started"))
@@ -109,7 +223,15 @@ impl ExecutionList {
                 let shown = execution.clone();
                 TableRow::new()
                     .id(("execution", execution.id as usize))
-                    .child(TableCell::new().child(execution.workflow_name.clone()))
+                    .child(TableCell::new().w_32().text_color(cx.theme().muted_foreground).child(format!("#{}", execution.execution_id)))
+                    .child(TableCell::new().child(match execution.workflow_id {
+                        Some(workflow_id) => Button::new(("execution-workflow", execution.id as usize))
+                            .link()
+                            .label(execution.workflow_name.clone())
+                            .on_click(cx.listener(move |_, _, _, cx| cx.emit(Navigate(Route::WorkflowEdit(workflow_id)))))
+                            .into_any_element(),
+                        None => div().child(execution.workflow_name.clone()).into_any_element(),
+                    }))
                     .child(
                         TableCell::new()
                             .w_32()
@@ -187,10 +309,11 @@ impl Render for ExecutionList {
                 .children((0..5usize).map(|_| Skeleton::new().h_8().w_full()))
                 .into_any_element()
         } else if let (Some(message), None) = (self.executions.error(), self.executions.value()) {
-            parts::load_error("executions-error", message.to_owned().into(), cx.listener(|this, _, _, cx| this.reload(cx)))
+            parts::load_error("executions-error", message.to_owned().into(), cx.listener(|this, _, window, cx| this.reload(window, cx)))
                 .into_any_element()
-        } else if let Some(executions) = self.executions.value() {
-            if executions.is_empty() {
+        } else if let Some(all) = self.executions.value() {
+            let executions = self.visible(all, cx);
+            if all.is_empty() {
                 Empty::new()
                     .header(
                         EmptyHeader::new()
@@ -199,7 +322,18 @@ impl Render for ExecutionList {
                     )
                     .into_any_element()
             } else {
-                self.render_table(executions, cx).into_any_element()
+                if executions.is_empty() {
+                    Empty::new()
+                        .header(
+                            EmptyHeader::new()
+                                .title(EmptyTitle::new().child("No matching executions"))
+                                .description(EmptyDescription::new().child("Change or clear the filters to see more.")),
+                        )
+                        .into_any_element()
+                } else {
+                    let owned: Vec<Execution> = executions.into_iter().cloned().collect();
+                    self.render_table(&owned, cx).into_any_element()
+                }
             }
         } else {
             div().into_any_element()
@@ -213,9 +347,19 @@ impl Render for ExecutionList {
                     .icon(IconName::RefreshCw)
                     .label("Refresh")
                     .loading(self.executions.is_loading() && self.executions.value().is_some())
-                    .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.reload(window, cx))),
                 cx,
             ))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .px_6()
+                    .pt_4()
+                    .child(div().flex_1().child(Input::new(&self.search)))
+                    .child(div().w_56().child(Select::new(&self.workflow).menu_width(gpui_kit::rems(24.))))
+                    .child(div().w_40().child(Select::new(&self.status)))
+                    .child(div().w_64().child(Input::new(&self.started_after))),
+            )
             .child(v_flex().id("executions-body").flex_1().min_h_0().overflow_y_scrollbar().p_6().child(body))
     }
 }

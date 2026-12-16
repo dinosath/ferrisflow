@@ -7,12 +7,24 @@ use gpui_kit::{AssetSource, Result, SharedString};
 use std::borrow::Cow;
 
 /// Icons used by Ferrisflow's own views that the component set does not include.
-const EXTRA_ICONS: [(&str, &[u8]); 5] = [
+const EXTRA_ICONS: [(&str, &[u8]); 17] = [
     ("icons/clock.svg", include_bytes!("../assets/icons/clock.svg")),
     ("icons/list-checks.svg", include_bytes!("../assets/icons/list-checks.svg")),
     ("icons/log-out.svg", include_bytes!("../assets/icons/log-out.svg")),
     ("icons/trash.svg", include_bytes!("../assets/icons/trash.svg")),
     ("icons/workflow.svg", include_bytes!("../assets/icons/workflow.svg")),
+    ("icons/table.svg", include_bytes!("../assets/icons/table.svg")),
+    ("icons/key.svg", include_bytes!("../assets/icons/key.svg")),
+    ("icons/variable.svg", include_bytes!("../assets/icons/variable.svg")),
+    ("icons/plug.svg", include_bytes!("../assets/icons/plug.svg")),
+    ("icons/sparkles.svg", include_bytes!("../assets/icons/sparkles.svg")),
+    ("icons/download.svg", include_bytes!("../assets/icons/download.svg")),
+    ("icons/upload.svg", include_bytes!("../assets/icons/upload.svg")),
+    ("icons/file-code.svg", include_bytes!("../assets/icons/file-code.svg")),
+    ("icons/pencil.svg", include_bytes!("../assets/icons/pencil.svg")),
+    ("icons/square-pen.svg", include_bytes!("../assets/icons/square-pen.svg")),
+    ("icons/link.svg", include_bytes!("../assets/icons/link.svg")),
+    ("icons/save.svg", include_bytes!("../assets/icons/save.svg")),
 ];
 
 /// The app's [`AssetSource`]: Ferrisflow's extra icons first, then the component set.

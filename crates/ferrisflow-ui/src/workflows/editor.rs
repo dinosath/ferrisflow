@@ -1,6 +1,7 @@
 //! Editing one workflow: its details, its definition, and running it.
 
 use super::assistant::{AssistantEvent, AssistantPanel};
+use crate::nav::{Navigate, Route};
 use crate::parts;
 use ferrisflow_client::{Remote, format};
 use ferrisflow_client::{Backend, RunOutcome, Workflow, WorkflowDraft};
@@ -27,12 +28,7 @@ use gpui_kit::{
 };
 use std::rc::Rc;
 
-/// What an editor asks its owner to do.
-pub enum EditorEvent {
-    Close,
-}
-
-impl EventEmitter<EditorEvent> for WorkflowEditor {}
+impl EventEmitter<Navigate> for WorkflowEditor {}
 
 /// Result of the last "Check definition".
 enum Check {
@@ -162,7 +158,7 @@ impl WorkflowEditor {
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.is_dirty(cx) {
-            cx.emit(EditorEvent::Close);
+            cx.emit(Navigate(Route::Workflows));
             return;
         }
         let editor = cx.entity();
@@ -175,7 +171,7 @@ impl WorkflowEditor {
                 .ok_text("Discard changes")
                 .show_cancel(true)
                 .on_ok(move |_, _, cx| {
-                    editor.update(cx, |_, cx| cx.emit(EditorEvent::Close));
+                    editor.update(cx, |_, cx| cx.emit(Navigate(Route::Workflows)));
                     true
                 })
         });

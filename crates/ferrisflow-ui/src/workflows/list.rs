@@ -23,16 +23,12 @@ use gpui_kit::{
         v_flex,
     },
 };
+use crate::nav::{Navigate, Route};
 use std::rc::Rc;
 
 const PAGE_SIZE: u64 = 25;
 
-/// What a [`WorkflowList`] asks its owner to do.
-pub enum ListEvent {
-    Open(i32),
-}
-
-impl EventEmitter<ListEvent> for WorkflowList {}
+impl EventEmitter<Navigate> for WorkflowList {}
 
 pub struct WorkflowList {
     backend: Rc<dyn Backend>,
@@ -95,7 +91,7 @@ impl WorkflowList {
         self.reload(cx);
     }
 
-    fn ask_for_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn ask_for_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
         let list = cx.entity();
         window.open_dialog(cx, move |dialog, _, _| {
@@ -123,7 +119,7 @@ impl WorkflowList {
         cx.spawn_in(window, async move |this, cx| {
             let created = backend.create_workflow(&WorkflowDraft::blank(name)).await;
             this.update_in(cx, |this, window, cx| match created {
-                Ok(workflow) => cx.emit(ListEvent::Open(workflow.id)),
+                Ok(workflow) => cx.emit(Navigate(Route::WorkflowEdit(workflow.id))),
                 Err(error) => {
                     window.push_notification((NotificationType::Error, error.message().to_owned()), cx);
                     this.reload(cx);
@@ -229,7 +225,7 @@ impl WorkflowList {
                         Button::new(("open-workflow", id as usize))
                             .small()
                             .label("Open")
-                            .on_click(cx.listener(move |_, _, _, cx| cx.emit(ListEvent::Open(id)))),
+                            .on_click(cx.listener(move |_, _, _, cx| cx.emit(Navigate(Route::WorkflowEdit(id))))),
                     )
                     .child(
                         Button::new(("workflow-actions", id as usize))

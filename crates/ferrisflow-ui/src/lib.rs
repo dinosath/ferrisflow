@@ -3,10 +3,13 @@
 //! The crate knows nothing about where data lives: every view takes a
 //! [`Backend`](ferrisflow_client::Backend). The app crates choose which one.
 
+mod account;
 mod app;
 mod assets;
 mod executions;
 mod nav;
+mod overview;
+mod resources;
 mod parts;
 mod settings;
 mod sign_in;

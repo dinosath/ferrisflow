@@ -135,6 +135,9 @@ pub struct ExecutionStep {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Execution {
     pub id: i32,
+    /// The identifier shown to people and used in links.
+    #[serde(default)]
+    pub execution_id: String,
     pub workflow_id: Option<i32>,
     pub workflow_name: String,
     pub status: String,
@@ -204,6 +207,11 @@ impl Principal {
     /// The name to show for this user.
     pub fn display_name(&self) -> &str {
         self.username.as_deref().unwrap_or(&self.subject)
+    }
+
+    /// Whether this user can administer the workspace.
+    pub fn is_admin(&self) -> bool {
+        self.username.as_deref() == Some("admin") || self.scopes.iter().any(|scope| scope == "ferrisflow:admin")
     }
 }
 
