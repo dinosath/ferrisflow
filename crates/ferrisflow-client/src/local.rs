@@ -1,9 +1,9 @@
 //! In-process backend: calls the embedded core directly, so it works offline.
 
 use crate::{
-    MenuItem, Plugin,
+    ContentView, MenuItem, Plugin,
     DatabaseTables, TableRecords,
-    AiProvider, AiProviderDraft, AuthOptions, Backend, BackendError, BackendKind, BackendResult,
+    AiProvider, AiProviderDraft, AuthOptions, Backend, User, UserDraft, BackendError, BackendKind, BackendResult,
     ChatReply, ChatTurn, ErrorKind, Execution, ListQuery, Page, Principal, RunOutcome, Validation,
     Workflow, WorkflowDraft,
 };
@@ -49,7 +49,7 @@ impl LocalBackend {
 fn map_error(error: CoreError) -> BackendError {
     let kind = match &error {
         CoreError::NotFound(_) => ErrorKind::NotFound,
-        CoreError::Invalid(_) | CoreError::InvalidWorkflow(_) | CoreError::Unprocessable(_) => {
+        CoreError::Invalid(_) | CoreError::InvalidWorkflow(_) | CoreError::Unprocessable(_) | CoreError::TooLarge(_) => {
             ErrorKind::Invalid
         }
         CoreError::Upstream(_) | CoreError::Unavailable(_) => ErrorKind::Unreachable,
@@ -135,8 +135,53 @@ impl Backend for LocalBackend {
         self.on_core(|core| async move { convert(core.workflows().executions().await?) }).await
     }
 
+    async fn content_views(&self) -> BackendResult<Vec<ContentView>> {
+        self.on_core(|core| async move { convert(core.content_views().list_all().await?) }).await
+    }
+
+    async fn content_view_document(&self, record_id: i32) -> BackendResult<Value> {
+        self.on_core(move |core| async move { core.content_views().record(record_id).await }).await
+    }
+
+    async fn create_content_view(&self, content_type: &str, doc: &Value) -> BackendResult<()> {
+        let (content_type, doc) = (content_type.to_owned(), doc.clone());
+        self.on_core(move |core| async move {
+            core.content_views().create(&content_type, doc).await.map(|_| ())
+        })
+        .await
+    }
+
+    async fn update_content_view(&self, content_type: &str, view_id: &str, doc: &Value) -> BackendResult<()> {
+        let (content_type, view_id, doc) = (content_type.to_owned(), view_id.to_owned(), doc.clone());
+        self.on_core(move |core| async move {
+            core.content_views().update(&content_type, &view_id, doc).await.map(|_| ())
+        })
+        .await
+    }
+
+    async fn delete_content_view(&self, content_type: &str, view_id: &str) -> BackendResult<()> {
+        let (content_type, view_id) = (content_type.to_owned(), view_id.to_owned());
+        self.on_core(move |core| async move { core.content_views().delete(&content_type, &view_id).await }).await
+    }
+
+    async fn execute_content_view_workflow(
+        &self, content_type: &str, view_id: &str, slot: &str, request: &Value,
+    ) -> BackendResult<Value> {
+        let (content_type, view_id, slot, request) =
+            (content_type.to_owned(), view_id.to_owned(), slot.to_owned(), request.clone());
+        self.on_core(move |core| async move {
+            Ok(core.content_views().execute_workflow(&content_type, &view_id, &slot, request).await?)
+        })
+        .await
+    }
+
     async fn plugins(&self) -> BackendResult<Vec<Plugin>> {
         self.on_core(|core| async move { convert(core.plugins().list().await?) }).await
+    }
+
+    async fn plugin(&self, uid: &str) -> BackendResult<Plugin> {
+        let uid = uid.to_owned();
+        self.on_core(move |core| async move { convert(core.plugins().get(&uid).await?) }).await
     }
 
     async fn set_plugin_enabled(&self, uid: &str, enabled: bool) -> BackendResult<Plugin> {
@@ -149,17 +194,98 @@ impl Backend for LocalBackend {
         self.on_core(move |core| async move { core.plugins().delete(&uid).await }).await
     }
 
+    async fn install_plugin(&self, package: &Value) -> BackendResult<Plugin> {
+        let package = package.clone();
+        self.on_core(move |core| async move { convert(core.plugins().install(package).await?) }).await
+    }
+
+    async fn import_plugin_url(&self, url: &str) -> BackendResult<Plugin> {
+        let url = url.to_owned();
+        self.on_core(move |core| async move { convert(core.plugins().import_url(&url).await?) }).await
+    }
+
+    async fn update_plugin(&self, uid: &str, package: &Value) -> BackendResult<Plugin> {
+        let (uid, package) = (uid.to_owned(), package.clone());
+        self.on_core(move |core| async move { convert(core.plugins().update(&uid, package).await?) }).await
+    }
+
     async fn plugin_menu_items(&self) -> BackendResult<Vec<MenuItem>> {
         self.on_core(|core| async move { convert(core.plugins().menu_items().await?) }).await
+    }
+
+    async fn update_plugin_view_config(&self, uid: &str, view_id: &str, patch: &Value) -> BackendResult<Value> {
+        let (uid, view_id, patch) = (uid.to_owned(), view_id.to_owned(), patch.clone());
+        self.on_core(move |core| async move { Ok(core.plugins().update_view_config(&uid, &view_id, patch).await?) })
+            .await
+    }
+
+    async fn api_get(&self, path: &str) -> BackendResult<Value> {
+        let (path, query) = match path.split_once('?') {
+            Some((path, query)) => (path.to_owned(), Some(query.to_owned())),
+            None => (path.to_owned(), None),
+        };
+        self.on_core(move |core| async move {
+            let call = ferrisflow_core::services::workflows::RestCall {
+                method: "GET".to_owned(),
+                path,
+                query,
+                headers: Default::default(),
+                body: Value::Null,
+            };
+            Ok(core.workflows().call_rest(call).await?)
+        })
+        .await
+    }
+
+    async fn preference(&self, key: &str) -> BackendResult<Option<String>> {
+        let key = key.to_owned();
+        self.on_core(move |core| async move { core.preferences().get(&key).await }).await
+    }
+
+    async fn set_preference(&self, key: &str, value: &str) -> BackendResult<()> {
+        let (key, value) = (key.to_owned(), value.to_owned());
+        self.on_core(move |core| async move { core.preferences().set(&key, &value).await }).await
     }
 
     async fn database_tables(&self) -> BackendResult<DatabaseTables> {
         self.on_core(|core| async move { convert(core.workflows().database_tables().await?) }).await
     }
 
+    async fn listen_for_database_event(&self, table: &str) -> BackendResult<Option<Value>> {
+        let table = table.to_owned();
+        self.on_core(move |core| async move {
+            let body = core.workflows().listen_for_database_event(&table).await?;
+            Ok((!body["event"].is_null()).then(|| body["event"].clone()))
+        })
+        .await
+    }
+
     async fn table_records(&self, table: &str) -> BackendResult<TableRecords> {
         let table = table.to_owned();
         self.on_core(move |core| async move { convert(core.workflows().database_records(&table).await?) }).await
+    }
+
+    async fn fetch_workflow_url(&self, url: &str) -> BackendResult<String> {
+        let url = url.to_owned();
+        self.on_core(move |core| async move { core.workflows().fetch_definition(&url).await }).await
+    }
+
+    async fn users(&self) -> BackendResult<Vec<User>> {
+        self.on_core(|core| async move { convert(core.users().list().await?) }).await
+    }
+
+    async fn create_user(&self, draft: &UserDraft) -> BackendResult<User> {
+        let input = user_input(draft);
+        self.on_core(move |core| async move { convert(core.users().create(input).await?) }).await
+    }
+
+    async fn update_user(&self, id: i32, draft: &UserDraft) -> BackendResult<User> {
+        let input = user_input(draft);
+        self.on_core(move |core| async move { convert(core.users().update(id, input).await?) }).await
+    }
+
+    async fn delete_user(&self, id: i32) -> BackendResult<()> {
+        self.on_core(move |core| async move { core.users().delete(id).await }).await
     }
 
     async fn ai_providers(&self) -> BackendResult<Vec<AiProvider>> {
@@ -200,6 +326,15 @@ impl Backend for LocalBackend {
 
 fn workflow_input<T: DeserializeOwned>(draft: &WorkflowDraft) -> Result<T, CoreError> {
     convert(draft)
+}
+
+fn user_input(draft: &UserDraft) -> ferrisflow_core::services::users::UserInput {
+    ferrisflow_core::services::users::UserInput {
+        username: draft.username.clone(),
+        email: draft.email.clone(),
+        display_name: draft.display_name.clone(),
+        password: draft.password.clone(),
+    }
 }
 
 fn provider_input(draft: &AiProviderDraft) -> ProviderInput {

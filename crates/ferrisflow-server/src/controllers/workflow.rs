@@ -17,7 +17,7 @@ use ferrisflow_core::{
     models::workflow::{WorkflowCreate, WorkflowUpdate},
     services::{
         ListQuery,
-        workflows::{ExecuteRequest, workflow_endpoint_hosts as endpoint_hosts},
+        workflows::{ExecuteRequest, RestCall, workflow_endpoint_hosts as endpoint_hosts},
     },
 };
 use serde::Deserialize;
@@ -162,27 +162,32 @@ async fn dispatch_rest_api(
             .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&body).into_owned()))
     };
 
-    let route = state.workflows().find_rest_route(&method, &path).await.map_err(api_error)?;
     let run = state
         .workflows()
-        .run(ExecuteRequest {
-            definition_json: route.workflow.definition_json,
-            input: Some(json!({"request": {
-                "method": method, "path": path, "params": route.params,
-                "query": query, "headers": headers, "body": body,
-            }})),
-            workflow_id: Some(route.workflow.id),
-            workflow_name: Some(route.workflow.name),
-        })
+        .call_rest(RestCall { method, path, query, headers, body })
         .await
         .map_err(api_error)?;
     Ok(Json(run))
+}
+
+#[derive(serde::Deserialize)]
+struct FetchRequest {
+    url: String,
+}
+
+/// The text at an address, so apps that cannot fetch it themselves can import from it.
+async fn fetch_definition(
+    State(state): State<AppState>, Json(request): Json<FetchRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let contents = state.workflows().fetch_definition(&request.url).await.map_err(api_error)?;
+    Ok(Json(serde_json::json!({ "contents": contents })))
 }
 
 pub fn routes() -> axum::Router<AppState> {
     axum::Router::new()
         .route("/api/workflows", get(list).post(create))
         .route("/api/workflows/validate", post(validate_ows))
+        .route("/api/workflows/fetch", post(fetch_definition))
         .route("/api/database/tables", get(database_tables))
         .route("/api/database/tables/{table}/records", get(database_records))
         .route("/api/database/events/listen", post(listen_for_database_event))

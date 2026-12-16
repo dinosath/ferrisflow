@@ -1,7 +1,7 @@
 //! The offline path: the same `Backend` the web app uses, backed by the embedded core.
 #![cfg(feature = "local")]
 
-use ferrisflow_client::{AiProviderDraft, Backend, ErrorKind, ListQuery, LocalBackend, WorkflowDraft};
+use ferrisflow_client::{AiProviderDraft, Backend, ErrorKind, ListQuery, LocalBackend, UserDraft, WorkflowDraft};
 use ferrisflow_core::{Core, OpenOptions};
 
 async fn backend() -> (LocalBackend, std::path::PathBuf) {
@@ -33,6 +33,13 @@ async fn workflows_round_trip_and_run_offline() {
         .await
         .unwrap();
     assert_eq!(found.items.iter().map(|workflow| workflow.id).collect::<Vec<_>>(), vec![created.id]);
+
+    // Searching by id finds the same workflow, as the web list always has.
+    let by_id = backend
+        .list_workflows(&ListQuery { search: Some(created.id.to_string()), ..ListQuery::default() })
+        .await
+        .unwrap();
+    assert!(by_id.items.iter().any(|workflow| workflow.id == created.id));
 
     let mut draft = WorkflowDraft::blank("Daily report");
     draft.description = Some("Sends the morning summary".into());
@@ -175,5 +182,229 @@ async fn built_in_plugins_stay_enabled_and_installed() {
     // Menu entries only come from enabled plugins.
     let items = backend.plugin_menu_items().await.unwrap();
     assert!(items.iter().all(|item| plugins.iter().any(|plugin| plugin.uid == item.plugin_uid && plugin.enabled)));
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn content_views_list_and_save_offline() {
+    let (backend, path) = backend().await;
+    // A fresh database has no content views, and listing them must still work offline.
+    assert!(backend.content_views().await.unwrap().is_empty());
+
+    let page = serde_json::json!({
+        "id": "home", "source": "core.page", "type": "grid", "name": "Home",
+        "options": { "showContent": false }
+    });
+    backend.create_content_view("core.page", &page).await.unwrap();
+    let views = backend.content_views().await.unwrap();
+    assert_eq!(views.len(), 1);
+    assert_eq!(views[0].name, "Home");
+
+    let renamed = serde_json::json!({ "id": "home", "source": "core.page", "type": "grid", "name": "Start",
+        "options": { "showContent": false } });
+    backend.update_content_view("core.page", "home", &renamed).await.unwrap();
+    assert_eq!(backend.content_views().await.unwrap()[0].name, "Start");
+
+    backend.delete_content_view("core.page", "home").await.unwrap();
+    assert!(backend.content_views().await.unwrap().is_empty());
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plugins_install_update_and_refuse_duplicates_offline() {
+    let (backend, path) = backend().await;
+    let package = serde_json::json!({ "plugin": { "id": "acme.notes", "name": "Notes", "version": "1.0.0" } });
+
+    let installed = backend.install_plugin(&package).await.unwrap();
+    assert_eq!(installed.uid, "acme.notes");
+    assert!(installed.enabled);
+
+    let duplicate = backend.install_plugin(&package).await.unwrap_err();
+    assert_eq!(duplicate.kind(), ErrorKind::Failed, "{}", duplicate.message());
+
+    let newer = serde_json::json!({ "plugin": { "id": "acme.notes", "name": "Notes", "version": "1.1.0" } });
+    let updated = backend.update_plugin("acme.notes", &newer).await.unwrap();
+    assert_eq!(updated.version, "1.1.0");
+
+    let renamed = serde_json::json!({ "plugin": { "id": "acme.other", "name": "Notes" } });
+    let refused = backend.update_plugin("acme.notes", &renamed).await.unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::Invalid, "{}", refused.message());
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plugin_tables_read_rest_workflows_and_views_save_their_config_offline() {
+    let (backend, path) = backend().await;
+
+    // The bundled content-types plugin serves its registry through a workflow-exposed REST route.
+    // The workflow uses the database primitive, which fails if the runtime outlives its database handle.
+    let rows = backend.api_get("/api/content-type-registry").await.unwrap();
+    assert_eq!(rows["success"], true, "{rows}");
+    assert!(rows["output"].is_array(), "{rows}");
+    let unknown = backend.api_get("/api/nothing-is-exposed-here").await.unwrap_err();
+    assert_eq!(unknown.kind(), ErrorKind::NotFound, "{}", unknown.message());
+
+    let patch = serde_json::json!({ "listView": { "settings": { "entriesPerPage": 50 } } });
+    let saved = backend.update_plugin_view_config("ferrisflow.content-types", "content-types-table", &patch).await.unwrap();
+    assert_eq!(saved["config"]["listView"]["settings"]["entriesPerPage"], 50);
+    // The rest of the view's config stays as it was.
+    assert!(saved["config"]["columns"].is_array());
+    let stored = backend.plugin("ferrisflow.content-types").await.unwrap();
+    assert_eq!(stored.manifest["views"][0]["config"]["listView"]["settings"]["entriesPerPage"], 50);
+
+    let missing = backend.update_plugin_view_config("ferrisflow.content-types", "no-such-view", &patch).await.unwrap_err();
+    assert_eq!(missing.kind(), ErrorKind::NotFound, "{}", missing.message());
+    let empty = backend
+        .update_plugin_view_config("ferrisflow.content-types", "content-types-table", &serde_json::json!({}))
+        .await
+        .unwrap_err();
+    assert_eq!(empty.kind(), ErrorKind::Invalid, "{}", empty.message());
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn content_types_created_through_their_workflow_show_in_the_registry() {
+    let (backend, path) = backend().await;
+    let all = backend.list_workflows(&ListQuery { page_size: 100, ..ListQuery::default() }).await.unwrap();
+    let create = all.items.iter().find(|workflow| workflow.name.ends_with("content-types-create")).unwrap();
+
+    // A type needs at least one field, and the workflow says so instead of storing it.
+    let empty = serde_json::json!({ "uid": "article", "display_name": "Article", "schema": { "fields": [] } });
+    let refused = backend.run_workflow(create.id, Some(empty)).await.unwrap();
+    assert!(!refused.success, "{refused:?}");
+    assert_eq!(backend.api_get("/api/content-type-registry").await.unwrap()["output"], serde_json::json!([]));
+
+    let article = serde_json::json!({
+        "uid": "article", "display_name": "Article",
+        "schema": { "fields": [{ "name": "title", "label": "Title", "type": "text" }] },
+    });
+    let created = backend.run_workflow(create.id, Some(article)).await.unwrap();
+    assert!(created.success, "{created:?}");
+    let registry = backend.api_get("/api/content-type-registry").await.unwrap();
+    assert_eq!(registry["output"][0]["uid"], "article");
+    let _ = std::fs::remove_file(path);
+}
+
+fn user(username: &str, password: Option<&str>) -> UserDraft {
+    UserDraft {
+        username: username.into(),
+        email: Some("ada@example.com".into()),
+        display_name: "Ada".into(),
+        password: password.map(str::to_owned),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn accounts_are_managed_offline_and_bad_input_comes_back_as_a_message() {
+    let (backend, path) = backend().await;
+    let created = backend.create_user(&user("ada", Some("a long enough password"))).await.unwrap();
+    assert_eq!(created.username, "ada");
+    assert!(backend.users().await.unwrap().iter().any(|account| account.id == created.id));
+
+    let renamed = backend.update_user(created.id, &user("ada.l", None)).await.unwrap();
+    assert_eq!(renamed.username, "ada.l");
+
+    // The same username twice, and a password that is too short, both explain themselves.
+    let taken = backend.create_user(&user("ada.l", None)).await.unwrap_err();
+    assert!(taken.message().contains("already exists"), "{}", taken.message());
+    let short = backend.create_user(&user("grace", Some("short"))).await.unwrap_err();
+    assert!(short.message().contains("password"), "{}", short.message());
+
+    backend.delete_user(created.id).await.unwrap();
+    assert!(backend.users().await.unwrap().iter().all(|account| account.id != created.id));
+    assert_eq!(backend.delete_user(created.id).await.unwrap_err().kind(), ErrorKind::NotFound);
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_workflow_url_must_be_public_https_and_says_why_not() {
+    let (backend, path) = backend().await;
+    for (url, expected) in [
+        ("http://example.com/flow.yaml", "HTTPS"),
+        ("https://localhost/flow.yaml", "local hosts"),
+        ("https://127.0.0.1/flow.yaml", "private or reserved"),
+        ("https://user:secret@example.com/flow.yaml", "credentials"),
+        ("not a url", "invalid"),
+    ] {
+        let error = backend.fetch_workflow_url(url).await.unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Invalid, "{url}");
+        assert!(error.message().contains(expected), "{url}: {}", error.message());
+        assert!(error.message().contains("Workflow URL"), "{url}: {}", error.message());
+    }
+    let _ = std::fs::remove_file(path);
+}
+
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_workflow_runs_offline_and_only_when_exposed_to_views() {
+    let (backend, path) = backend().await;
+    let definition = |name: &str, exposed: bool| {
+        let metadata = if exposed { serde_json::json!({ "exposedTo": ["view"] }) } else { serde_json::json!({}) };
+        serde_json::json!({
+            "document": { "dsl": "1.0.0", "namespace": "acme", "name": name, "version": "1.0.0", "metadata": metadata },
+            "do": [{ "start": { "set": { "message": "hi" } } }]
+        })
+        .to_string()
+    };
+    for (name, exposed) in [("greet", true), ("private", false)] {
+        let draft = WorkflowDraft {
+            name: name.to_owned(),
+            description: None,
+            active: true,
+            version: 1,
+            definition_json: definition(name, exposed),
+        };
+        backend.create_workflow(&draft).await.unwrap();
+    }
+    let action = |name: &str| {
+        serde_json::json!({
+            "workflow": { "namespace": "acme", "name": name, "version": "^1.0" },
+            "input": { "from": "${ $event }" },
+            "output": { "as": "${ . }" }
+        })
+    };
+
+    // A view may only reference workflows exposed to views, so saving one that is not is refused.
+    let hidden = serde_json::json!({
+        "id": "home", "source": "core.page", "type": "grid", "name": "Home",
+        "options": { "showContent": false },
+        "workflows": { "component-list-1": action("private") },
+        "components": [{ "id": "list-1", "component": "ferrisflow/list" }]
+    });
+    let refused = backend.create_content_view("core.page", &hidden).await.unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::Invalid, "{}", refused.message());
+
+    let page = serde_json::json!({
+        "id": "home", "source": "core.page", "type": "grid", "name": "Home",
+        "options": { "showContent": false },
+        "workflows": { "pageAction": action("greet") }
+    });
+    backend.create_content_view("core.page", &page).await.unwrap();
+
+    let request = serde_json::json!({ "event": { "name": "Ada" } });
+    let reply = backend
+        .execute_content_view_workflow("core.page", "home", "pageAction", &request)
+        .await
+        .unwrap();
+    assert_eq!(reply["success"], true, "{reply}");
+    assert_eq!(reply["result"]["message"], "hi", "{reply}");
+
+    let missing = backend
+        .execute_content_view_workflow("core.page", "home", "onSubmit", &request)
+        .await
+        .unwrap_err();
+    assert_eq!(missing.kind(), ErrorKind::NotFound, "{}", missing.message());
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn device_preferences_are_kept_and_other_settings_are_refused_offline() {
+    let (backend, path) = backend().await;
+    assert_eq!(backend.preference("ui.sidebar.width").await.unwrap(), None);
+    backend.set_preference("ui.sidebar.width", "300").await.unwrap();
+    backend.set_preference("ui.sidebar.width", "320").await.unwrap();
+    assert_eq!(backend.preference("ui.sidebar.width").await.unwrap().as_deref(), Some("320"));
+    let refused = backend.set_preference("auth.admin_password", "x").await.unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::Invalid, "{}", refused.message());
     let _ = std::fs::remove_file(path);
 }

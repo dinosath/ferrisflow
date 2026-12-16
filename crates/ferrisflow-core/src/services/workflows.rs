@@ -14,8 +14,9 @@ use crate::{
     services::{ListQuery, MAX_PAGE_SIZE, Page},
 };
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter,
+    ActiveModelTrait, ColumnTrait, Condition, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter,
     QueryOrder, QuerySelect, Set,
+    sea_query::{Alias, Expr, Func},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -84,6 +85,14 @@ impl From<ExecutionModel> for ExecutionResponse {
 }
 
 /// A saved workflow that exposes itself as a REST route, plus the matched path parameters.
+pub struct RestCall {
+    pub method: String,
+    pub path: String,
+    pub query: Option<String>,
+    pub headers: serde_json::Map<String, Value>,
+    pub body: Value,
+}
+
 pub struct RestRoute {
     pub workflow: Model,
     pub params: HashMap<String, String>,
@@ -95,6 +104,12 @@ pub struct Workflows<'a> {
 }
 
 impl<'a> Workflows<'a> {
+    /// The text of a workflow definition at an HTTPS address, for importing it. Private addresses,
+    /// redirects and documents over 2 MiB are refused. The caller parses and validates the text.
+    pub async fn fetch_definition(&self, url: &str) -> CoreResult<String> {
+        super::plugin_packages::fetch_remote_text(url.trim(), "Workflow").await
+    }
+
     pub(crate) fn new(core: &'a Core) -> Self {
         Self { core }
     }
@@ -105,7 +120,13 @@ impl<'a> Workflows<'a> {
         let offset = query.page.max(1).saturating_sub(1) * page_size;
         let mut select = Entity::find();
         if let Some(search) = query.search.as_deref() {
-            select = select.filter(Column::Name.contains(search));
+            // A search matches the name or the id, so people can paste an id from a link.
+            let id_text = Func::cast_as(Expr::col(Column::Id), Alias::new("text"));
+            select = select.filter(
+                Condition::any()
+                    .add(Column::Name.contains(search))
+                    .add(sea_orm::sea_query::ExprTrait::like(id_text, format!("%{search}%"))),
+            );
         }
         let total = select.clone().count(&self.core.db).await?;
         let column = match query.sort.as_deref() {
@@ -221,6 +242,22 @@ impl<'a> Workflows<'a> {
         }
     }
 
+    /// Answer an HTTP-style call with the workflow that exposes its route, and record the execution.
+    pub async fn call_rest(&self, call: RestCall) -> CoreResult<Value> {
+        let method = call.method.to_ascii_uppercase();
+        let route = self.find_rest_route(&method, &call.path).await?;
+        self.run(ExecuteRequest {
+            definition_json: route.workflow.definition_json,
+            input: Some(json!({"request": {
+                "method": method, "path": call.path, "params": route.params,
+                "query": call.query, "headers": call.headers, "body": call.body,
+            }})),
+            workflow_id: Some(route.workflow.id),
+            workflow_name: Some(route.workflow.name),
+        })
+        .await
+    }
+
     /// Execute a workflow definition and record the execution.
     pub async fn run(&self, request: ExecuteRequest) -> CoreResult<Value> {
         let db = &self.core.db;
@@ -254,10 +291,12 @@ impl<'a> Workflows<'a> {
         .await?;
         let clock = std::time::Instant::now();
 
+        // The runtime's database primitive holds only a weak reference, so this handle must outlive the run.
+        let database = Arc::new(db.clone());
         let result = async {
             let definition = parse_ows_document(&request.definition_json)?;
             let runtime = primitives::runtime(
-                Arc::new(db.clone()),
+                database.clone(),
                 serde_json::from_str(&normalize_ows_json(&request.definition_json)?)
                     .map_err(|error| error.to_string())?,
             )

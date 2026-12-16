@@ -3085,6 +3085,7 @@ dependencies = [
  "ows",
  "ows-core",
  "ows-dsl",
+ "ows-expressions",
  "rand 0.9.5",
  "reqwest 0.13.5",
  "sea-orm",
@@ -3108,6 +3109,7 @@ dependencies = [
  "ferrisflow-local",
  "ferrisflow-ui",
  "gpui-kit",
+ "tempfile",
 ]
 
 [[package]]

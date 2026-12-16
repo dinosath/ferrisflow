@@ -998,17 +998,6 @@ async fn authenticate_user(
     Some(user)
 }
 
-pub(crate) fn hash_user_password(password: &str) -> String {
-    use argon2::password_hash::{PasswordHasher, SaltString};
-
-    let salt_bytes: [u8; 16] = rand::random();
-    let salt = SaltString::encode_b64(&salt_bytes).expect("encode random password salt");
-    argon2::Argon2::default()
-        .hash_password(password.as_bytes(), &salt)
-        .expect("hash user password")
-        .to_string()
-}
-
 fn constant_time_equal(expected: &[u8], supplied: &[u8]) -> bool {
     if expected.len() != supplied.len() {
         return false;
@@ -1128,7 +1117,7 @@ mod tests {
             username: Set(USERNAME.to_owned()),
             email: Set(None),
             display_name: Set("Regular User".to_owned()),
-            password_hash: Set(Some(hash_user_password(USER_PASSWORD))),
+            password_hash: Set(Some(ferrisflow_core::services::users::hash_password(USER_PASSWORD))),
             created_at: Set(now),
             updated_at: Set(now),
             ..Default::default()

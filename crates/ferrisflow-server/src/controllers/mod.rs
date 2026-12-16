@@ -2,7 +2,6 @@ pub mod ai;
 pub mod content_views;
 mod health;
 pub mod plugins;
-pub(crate) use ferrisflow_core::plugin_resources;
 pub mod workflow;
 pub mod users;
 

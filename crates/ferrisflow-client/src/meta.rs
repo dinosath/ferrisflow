@@ -264,6 +264,14 @@ impl RunForm {
                 "integer" => raw.parse::<i64>().map(Value::from).map_err(|_| format!("{} must be a whole number.", field.label))?,
                 "number" => raw.parse::<f64>().map(Value::from).map_err(|_| format!("{} must be a number.", field.label))?,
                 "boolean" => Value::Bool(matches!(raw.to_ascii_lowercase().as_str(), "true" | "yes" | "1" | "on")),
+                "object" => serde_json::from_str::<Value>(raw)
+                    .ok()
+                    .filter(Value::is_object)
+                    .ok_or_else(|| format!("{} must be a JSON object.", field.label))?,
+                "array" => serde_json::from_str::<Value>(raw)
+                    .ok()
+                    .filter(Value::is_array)
+                    .ok_or_else(|| format!("{} must be a JSON array.", field.label))?,
                 _ => Value::String(raw.to_owned()),
             };
             object.insert(field.name.clone(), value);
@@ -277,6 +285,28 @@ mod tests {
     use super::*;
 
     const BASE: &str = r#"{"document":{"name":"x","metadata":{}},"do":[]}"#;
+
+    fn form_with(kind: &str) -> RunForm {
+        let field = InputField {
+            name: "value".into(),
+            label: "Value".into(),
+            kind: kind.into(),
+            placeholder: String::new(),
+            required: true,
+        };
+        RunForm { title: None, description: None, fields: vec![field] }
+    }
+
+    #[test]
+    fn object_and_array_fields_are_sent_as_json_not_as_text() {
+        let input = |kind: &str, text: &str| form_with(kind).input_from(&[("value".into(), text.into())]);
+        assert_eq!(input("object", r#"{"a":1}"#).unwrap(), serde_json::json!({ "value": { "a": 1 } }));
+        assert_eq!(input("array", "[1, 2]").unwrap(), serde_json::json!({ "value": [1, 2] }));
+        assert_eq!(input("object", "[1]").unwrap_err(), "Value must be a JSON object.");
+        assert_eq!(input("object", "not json").unwrap_err(), "Value must be a JSON object.");
+        assert_eq!(input("array", "{}").unwrap_err(), "Value must be a JSON array.");
+        assert_eq!(input("string", r#"{"a":1}"#).unwrap(), serde_json::json!({ "value": "{\"a\":1}" }));
+    }
 
     #[test]
     fn rest_api_round_trips_and_defaults_to_the_workflow_route() {

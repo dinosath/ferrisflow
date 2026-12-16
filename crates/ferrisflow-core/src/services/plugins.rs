@@ -3,6 +3,7 @@
 //! Installing or updating a package (manifest validation, dependency resolution,
 //! fetching from a URL) is still done by the REST server.
 
+use super::plugin_packages::{active_from_package, fetch_remote_package, package_from_value, resolve_plugin_dependencies, NormalizedPackage};
 use crate::{Core, CoreError, CoreResult, models::plugin};
 use chrono::Utc;
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, Set};
@@ -103,6 +104,91 @@ impl<'a> Plugins<'a> {
         row.enabled = Set(enabled);
         row.updated_at = Set(Utc::now().naive_utc());
         PluginResponse::try_from(row.update(&self.core.db).await?)
+    }
+
+    /// Installs a new plugin from a package bundle. The id must not be installed yet.
+    pub async fn install(&self, input: Value) -> CoreResult<PluginResponse> {
+        let package = resolve_plugin_dependencies(package_from_value(input)?).await?;
+        self.store_new(package, None).await
+    }
+
+    /// Installs a plugin from an HTTPS URL, keeping the URL as its source.
+    pub async fn import_url(&self, url: &str) -> CoreResult<PluginResponse> {
+        let mut value = fetch_remote_package(url).await?;
+        if let Some(map) = value.as_object_mut() {
+            map.entry("source_url").or_insert(Value::String(url.to_owned()));
+        }
+        let package = resolve_plugin_dependencies(package_from_value(value)?).await?;
+        self.store_new(package, Some(url.to_owned())).await
+    }
+
+    /// Replaces an installed plugin with a new version of the same id.
+    pub async fn update(&self, uid: &str, input: Value) -> CoreResult<PluginResponse> {
+        if self.is_builtin(uid).await? {
+            return Err(CoreError::Forbidden("Built-in plugins cannot be edited".to_owned()));
+        }
+        let package = resolve_plugin_dependencies(package_from_value(input)?).await?;
+        if package.uid != uid {
+            return Err(CoreError::Invalid("Plugin id cannot be changed".to_owned()));
+        }
+        let mut row = self.find(uid).await?.into_active_model();
+        row.name = Set(package.name);
+        row.version = Set(package.version);
+        row.description = Set(package.description);
+        row.manifest_json = Set(serde_json::to_string(&package.manifest)
+            .map_err(|error| CoreError::Invalid(error.to_string()))?);
+        row.files_json = Set(serde_json::to_string(&package.files)
+            .map_err(|error| CoreError::Invalid(error.to_string()))?);
+        row.updated_at = Set(Utc::now().naive_utc());
+        let stored = crate::plugin_resources::persist(&self.core.db, row)
+            .await
+            .map_err(CoreError::Unprocessable)?;
+        PluginResponse::try_from(stored)
+    }
+
+    /// Merges `patch` into the config of one view, such as its list layout. Built-in views can be configured too.
+    pub async fn update_view_config(&self, uid: &str, view_id: &str, patch: Value) -> CoreResult<Value> {
+        let patch = patch
+            .as_object()
+            .filter(|patch| !patch.is_empty())
+            .ok_or_else(|| CoreError::Invalid("View config patch must be a non-empty object".to_owned()))?;
+        let row = self.find(uid).await?;
+        let mut manifest: Value = serde_json::from_str(&row.manifest_json)
+            .map_err(|error| CoreError::Internal(error.to_string()))?;
+        let not_found = || CoreError::NotFound("Plugin view not found".to_owned());
+        let view = manifest
+            .get_mut("views")
+            .and_then(Value::as_array_mut)
+            .and_then(|views| views.iter_mut().find(|view| view.get("id").and_then(Value::as_str) == Some(view_id)))
+            .ok_or_else(not_found)?;
+        if !view.get("config").is_some_and(Value::is_object) {
+            view["config"] = serde_json::json!({});
+        }
+        let config = view
+            .get_mut("config")
+            .and_then(Value::as_object_mut)
+            .ok_or_else(|| CoreError::Invalid("View config must be an object".to_owned()))?;
+        for (key, value) in patch {
+            config.insert(key.clone(), value.clone());
+        }
+        let merged = view["config"].clone();
+        let mut active = row.into_active_model();
+        active.manifest_json =
+            Set(serde_json::to_string(&manifest).map_err(|error| CoreError::Invalid(error.to_string()))?);
+        active.updated_at = Set(Utc::now().naive_utc());
+        active.update(&self.core.db).await?;
+        Ok(serde_json::json!({ "plugin": uid, "view": view_id, "config": merged }))
+    }
+
+    async fn store_new(&self, package: NormalizedPackage, source_url: Option<String>) -> CoreResult<PluginResponse> {
+        if plugin::Entity::find_by_id(&package.uid).one(&self.core.db).await?.is_some() {
+            return Err(CoreError::Conflict("Plugin already exists; update it to apply a new version".to_owned()));
+        }
+        let active = active_from_package(package, source_url)?;
+        let stored = crate::plugin_resources::persist(&self.core.db, active)
+            .await
+            .map_err(CoreError::Unprocessable)?;
+        PluginResponse::try_from(stored)
     }
 
     pub async fn delete(&self, uid: &str) -> CoreResult<()> {

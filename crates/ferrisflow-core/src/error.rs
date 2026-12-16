@@ -21,6 +21,9 @@ pub enum CoreError {
     /// The caller's input could not be processed.
     #[error("{0}")]
     Unprocessable(String),
+    /// The input exceeds a size limit.
+    #[error("{0}")]
+    TooLarge(String),
     /// A required service is not configured.
     #[error("{0}")]
     Unavailable(String),

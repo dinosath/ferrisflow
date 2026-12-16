@@ -5,7 +5,11 @@
 //! maps these calls to HTTP; the desktop and mobile apps call them directly.
 
 pub mod ai;
+pub mod content_views;
+pub mod plugin_packages;
 pub mod plugins;
+pub mod preferences;
+pub mod users;
 pub mod workflows;
 
 use serde::{Deserialize, Serialize};
@@ -62,9 +66,23 @@ impl crate::Core {
         ai::AiProviders::new(self)
     }
 
+    /// Content views: reading pages and data views.
+    pub fn content_views(&self) -> content_views::ContentViews<'_> {
+        content_views::ContentViews::new(self)
+    }
+
     /// Installed plugins: listing, enabling and removing.
     pub fn plugins(&self) -> plugins::Plugins<'_> {
         plugins::Plugins::new(self)
+    }
+
+    /// User accounts.
+    pub fn preferences(&self) -> preferences::Preferences<'_> {
+        preferences::Preferences::new(self)
+    }
+
+    pub fn users(&self) -> users::Users<'_> {
+        users::Users::new(self)
     }
 
     /// Workflow definitions, executions and database tooling.

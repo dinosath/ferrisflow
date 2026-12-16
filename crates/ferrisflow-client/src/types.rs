@@ -249,6 +249,23 @@ pub struct TableRecords {
     pub rows: Vec<Value>,
 }
 
+/// A content view (page or data view) as listed across content types.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentView {
+    #[serde(default)]
+    pub record_id: Option<i32>,
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "type", default)]
+    pub view_type: String,
+    /// The content type the view belongs to.
+    pub source: String,
+    #[serde(default)]
+    pub is_default: bool,
+}
+
 /// An installed plugin.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Plugin {
@@ -259,6 +276,9 @@ pub struct Plugin {
     pub description: Option<String>,
     #[serde(default)]
     pub manifest: Value,
+    /// Bundle files by path, as stored with the package.
+    #[serde(default)]
+    pub files: Value,
     #[serde(default)]
     pub source_url: Option<String>,
     pub enabled: bool,
@@ -282,4 +302,25 @@ pub struct MenuItem {
     pub icon: Option<String>,
     #[serde(default)]
     pub position: usize,
+}
+
+/// An account. The password never comes back from the server.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct User {
+    pub id: i32,
+    pub username: String,
+    #[serde(default)]
+    pub email: Option<String>,
+    pub display_name: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// What a person fills in for an account. Leave `password` empty to keep the current one.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct UserDraft {
+    pub username: String,
+    pub email: Option<String>,
+    pub display_name: String,
+    pub password: Option<String>,
 }
