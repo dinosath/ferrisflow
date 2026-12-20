@@ -590,7 +590,8 @@ impl WorkflowEditor {
 }
 
 impl Render for WorkflowEditor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let narrow = crate::nav::Layout::for_width(f32::from(window.viewport_size().width)) == crate::nav::Layout::Tabs;
         let dirty = self.is_dirty(cx);
         let draft = self.name.read(cx).value().trim().to_owned();
         let title = if draft.is_empty() { "Workflow".to_owned() } else { draft };
@@ -641,7 +642,7 @@ impl Render for WorkflowEditor {
                                     })),
                             ),
                         )
-                        .child(self.render_definition(cx)),
+                        .child(self.render_definition(narrow, cx)),
                 )
                 .child(self.assistant.clone())
                 .into_any_element()

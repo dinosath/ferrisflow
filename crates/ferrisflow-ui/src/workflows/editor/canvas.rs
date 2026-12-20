@@ -95,7 +95,7 @@ impl WorkflowEditor {
     }
 
     /// The Definition field: the canvas or the JSON, whichever the person picked.
-    pub(super) fn render_definition(&self, cx: &mut Context<Self>) -> Field {
+    pub(super) fn render_definition(&self, narrow: bool, cx: &mut Context<Self>) -> Field {
         // Painting the canvas records where it is; if it is not shown, no zoom should land on it.
         self.board_bounds.set(None);
         let canvas_selected = self.view == EditorView::Canvas;
@@ -122,7 +122,7 @@ impl WorkflowEditor {
                     })),
             );
         let body = if canvas_selected {
-            self.render_canvas(cx)
+            self.render_canvas(narrow, cx)
         } else {
             super::code(cx, Textarea::new(&self.definition).aria_label("Workflow definition")).into_any_element()
         };
@@ -130,7 +130,7 @@ impl WorkflowEditor {
     }
 
     /// The canvas, its add buttons, the pending link, and the list of links.
-    fn render_canvas(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_canvas(&self, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
         let text = self.definition.read(cx).value().to_string();
         let doc = match oc::parse(&text) {
             Ok(doc) => doc,
@@ -317,6 +317,11 @@ impl WorkflowEditor {
                 .into_any_element();
         }
 
+        // A phone has no room to drag nodes about, so the steps are a list to edit one by one.
+        if narrow {
+            return column.child(self.steps_list(&nodes, cx)).into_any_element();
+        }
+
         let scale = self.zoom as f64 / 100.0;
         let (width, height) = canvas_size(&nodes);
         let positions: Vec<(String, (f64, f64))> = nodes
@@ -402,6 +407,77 @@ impl WorkflowEditor {
         );
 
         column.into_any_element()
+    }
+
+    /// The steps as a list for a narrow window: each with its kind, its problem if the last check
+    /// found one, and the controls to edit or delete it.
+    fn steps_list(&self, nodes: &[oc::Node], cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        v_flex()
+            .gap_2()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(muted)
+                    .child("Steps. Open a wider window to arrange them on the canvas.")
+                    .test_text("Steps. Open a wider window to arrange them on the canvas."),
+            )
+            .children(nodes.iter().map(|node| {
+                let name = node.name.clone();
+                let (edit, delete) = (name.clone(), name.clone());
+                let issue = self.node_issues.get(&name).cloned();
+                h_flex()
+                    .id(SharedString::from(format!("step-{name}")))
+                    .justify_between()
+                    .gap_2()
+                    .p_3()
+                    .rounded(cx.theme().radius)
+                    .border_1()
+                    .border_color(if issue.is_some() { cx.theme().danger } else { cx.theme().border })
+                    .child(
+                        v_flex()
+                            .min_w_0()
+                            .child(div().font_weight(gpui_kit::FontWeight::SEMIBOLD).child(ferrisflow_client::runs::humanize(&name)))
+                            .child(div().text_xs().text_color(muted).child(node.kind.clone()))
+                            .when_some(issue, |column, issue| {
+                                column.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().danger)
+                                        .child(issue.clone())
+                                        .test_text(format!("Problem in {name}: {issue}")),
+                                )
+                            }),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .child(
+                                Button::new(SharedString::from(format!("edit-step-{edit}")))
+                                    .outline()
+                                    .icon(IconName::Settings)
+                                    .tooltip(format!("Edit {edit}"))
+                                    .on_click(cx.listener({
+                                        let edit = edit.clone();
+                                        move |this, _, window, cx| this.open_node_settings(edit.clone(), window, cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new(SharedString::from(format!("delete-step-{delete}")))
+                                    .outline()
+                                    .icon(IconName::Trash)
+                                    .tooltip(format!("Delete {delete}"))
+                                    .on_click(cx.listener({
+                                        let delete = delete.clone();
+                                        move |this, _, window, cx| {
+                                            let target = delete.clone();
+                                            this.edit_canvas(window, cx, move |doc| oc::delete_node(doc, &target));
+                                        }
+                                    })),
+                            ),
+                    )
+            }))
+            .into_any_element()
     }
 
     /// One node card: its name and kind, a handle to move it, and its controls.

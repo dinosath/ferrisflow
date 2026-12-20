@@ -477,3 +477,19 @@ async fn a_failed_check_marks_the_step_it_names_and_turns_run_off(cx: &mut TestA
     ui.wait_for_text("Problem in choose: switch must define at least one case");
     assert!(ui.disabled("Run"), "an invalid definition cannot run");
 }
+
+#[gpui_kit::test]
+async fn a_narrow_editor_lists_the_steps_to_edit_instead_of_a_canvas(cx: &mut TestAppContext) {
+    let mut ui = Ui::start_with_width(cx, 600.).await;
+    ui.press(if cfg!(target_os = "macos") { "cmd-k" } else { "ctrl-k" });
+    ui.wait_for_label("Command palette");
+    ui.type_text("New workflow");
+    ui.press("enter");
+    ui.fill("Workflow name", "Phone flow");
+    ui.click("Create");
+    ui.wait_for_text("Steps. Open a wider window to arrange them on the canvas.");
+    ui.wait_for_label("Edit start");
+    assert!(!ui.has("Drag start"), "the canvas is not drawn on a narrow window");
+    ui.click("Delete start");
+    ui.wait_until_gone("Edit start");
+}
