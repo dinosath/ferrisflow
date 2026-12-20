@@ -63,6 +63,13 @@ pub fn backdrop(cx: &App) -> Background {
     )
 }
 
+/// The fill and hairline edge of a glass card floating over the backdrop. The fill stays translucent
+/// so the gradient shows through, which is what makes it read as glass rather than a panel.
+pub fn glass_card(cx: &App) -> (Hsla, Hsla) {
+    let palette = current(cx);
+    (hsla(palette.glass_strong), hsla(palette.hair))
+}
+
 fn palette_for(dark: bool) -> &'static Palette {
     if dark { &DEEP_WATER } else { &SEA_GLASS }
 }

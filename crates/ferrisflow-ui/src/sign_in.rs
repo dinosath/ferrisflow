@@ -17,6 +17,7 @@ use gpui_kit::{
         v_flex,
     },
 };
+use crate::theme;
 use std::rc::Rc;
 
 /// What a [`SignIn`] view reports to its owner.
@@ -111,10 +112,17 @@ impl Render for SignIn {
                     .disabled(self.busy)
                     .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
             );
+        let (fill, edge) = theme::glass_card(cx);
         v_flex().size_full().items_center().justify_center().child(
             v_flex()
                 .w_80()
+                .p_8()
                 .gap_4()
+                .rounded_xl()
+                .bg(fill)
+                .border_1()
+                .border_color(edge)
+                .shadow_lg()
                 .child(div().text_xl().font_weight(gpui_kit::FontWeight::SEMIBOLD).child("Sign in to Ferrisflow"))
                 .when_some(self.error.clone(), |column, message| {
                     column.child(Alert::error("sign-in-error", message))
