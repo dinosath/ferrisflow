@@ -192,6 +192,87 @@ fn tint(palette: &Palette, colors: &mut ThemeColor) {
     colors.danger_foreground = hsla(palette.accent_ink);
     colors.info = hsla(palette.accent);
     colors.info_foreground = hsla(palette.accent_ink);
+
+    // Everything gpui-kit paints from its own fields, so no part of the app keeps the stock colours.
+    let on = |ground: Rgba| hsla(readable_on(palette, ground));
+    colors.table = hsla(surface);
+    colors.table_even = hsla(surface);
+    colors.table_head = hsla(muted);
+    colors.table_head_foreground = hsla(palette.ink_2);
+    colors.table_foot = hsla(muted);
+    colors.table_foot_foreground = hsla(palette.ink_2);
+    colors.table_hover = hsla(hover);
+    colors.table_active = hsla(hover);
+    colors.table_active_border = hsla(palette.accent);
+    colors.table_row_border = hsla(border);
+    colors.list = hsla(surface);
+    colors.list_even = hsla(surface);
+    colors.list_active_border = hsla(palette.accent);
+    colors.group_box = hsla(muted);
+    colors.group_box_foreground = hsla(palette.ink);
+    colors.accordion = hsla(surface);
+    colors.description_list_label = hsla(muted);
+    colors.description_list_label_foreground = hsla(palette.ink_2);
+    colors.tab_bar = hsla(muted);
+    colors.tab_bar_segmented = hsla(muted);
+    colors.tab = hsla(muted);
+    colors.tab_active = hsla(surface);
+    colors.tab_active_foreground = hsla(palette.ink);
+    colors.tab_foreground = hsla(palette.ink_2);
+    colors.title_bar = hsla(surface);
+    colors.title_bar_border = hsla(border);
+    colors.status_bar = hsla(surface);
+    colors.status_bar_border = hsla(border);
+    colors.sidebar = hsla(surface);
+    colors.sidebar_foreground = hsla(palette.ink);
+    colors.sidebar_border = hsla(border);
+    colors.sidebar_accent = hsla(hover);
+    colors.sidebar_accent_foreground = hsla(palette.ink);
+    colors.sidebar_primary = hsla(palette.accent);
+    colors.sidebar_primary_foreground = hsla(palette.accent_ink);
+    colors.button = hsla(muted);
+    colors.button_foreground = hsla(palette.ink);
+    colors.button_hover = hsla(hover);
+    colors.button_active = hsla(hover);
+    colors.button_secondary = hsla(muted);
+    colors.button_secondary_hover = hsla(hover);
+    colors.button_secondary_active = hsla(hover);
+    colors.button_secondary_foreground = hsla(palette.ink);
+    colors.button_primary = colors.primary;
+    colors.button_primary_hover = colors.primary_hover;
+    colors.button_primary_active = colors.primary_active;
+    colors.button_primary_foreground = colors.primary_foreground;
+    colors.button_danger = colors.danger;
+    colors.button_danger_hover = colors.danger;
+    colors.button_danger_active = colors.danger;
+    colors.button_danger_foreground = colors.danger_foreground;
+    colors.success = hsla(palette.ok);
+    colors.success_hover = hsla(palette.ok);
+    colors.success_active = hsla(palette.ok);
+    colors.success_foreground = on(palette.ok);
+    colors.warning = hsla(palette.warn);
+    colors.warning_hover = hsla(palette.warn);
+    colors.warning_active = hsla(palette.warn);
+    colors.warning_foreground = on(palette.warn);
+    colors.info_hover = hsla(palette.accent);
+    colors.info_active = hsla(palette.accent);
+    colors.progress_bar = hsla(palette.accent);
+    colors.slider_bar = hsla(palette.accent);
+    colors.slider_thumb = hsla(palette.accent);
+    colors.skeleton = hsla(muted);
+    colors.switch = hsla(input);
+    colors.switch_thumb = hsla(surface);
+    colors.chart_grid = hsla(border);
+    colors.selection = hsla(Rgba::new(palette.accent.r, palette.accent.g, palette.accent.b, 0.30).over(surface));
+    colors.drop_target = hsla(hover);
+}
+
+/// The ink or the accent text colour, whichever reads better on `ground`.
+fn readable_on(palette: &Palette, ground: Rgba) -> Rgba {
+    use ferrisflow_client::theme_palette::contrast;
+    let candidates = [palette.ink, palette.accent_ink];
+    let on = |c: Rgba| contrast(c, ground);
+    if on(candidates[0]) >= on(candidates[1]) { candidates[0] } else { candidates[1] }
 }
 
 fn hsla(colour: Rgba) -> Hsla {
@@ -218,6 +299,46 @@ mod tests {
                 tint(chosen.palette(dark), &mut colors);
                 assert_eq!(colors.background.a, 1.0, "{} background", chosen.name);
                 assert_eq!(colors.popover.a, 1.0, "{} popover", chosen.name);
+            }
+        }
+    }
+
+    #[test]
+    fn tables_lists_and_bars_take_the_design_not_the_stock_colours() {
+        use ferrisflow_client::theme_palette::contrast;
+        let stock = ThemeColor::default();
+        for chosen in ferrisflow_client::design::all() {
+            for dark in [false, true] {
+                let mut colors = ThemeColor::default();
+                tint(chosen.palette(dark), &mut colors);
+                let name = format!("{} {}", chosen.name, if dark { "dark" } else { "light" });
+                assert_eq!(colors.table, colors.background, "{name}: the table body is the surface");
+                assert_eq!(colors.list_even, colors.background, "{name}: even list rows are the surface");
+                assert_eq!(colors.table_head, colors.muted, "{name}: the table head");
+                for (what, field, default) in [
+                    ("table", colors.table, stock.table),
+                    ("table_even", colors.table_even, stock.table_even),
+                    ("tab_bar", colors.tab_bar, stock.tab_bar),
+                    ("title_bar", colors.title_bar, stock.title_bar),
+                    ("sidebar", colors.sidebar, stock.sidebar),
+                ] {
+                    assert_eq!(field.a, 1.0, "{name}: {what} is opaque");
+                    assert_ne!(field, default, "{name}: {what} still has the stock colour");
+                }
+                // Text on the table is readable: the body text on the body, the head text on the head.
+                let rgb = |c: Hsla| {
+                    let c: gpui_kit::Rgba = c.into();
+                    Rgba::new((c.r * 255.0).round() as u8, (c.g * 255.0).round() as u8, (c.b * 255.0).round() as u8, 1.0)
+                };
+                for (what, text, ground) in [
+                    ("body", colors.foreground, colors.table),
+                    ("head", colors.table_head_foreground, colors.table_head),
+                    ("success", colors.success_foreground, colors.success),
+                    ("warning", colors.warning_foreground, colors.warning),
+                ] {
+                    let ratio = contrast(rgb(text), rgb(ground));
+                    assert!(ratio >= 4.5, "{name}: {what} text is {ratio:.2}:1");
+                }
             }
         }
     }
