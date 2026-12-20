@@ -3,8 +3,9 @@
 use gpui_kit::{
     App, ClickEvent, IntoElement, ParentElement as _, SharedString,
     Styled as _, Window, div,
+    prelude::FluentBuilder as _,
     component::{
-        ActiveTheme as _, Sizable as _,
+        ActiveTheme as _, Sizable as _, button::ButtonVariants as _,
         alert::Alert,
         button::Button,
         h_flex, v_flex,
@@ -35,11 +36,21 @@ pub fn load_error(
     id: &'static str, message: SharedString,
     on_retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let raw = message;
+    let plain: SharedString = ferrisflow_client::plain_message(&raw).into();
     v_flex()
         .gap_2()
         .items_start()
-        .child(Alert::error(id, message).title("Couldn’t load this"))
-        .child(Button::new((id, 1usize)).small().label("Try again").on_click(on_retry))
+        .child(Alert::error(id, plain.clone()).title("Couldn’t load this"))
+        .child(
+            h_flex()
+                .gap_2()
+                .child(Button::new((id, 1usize)).small().label("Try again").on_click(on_retry))
+                // The raw message, for whoever needs to report it; it is not the first thing shown.
+                .when(plain.as_ref() != raw.as_ref(), |row| {
+                    row.child(Button::new((id, 2usize)).small().ghost().label("Show details").tooltip(raw.clone()))
+                }),
+        )
 }
 
 use gpui_kit::component::select::SelectItem;

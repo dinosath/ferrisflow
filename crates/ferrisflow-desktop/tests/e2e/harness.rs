@@ -20,6 +20,11 @@ pub struct Ui<'a> {
 impl<'a> Ui<'a> {
     /// Open the app and wait until the sidebar is there.
     pub async fn start(cx: &'a mut TestAppContext) -> Ui<'a> {
+        Self::start_with_width(cx, 1300.).await
+    }
+
+    /// Open the app in a window `width` pixels wide, such as a phone or a narrow window.
+    pub async fn start_with_width(cx: &'a mut TestAppContext, width: f32) -> Ui<'a> {
         cx.executor().allow_parking();
         cx.update(ferrisflow_ui::init);
         let dir = tempfile::tempdir().unwrap();
@@ -31,7 +36,7 @@ impl<'a> Ui<'a> {
                     WindowOptions {
                         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                             Default::default(),
-                            size(px(1300.), px(800.)),
+                            size(px(width), px(800.)),
                         ))),
                         ..Default::default()
                     },
@@ -42,7 +47,8 @@ impl<'a> Ui<'a> {
             .await
             .expect("open the window");
         let mut ui = Ui { cx, handle, _store: store, _dir: dir };
-        ui.wait_for_label("Home");
+        // The rail labels Home as a control; the bottom tabs of a narrow window draw it as text.
+        ui.wait_until("the app", |ui| ui.has("Home") || ui.shows_text("Home"));
         ui
     }
 

@@ -1,7 +1,7 @@
 //! Home: what ran today, failures first, and where a first workflow comes from.
 
 use crate::{
-    nav::{Navigate, Route},
+    nav::{Navigate, Route, inspector_beside},
     parts,
     run_view::{failure_block, landing_block, timeline_block},
     status_bead::status_bead,
@@ -161,7 +161,7 @@ impl Overview {
             .child(div().text_sm().text_color(theme.muted_foreground).child(format::timestamp(&run.started_at)))
     }
 
-    fn inspector(&self, run: &Execution, snapshot: &Snapshot, cx: &mut Context<Self>) -> AnyElement {
+    fn inspector(&self, run: &Execution, snapshot: &Snapshot, beside: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let name = run
@@ -171,8 +171,8 @@ impl Overview {
         let shown = run.clone();
         v_flex()
             .id("home-inspector")
-            .w(px(380.))
-            .flex_shrink_0()
+            .when(beside, |column| column.w(px(380.)).flex_shrink_0())
+            .when(!beside, |column| column.w_full())
             .gap_4()
             .overflow_y_scrollbar()
             .child(div().text_lg().font_weight(gpui_kit::FontWeight::SEMIBOLD).child(name))
@@ -233,7 +233,7 @@ impl Overview {
             .into_any_element()
     }
 
-    fn content(&self, snapshot: &Snapshot, cx: &mut Context<Self>) -> AnyElement {
+    fn content(&self, snapshot: &Snapshot, beside: bool, cx: &mut Context<Self>) -> AnyElement {
         if snapshot.workflows == 0 {
             return self.first_run(cx);
         }
@@ -254,7 +254,7 @@ impl Overview {
             rows.into_any_element()
         };
         let inspector = match &selected {
-            Some(run) => self.inspector(run, snapshot, cx),
+            Some(run) => self.inspector(run, snapshot, beside, cx),
             None => div().text_sm().child("Pick a run to see its steps.").into_any_element(),
         };
         v_flex()
@@ -274,13 +274,16 @@ impl Overview {
                     .child(self.metric("Workflows", snapshot.workflows.to_string(), "Saved in this workspace", IconName::Workflow, cx)),
             )
             .child(
-                h_flex()
+                div()
+                    .flex()
+                    .when(!beside, |row| row.flex_col())
                     .gap_6()
                     .items_start()
                     .child(
                         v_flex()
                             .flex_1()
                             .min_w_0()
+                            .when(!beside, |column| column.w_full())
                             .gap_3()
                             .child(div().font_weight(gpui_kit::FontWeight::SEMIBOLD).child("Today's runs"))
                             .child(list),
@@ -292,14 +295,15 @@ impl Overview {
 }
 
 impl Render for Overview {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let beside = inspector_beside(f32::from(window.viewport_size().width));
         let body = if self.snapshot.is_first_load() {
             v_flex().gap_3().children((0..3usize).map(|_| Skeleton::new().h_16().w_full())).into_any_element()
         } else if let (Some(message), None) = (self.snapshot.error(), self.snapshot.value()) {
             parts::load_error("home-error", message.to_owned().into(), cx.listener(|this, _, _, cx| this.reload(cx)))
                 .into_any_element()
         } else if let Some(snapshot) = self.snapshot.value().cloned() {
-            self.content(&snapshot, cx)
+            self.content(&snapshot, beside, cx)
         } else {
             div().into_any_element()
         };

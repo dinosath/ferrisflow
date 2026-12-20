@@ -70,3 +70,19 @@ async fn escape_closes_the_command_palette_without_navigating(cx: &mut TestAppCo
     ui.wait_until_gone("Command palette");
     assert!(ui.has("Import plugin…"), "Esc should leave the Plugins screen where it was");
 }
+
+#[gpui_kit::test]
+async fn a_narrow_window_swaps_the_rail_for_labelled_bottom_tabs(cx: &mut TestAppContext) {
+    let mut ui = Ui::start_with_width(cx, 600.).await;
+    for label in ["Home", "Runs", "Build", "Plugins", "More"] {
+        assert!(ui.shows_text(label), "the bottom tabs should name {label:?}: {:?}", ui.labels());
+    }
+    assert!(!ui.has_role(Role::TreeItem, "Data"), "the rail is gone on a narrow window: {:?}", ui.labels());
+
+    // Keyboard navigation still works without the rail.
+    ui.press(if cfg!(target_os = "macos") { "cmd-k" } else { "ctrl-k" });
+    ui.wait_for_label("Command palette");
+    ui.type_text("Plugins");
+    ui.press("enter");
+    ui.wait_for_label("Import plugin…");
+}

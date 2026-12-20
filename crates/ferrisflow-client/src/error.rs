@@ -37,3 +37,45 @@ impl BackendError {
         self.kind == ErrorKind::Unauthorized
     }
 }
+
+/// A raw error in plain words: what happened and what to do, for the message shown to people.
+/// Messages the app already words well pass through; known machine messages are replaced.
+/// The raw text stays available for a "details" tooltip.
+pub fn plain_message(raw: &str) -> String {
+    let lower = raw.to_lowercase();
+    let known: [(&[&str], &str); 5] = [
+        (
+            &["error decoding response body", "expected value at line", "invalid json"],
+            "The server answered with something this app couldn’t read. Try again, and update the app if it keeps happening.",
+        ),
+        (
+            &["database context expired"],
+            "The workflow lost its database connection while it ran. Run it again.",
+        ),
+        (
+            &["connection refused", "error sending request", "dns error", "timed out", "network"],
+            "Couldn’t reach the server. Check your connection, then try again.",
+        ),
+        (&["unauthorized"], "You’re signed out. Sign in again to continue."),
+        (&["about:blank"], "The server refused the request. Open the details to see why."),
+    ];
+    for (needles, words) in known {
+        if needles.iter().any(|needle| lower.contains(needle)) {
+            return words.to_owned();
+        }
+    }
+    raw.to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain_message;
+
+    #[test]
+    fn machine_messages_become_plain_words_and_good_ones_pass_through() {
+        assert!(plain_message("error decoding response body").contains("couldn’t read"));
+        assert!(plain_message("Primitive database context expired").contains("Run it again"));
+        assert!(plain_message("runtime error (status 400): about:blank: x").contains("details"));
+        assert_eq!(plain_message("A workflow needs a name."), "A workflow needs a name.");
+    }
+}

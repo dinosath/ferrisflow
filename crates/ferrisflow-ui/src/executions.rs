@@ -10,6 +10,7 @@ use ferrisflow_client::{Backend, Execution, ListQuery, Remote, format, runs};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::StatefulInteractiveElement as _;
 use gpui_kit::{
     Action, AnyElement, AppContext as _, Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _,
     IntoElement, KeyBinding, ParentElement as _, Render, Styled as _, Subscription, Task, Window, div, px,
@@ -255,7 +256,7 @@ impl ExecutionList {
         }));
     }
 
-    fn inspector(&self, execution: &Execution, cx: &mut Context<Self>) -> AnyElement {
+    fn inspector(&self, execution: &Execution, beside: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let id = execution.id;
@@ -263,8 +264,8 @@ impl ExecutionList {
         let output = execution.output_json.as_deref().map(format::pretty_json);
         let column = v_flex()
             .id("run-inspector")
-            .w(px(380.))
-            .flex_shrink_0()
+            .when(beside, |column| column.w(px(380.)).flex_shrink_0())
+            .when(!beside, |column| column.w_full())
             .gap_4()
             .overflow_y_scrollbar()
             .child({
@@ -406,7 +407,8 @@ fn section(title: &'static str, muted: gpui_kit::Hsla, content: impl IntoElement
 }
 
 impl Render for ExecutionList {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let beside = crate::nav::inspector_beside(f32::from(window.viewport_size().width));
         let body = if self.executions.is_first_load() {
             v_flex()
                 .gap_2()
@@ -440,7 +442,7 @@ impl Render for ExecutionList {
             div().into_any_element()
         };
         let selected = self.selected.and_then(|id| self.find(id));
-        let inspector = selected.map(|execution| self.inspector(&execution, cx));
+        let inspector = selected.map(|execution| self.inspector(&execution, beside, cx));
         v_flex()
             .size_full()
             .child(parts::page_header(
@@ -464,8 +466,10 @@ impl Render for ExecutionList {
                     .child(div().w_64().child(Input::new(&self.started_after))),
             )
             .child(
-                h_flex()
+                div()
                     .id("executions-body")
+                    .flex()
+                    .when(!beside, |body| body.flex_col().overflow_y_scroll())
                     .flex_1()
                     .min_h_0()
                     .gap_6()

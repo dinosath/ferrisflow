@@ -22,7 +22,7 @@ mod remote;
 pub mod transfer;
 mod types;
 
-pub use error::{BackendError, ErrorKind};
+pub use error::{BackendError, ErrorKind, plain_message};
 pub use http::HttpBackend;
 pub use remote::Remote;
 #[cfg(feature = "local")]

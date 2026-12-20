@@ -125,6 +125,15 @@ impl Layout {
     }
 }
 
+/// A page with an inspector shows it beside the list from this many pixels; narrower, it goes
+/// below the list at full width so neither is squeezed.
+pub const INSPECTOR_BESIDE_FROM_WIDTH: f32 = 1100.0;
+
+/// Whether the inspector sits beside the list at this window width.
+pub fn inspector_beside(width: f32) -> bool {
+    width >= INSPECTOR_BESIDE_FROM_WIDTH
+}
+
 /// The bottom tabs on a narrow window, with their labels and the page each one opens.
 pub const BOTTOM_TABS: [(&str, Route); 5] = [
     ("Home", Route::Overview),
@@ -202,6 +211,14 @@ impl Destination {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_inspector_moves_below_the_list_on_a_narrow_window() {
+        assert!(super::inspector_beside(1440.0));
+        assert!(super::inspector_beside(1100.0));
+        assert!(!super::inspector_beside(1099.0));
+        assert!(!super::inspector_beside(390.0));
+    }
+
     use super::*;
 
     #[test]
