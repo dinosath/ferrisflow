@@ -42,6 +42,10 @@ impl BackendError {
 /// Messages the app already words well pass through; known machine messages are replaced.
 /// The raw text stays available for a "details" tooltip.
 pub fn plain_message(raw: &str) -> String {
+    // A workflow refused its input. What follows the spec's address says what was wrong with it.
+    if let Some((_, detail)) = raw.split_once("errors/validation:") {
+        return format!("The input was refused: {}", detail.trim());
+    }
     let lower = raw.to_lowercase();
     let known: [(&[&str], &str); 5] = [
         (
@@ -77,5 +81,11 @@ mod tests {
         assert!(plain_message("Primitive database context expired").contains("Run it again"));
         assert!(plain_message("runtime error (status 400): about:blank: x").contains("details"));
         assert_eq!(plain_message("A workflow needs a name."), "A workflow needs a name.");
+    }
+
+    #[test]
+    fn a_refused_input_keeps_what_was_wrong_and_drops_the_spec_address() {
+        let raw = "schema error (status 400): https://open-workflow-specification.org/spec/1.0.0/errors/validation: [] has less than 1 item";
+        assert_eq!(plain_message(raw), "The input was refused: [] has less than 1 item");
     }
 }

@@ -132,10 +132,7 @@ async fn built_in_plugins_cannot_be_deleted(cx: &mut TestAppContext) {
     assert!(delete, "the delete button of a built-in plugin must be disabled");
 }
 
-// The GPUI port has no content-type creation screen yet (no "Content types" destination, no
-// "Create…" or "Fields schema" controls), so this test cannot pass. Re-enable it with that screen.
 #[gpui_kit::test]
-#[ignore = "content-type creation screen is not ported to GPUI yet"]
 async fn the_content_types_page_creates_a_type_and_opens_it(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx).await;
     ui.go("Content types");
@@ -152,6 +149,35 @@ async fn the_content_types_page_creates_a_type_and_opens_it(cx: &mut TestAppCont
     ui.wait_until_gone("API ID");
     ui.click("Article");
     ui.wait_for_label("Export type plugin");
+}
+
+#[gpui_kit::test]
+async fn creating_a_content_type_with_the_prefilled_schema_works(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    ui.go("Content types");
+    ui.click("Create…");
+    ui.fill("API ID", "starter");
+    ui.fill("Display name", "Starter");
+    // The schema is left as the plugin pre-filled it, which has one field to start from.
+    ui.click("Run");
+    ui.wait_for_text("Run succeeded");
+}
+
+#[gpui_kit::test]
+async fn a_schema_with_no_fields_is_refused_and_the_details_are_kept(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    ui.go("Content types");
+    ui.click("Create…");
+    ui.fill("API ID", "empty");
+    ui.fill("Display name", "Empty");
+    ui.click("Fields schema");
+    ui.press("secondary-a");
+    ui.type_text(r#"{"fields":[]}"#);
+    ui.click("Run");
+    ui.wait_for_text("Run failed");
+    ui.wait_for_text(
+        "Details: schema error (status 400): https://open-workflow-specification.org/spec/1.0.0/errors/validation: [] has less than 1 item",
+    );
 }
 
 #[gpui_kit::test]

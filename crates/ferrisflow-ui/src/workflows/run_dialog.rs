@@ -3,7 +3,8 @@
 //! The input is either a form generated from the workflow's input schema or raw JSON,
 //! depending on the workflow's input view.
 
-use ferrisflow_client::{Backend, RunOutcome, Workflow, format, meta::RunForm};
+use ferrisflow_client::{Backend, RunOutcome, Workflow, format, meta::RunForm, plain_message};
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -155,13 +156,26 @@ impl RunDialog {
                 h_flex()
                     .gap_2()
                     .child(if run.success { IconName::CircleCheck } else { IconName::CircleX })
-                    .child(format!(
-                        "{} in {}",
-                        if run.success { "Succeeded" } else { "Failed" },
-                        format::duration(run.duration_ms)
-                    )),
+                    .child(
+                        div()
+                            .child(format!(
+                                "{} in {}",
+                                if run.success { "Succeeded" } else { "Failed" },
+                                format::duration(run.duration_ms)
+                            ))
+                            // The time varies, so the end-to-end tests read the outcome from this.
+                            .test_text(if run.success { "Run succeeded" } else { "Run failed" }),
+                    ),
             )
-            .when_some(run.error.clone(), |column, error| column.child(Alert::error("run-error", error).title("It failed with")))
+            .when_some(run.error.clone(), |column, error| {
+                let plain = plain_message(&error);
+                let details = (plain != error).then(|| format!("Details: {error}"));
+                column
+                    .child(Alert::error("run-error", plain).title("It failed with"))
+                    .when_some(details, |column, details| {
+                        column.child(div().text_xs().text_color(muted).child(details.clone()).test_text(details))
+                    })
+            })
             .when(!run.logs.is_empty(), |column| {
                 column.child(
                     v_flex().gap_1().child(div().text_sm().text_color(muted).child("Steps")).children(

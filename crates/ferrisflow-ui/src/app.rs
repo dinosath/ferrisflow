@@ -486,5 +486,5 @@ fn rail_button(
         .when(active, |item| item.bg(active_fill))
         .text_color(if active { text } else { muted })
         .child(Icon::new(icon))
-        .child(div().text_xs().child(label.clone()).test_text(label))
+        .child(div().text_xs().text_center().w_full().px_1().child(label.clone()).test_text(label))
 }

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "ferrisflow.content-types",
   "name": "Content types",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Define content schemas, manage records, and create CRUD workflows.",
   "builtin": true,
   "database": {
@@ -871,7 +871,13 @@
             "uid": "",
             "display_name": "",
             "schema": {
-              "fields": []
+              "fields": [
+                {
+                  "name": "title",
+                  "label": "Title",
+                  "type": "text"
+                }
+              ]
             }
           }
         },
