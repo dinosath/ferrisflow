@@ -263,14 +263,18 @@ impl PluginDetail {
 
         let mut provides = v_flex().flex_1().min_w_0().gap_2().p_4().rounded(radius).border_1().border_color(border);
         provides = provides.child(div().font_weight(gpui_kit::FontWeight::SEMIBOLD).child("Provides"));
+        let mut counts = Vec::new();
         for (label, kind) in KINDS {
             let items = if kind == "workflows" { self.installed.clone() } else { resources(&plugin.manifest, kind) };
+            counts.push((items.len(), label));
             let mut section = v_flex().gap_1().child(row(label, items.len().to_string()));
             for item in &items {
                 section = section.child(div().text_sm().text_color(muted).child(resource_label(item)));
             }
             provides = provides.child(section);
         }
+        let adds = adds_sentence(&counts);
+        let header = div().text_color(muted).child(adds.clone()).test_text(adds);
 
         let warnings = warnings(&plugin.manifest);
         let dependencies = dependencies(&plugin.manifest);
@@ -278,6 +282,7 @@ impl PluginDetail {
 
         v_flex()
             .gap_6()
+            .child(header)
             .when_some(plugin.description.clone().filter(|text| !text.is_empty()), |column, text| {
                 column.child(div().text_color(muted).child(text))
             })
@@ -402,6 +407,25 @@ impl Render for PluginDetail {
 }
 
 /// The package as exported and as a new version: the manifest and its bundle files.
+/// The plugin's contents in one sentence: "This plugin adds 53 workflows, 2 tables and 1 page."
+/// Groups with nothing in them are left out.
+fn adds_sentence(counts: &[(usize, &str)]) -> String {
+    let parts: Vec<String> = counts
+        .iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, label)| {
+            let word = label.to_lowercase();
+            let word = if *count == 1 { word.strip_suffix('s').unwrap_or(&word).to_owned() } else { word };
+            format!("{count} {word}")
+        })
+        .collect();
+    match parts.as_slice() {
+        [] => "This plugin adds nothing yet.".to_owned(),
+        [only] => format!("This plugin adds {only}."),
+        [init @ .., last] => format!("This plugin adds {} and {last}.", init.join(", ")),
+    }
+}
+
 fn package(plugin: &Plugin, manifest: Value) -> Value {
     let files = if plugin.files.is_null() { json!({}) } else { plugin.files.clone() };
     json!({ "manifest": manifest, "files": files })
@@ -527,6 +551,17 @@ mod tests {
     fn dependencies_read_bare_ids_and_versioned_objects() {
         let manifest = json!({ "requires": ["core.forms", { "id": "core.pages", "version": "1.0.0" }] });
         assert_eq!(dependencies(&manifest), vec!["core.forms", "core.pages (1.0.0)"]);
+    }
+
+    #[test]
+    fn the_summary_names_only_the_groups_a_plugin_has() {
+        use super::adds_sentence;
+        assert_eq!(
+            adds_sentence(&[(53, "Workflows"), (2, "Database schemas"), (1, "Pages"), (0, "Menu items")]),
+            "This plugin adds 53 workflows, 2 database schemas and 1 page."
+        );
+        assert_eq!(adds_sentence(&[(1, "Menu items")]), "This plugin adds 1 menu item.");
+        assert_eq!(adds_sentence(&[(0, "Pages")]), "This plugin adds nothing yet.");
     }
 
     #[test]

@@ -11,6 +11,7 @@ pub mod ows_canvas;
 pub mod page_document;
 pub mod plugin_contents;
 pub mod runs;
+pub mod tables;
 pub mod theme_palette;
 mod http;
 #[cfg(feature = "local")]

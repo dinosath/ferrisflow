@@ -11,6 +11,7 @@ use crate::{
 };
 use ferrisflow_client::{Backend, DatabaseTables, Remote, TableRecords, Workflow};
 use gpui_kit::assets::IconName;
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render,
@@ -64,6 +65,8 @@ pub struct DataTables {
     saved: Vec<SavedSearch>,
     /// The custom view applied last, as an index into `saved`. Its tab shows until another view is picked.
     active_custom: Option<usize>,
+    /// Whether the collapsed "System" group of the table list is open.
+    show_system: bool,
     layout: Layout,
     workflows: Remote<Vec<Workflow>>,
     /// The record the form shows, with the form itself.
@@ -111,6 +114,7 @@ impl DataTables {
             plugin_tables: Vec::new(),
             saved: Vec::new(),
             active_custom: None,
+            show_system: false,
             layout: Layout::Table,
             workflows: Remote::default(),
             form: None,
@@ -285,9 +289,10 @@ impl DataTables {
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let list = match self.tables.value() {
-            Some(found) => v_flex()
-                .gap_1()
-                .children(found.tables.iter().enumerate().map(|(index, table)| {
+            Some(found) => {
+                let (system, own): (Vec<(usize, &String)>, Vec<(usize, &String)>) =
+                    found.tables.iter().enumerate().partition(|(_, table)| ferrisflow_client::tables::is_system_table(table));
+                let row = |index: usize, table: &String, cx: &mut Context<Self>| {
                     let name = table.clone();
                     let selected = self.selected.as_deref() == Some(table.as_str());
                     let theme = cx.theme();
@@ -301,13 +306,37 @@ impl DataTables {
                         .when(selected, |row| row.bg(theme.accent).text_color(theme.accent_foreground))
                         .when(!selected, |row| row.hover(|style| style.bg(theme.accent.opacity(0.5))))
                         .child(IconName::Table)
-                        .child(table.clone())
+                        .child(div().child(ferrisflow_client::tables::friendly_table_name(table)).test_text(ferrisflow_client::tables::friendly_table_name(table)))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.active_custom = None;
                             this.select(name.clone(), cx)
                         }))
-                }))
-                .into_any_element(),
+                };
+                let mut column = v_flex().gap_1();
+                for (index, table) in own {
+                    column = column.child(row(index, table, cx));
+                }
+                if !system.is_empty() {
+                    let toggle = if self.show_system { "Hide system tables" } else { "System tables" };
+                    column = column.child(
+                        Button::new("toggle-system-tables")
+                            .ghost()
+                            .w_full()
+                            .justify_start()
+                            .label(format!("{toggle} ({})", system.len()))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.show_system = !this.show_system;
+                                cx.notify();
+                            })),
+                    );
+                    if self.show_system {
+                        for (index, table) in system {
+                            column = column.child(row(index, table, cx));
+                        }
+                    }
+                }
+                column.into_any_element()
+            }
             None if self.tables.is_first_load() => v_flex()
                 .gap_2()
                 .children((0..6usize).map(|_| Skeleton::new().h_6().w_full()))

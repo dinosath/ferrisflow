@@ -135,3 +135,26 @@ async fn an_applied_custom_view_is_the_selected_tab_until_a_layout_is_picked(cx:
         ui.labels().iter().filter(|label| *label == "Nightly jobs").count() == 1
     });
 }
+
+#[gpui_kit::test]
+async fn the_system_tables_stay_in_a_group_until_asked_for(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    ui.go("Data");
+    ui.wait_for_text("Workflows");
+    assert!(!ui.shows_text("Users"), "system tables stay hidden until the group opens");
+
+    let toggle = ui
+        .labels()
+        .into_iter()
+        .find(|label| label.starts_with("System tables"))
+        .expect("the system group has a toggle");
+    ui.click(&toggle);
+    ui.wait_for_text("Users");
+    let close = ui
+        .labels()
+        .into_iter()
+        .find(|label| label.starts_with("Hide system tables"))
+        .expect("the group can close");
+    ui.click(&close);
+    assert!(!ui.shows_text("Users"));
+}
