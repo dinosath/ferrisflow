@@ -11,8 +11,8 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Styled as _, Subscription, Task, Window, div, px,
+    Action, AnyElement, AppContext as _, Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _,
+    IntoElement, KeyBinding, ParentElement as _, Render, Styled as _, Subscription, Task, Window, div, px,
     component::{
         ActiveTheme as _, IndexPath, Sizable as _,
         button::{Button, ButtonVariants as _},
@@ -27,6 +27,25 @@ use gpui_kit::{
     },
 };
 use std::{collections::HashMap, rc::Rc};
+
+/// Moves to the next run in the list (`j`).
+#[derive(Clone, PartialEq, Eq, Action)]
+pub struct NextRun;
+
+/// Moves to the previous run in the list (`k`).
+#[derive(Clone, PartialEq, Eq, Action)]
+pub struct PreviousRun;
+
+/// The key context of the runs table. Its keys are bound only while the table has focus.
+const LIST_CONTEXT: &str = "RunList";
+
+/// Binds `j` and `k` to move through the runs, while the runs table has focus.
+pub fn bind_keys(cx: &mut gpui_kit::App) {
+    cx.bind_keys([
+        KeyBinding::new("j", NextRun, Some(LIST_CONTEXT)),
+        KeyBinding::new("k", PreviousRun, Some(LIST_CONTEXT)),
+    ]);
+}
 
 pub struct ExecutionList {
     backend: Rc<dyn Backend>,
@@ -43,6 +62,9 @@ pub struct ExecutionList {
     show_output: bool,
     /// A run to select as soon as the list has loaded (from a link), by its shown id.
     open_on_load: Option<String>,
+    /// The table's focus. `j` and `k` act only while it has focus, so typing in a search box
+    /// is never taken for navigation.
+    list_focus: FocusHandle,
     _load: Option<Task<()>>,
     _acknowledge: Option<Task<()>>,
     _run: Option<Task<()>>,
@@ -92,6 +114,7 @@ impl ExecutionList {
             show_input: false,
             show_output: false,
             open_on_load,
+            list_focus: cx.focus_handle(),
             _load: None,
             _acknowledge: None,
             _run: None,
@@ -172,6 +195,7 @@ impl ExecutionList {
         self.selected = Some(id);
         self.show_input = false;
         self.show_output = false;
+        window.focus(&self.list_focus, cx);
         let needs_acknowledgement = self.find(id).is_some_and(|execution| {
             runs::bead(&execution.status) == runs::Bead::Failed && execution.acknowledged_at.is_none()
         });
@@ -184,6 +208,25 @@ impl ExecutionList {
             }));
         }
         cx.notify();
+    }
+
+    /// Moves the selection `delta` rows down the visible list, stopping at the ends. With nothing
+    /// selected, `j` selects the first run and `k` the last.
+    fn step(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let ids: Vec<i32> = match self.executions.value() {
+            Some(all) => self.visible(all, cx).iter().map(|execution| execution.id).collect(),
+            None => return,
+        };
+        if ids.is_empty() {
+            return;
+        }
+        let last = ids.len() as isize - 1;
+        let next = match self.selected.and_then(|id| ids.iter().position(|&shown| shown == id)) {
+            Some(index) => (index as isize + delta).clamp(0, last) as usize,
+            None if delta > 0 => 0,
+            None => last as usize,
+        };
+        self.select(ids[next], window, cx);
     }
 
     /// Runs the workflow of an execution again with the same input, then selects the new run.
@@ -224,7 +267,10 @@ impl ExecutionList {
             .flex_shrink_0()
             .gap_4()
             .overflow_y_scrollbar()
-            .child(div().text_lg().font_weight(gpui_kit::FontWeight::SEMIBOLD).child(self.name_of(execution)))
+            .child({
+                let name = self.name_of(execution);
+                div().text_lg().font_weight(gpui_kit::FontWeight::SEMIBOLD).child(name.clone()).test_text(name)
+            })
             .child(
                 h_flex()
                     .gap_3()
@@ -424,7 +470,18 @@ impl Render for ExecutionList {
                     .min_h_0()
                     .gap_6()
                     .p_6()
-                    .child(v_flex().id("executions-table").flex_1().min_w_0().overflow_y_scrollbar().child(body))
+                    .child(
+                        v_flex()
+                            .id("executions-table")
+                            .key_context(LIST_CONTEXT)
+                            .track_focus(&self.list_focus)
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_y_scrollbar()
+                            .on_action(cx.listener(|this, _: &NextRun, window, cx| this.step(1, window, cx)))
+                            .on_action(cx.listener(|this, _: &PreviousRun, window, cx| this.step(-1, window, cx)))
+                            .child(body),
+                    )
                     .when_some(inspector, |row, inspector| row.child(inspector)),
             )
     }

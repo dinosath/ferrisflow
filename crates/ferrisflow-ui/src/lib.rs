@@ -42,6 +42,7 @@ pub fn init(cx: &mut App) {
     // Until the stored choice is read, the theme follows the system.
     theme::apply(ferrisflow_client::theme_palette::ThemeChoice::System, cx);
     palette::bind_keys(cx);
+    executions::bind_keys(cx);
 }
 
 /// Open the main window showing the whole app, backed by `backend`.
