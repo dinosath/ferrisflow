@@ -59,3 +59,14 @@ async fn the_command_palette_opens_from_the_keyboard_and_goes_where_asked(cx: &m
     ui.wait_for_label("Import plugin…");
     assert!(!ui.has("Command palette"), "choosing an entry closes the palette");
 }
+
+#[gpui_kit::test]
+async fn escape_closes_the_command_palette_without_navigating(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    ui.go("Plugins");
+    ui.press(if cfg!(target_os = "macos") { "cmd-k" } else { "ctrl-k" });
+    ui.wait_for_label("Command palette");
+    ui.press("escape");
+    ui.wait_until_gone("Command palette");
+    assert!(ui.has("Import plugin…"), "Esc should leave the Plugins screen where it was");
+}
