@@ -439,3 +439,23 @@ async fn the_rarer_editor_actions_sit_in_more_and_run_stays_on_a_valid_definitio
     ui.wait_for_text("The definition is valid.");
     assert!(!ui.disabled("Run"), "a saved, valid definition can run");
 }
+
+const SAVES_NOTES: &str = r#"{"document":{"dsl":"1.0.0","namespace":"default","name":"save-notes","title":"Save the notes","version":"1.0.0"},"do":[{"save":{"call":"database","with":{"table":"notes_entries","operation":"upsert"}}}]}"#;
+
+#[gpui_kit::test]
+async fn a_workflow_page_says_which_tables_its_results_land_in(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    create(&mut ui, "Blank one");
+    ui.go("Workflows");
+    ui.click("Blank one");
+    ui.wait_for_text("Each run keeps its output. Open a run in Runs to read it.");
+
+    ui.go("Workflows");
+    ui.click("Import…");
+    ui.fill("OWS document", SAVES_NOTES);
+    ui.click("Import");
+    ui.wait_until_gone("OWS document");
+    ui.wait_for_label("More actions for save-notes");
+    ui.click("Save the notes");
+    ui.wait_for_text("Lands in Notes entries");
+}

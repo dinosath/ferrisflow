@@ -3,7 +3,7 @@
 use crate::{
     nav::{Navigate, Route},
     parts,
-    run_view::{failure_block, timeline_block},
+    run_view::{failure_block, landing_block, timeline_block},
     status_bead::status_bead,
 };
 use ferrisflow_client::{Backend, Execution, ListQuery, Remote, format, runs};
@@ -31,6 +31,8 @@ struct Snapshot {
     /// How many workflows the workspace holds, bundled ones included.
     workflows: u64,
     names: HashMap<i32, String>,
+    /// The tables each workflow writes to, for the inspector's "Lands in".
+    lands: HashMap<i32, Vec<String>>,
     runs: Vec<Execution>,
 }
 
@@ -71,6 +73,11 @@ impl Overview {
                         .items
                         .iter()
                         .map(|workflow| (workflow.id, runs::display_name(&workflow.definition_json, &workflow.name)))
+                        .collect(),
+                    lands: page
+                        .items
+                        .iter()
+                        .map(|workflow| (workflow.id, runs::lands_in(&workflow.definition_json)))
                         .collect(),
                     runs,
                 }),
@@ -177,6 +184,11 @@ impl Overview {
             )
             .when_some(runs::failure(&shown), |column, failure| column.child(failure_block(&failure, cx)))
             .child(timeline_block(&run.logs, cx))
+            .when_some(run.workflow_id.and_then(|id| snapshot.lands.get(&id)), |column, tables| {
+                column
+                    .child(div().text_sm().font_weight(gpui_kit::FontWeight::SEMIBOLD).child("Lands in"))
+                    .child(landing_block(tables, muted))
+            })
             .child(
                 Button::new("home-open-run")
                     .outline()

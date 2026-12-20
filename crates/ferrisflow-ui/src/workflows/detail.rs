@@ -184,14 +184,7 @@ impl WorkflowDetail {
             .gap_6()
             .child(section("When it runs", muted, when_column))
             .child(section("What it does", muted, step_column))
-            .child(section(
-                "Where results land",
-                muted,
-                div()
-                    .text_sm()
-                    .text_color(muted)
-                    .child("Each run keeps its output. Open a run in Runs to read it."),
-            ))
+            .child(section("Where results land", muted, crate::run_view::landing_block(&runs::lands_in(&workflow.definition_json), muted)))
             .child(section("Last runs", muted, strip(recent, cx)))
             .into_any_element()
     }

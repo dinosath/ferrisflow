@@ -263,6 +263,36 @@ pub fn steps_of(definition_json: &str) -> Vec<StepSummary> {
         .collect()
 }
 
+/// The tables a workflow writes to, by their friendly names: every database step in the
+/// definition whose operation changes data (anything but a read). Each table is listed once,
+/// in the order its step appears.
+pub fn lands_in(definition_json: &str) -> Vec<String> {
+    fn walk(value: &Value, found: &mut Vec<String>) {
+        match value {
+            Value::Object(fields) => {
+                let table = fields.get("table").and_then(Value::as_str);
+                let operation = fields.get("operation").and_then(Value::as_str);
+                if let (Some(table), Some(operation)) = (table, operation)
+                    && matches!(operation, "create" | "update" | "upsert" | "delete" | "ensure")
+                {
+                    let name = crate::tables::friendly_table_name(table);
+                    if !found.contains(&name) {
+                        found.push(name);
+                    }
+                }
+                fields.values().for_each(|inner| walk(inner, found));
+            }
+            Value::Array(items) => items.iter().for_each(|inner| walk(inner, found)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    if let Ok(document) = serde_json::from_str::<Value>(definition_json) {
+        walk(&document, &mut found);
+    }
+    found
+}
+
 /// The UTC calendar day as `YYYY-MM-DD`, the same clock the core stamps runs with.
 pub fn today_utc() -> String {
     let seconds = SystemTime::now().duration_since(UNIX_EPOCH).map(|duration| duration.as_secs()).unwrap_or(0);
@@ -285,6 +315,28 @@ pub fn civil_date(days: i64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_workflow_lands_in_the_tables_it_changes_once_each() {
+        let definition = serde_json::json!({
+            "do": [
+                { "load": { "call": "database", "with": { "table": "local_novels_novel", "operation": "list" } } },
+                { "save": { "call": "database", "with": { "table": "local_novels_novel", "operation": "upsert" } } },
+                { "again": { "call": "database", "with": { "table": "local_novels_novel", "operation": "update" } } },
+                { "log": { "call": "database", "with": { "table": "content_entries", "operation": "create" } } }
+            ]
+        })
+        .to_string();
+        assert_eq!(super::lands_in(&definition), vec!["Novels novel", "Content entries"]);
+    }
+
+    #[test]
+    fn reading_or_having_no_database_step_lands_nowhere() {
+        let read = r#"{"do":[{"a":{"call":"database","with":{"table":"x","operation":"list"}}}]}"#;
+        assert!(super::lands_in(read).is_empty());
+        assert!(super::lands_in(r#"{"do":[]}"#).is_empty());
+        assert!(super::lands_in("not json").is_empty());
+    }
+
     use super::*;
 
     fn step(name: &str, status: &str, duration_ms: Option<i64>) -> ExecutionStep {

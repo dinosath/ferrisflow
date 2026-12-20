@@ -90,3 +90,16 @@ fn step_row(bar: &TimelineBar, cx: &App) -> impl IntoElement {
                 ),
         )
 }
+
+/// Where a workflow's results go: the tables it writes to, or the plain fact that runs keep
+/// their own output.
+pub fn landing_block(tables: &[String], muted: gpui_kit::Hsla) -> AnyElement {
+    if tables.is_empty() {
+        let text = "Each run keeps its output. Open a run in Runs to read it.";
+        return div().text_sm().text_color(muted).child(text).test_text(text).into_any_element();
+    }
+    v_flex()
+        .gap_1()
+        .children(tables.iter().map(|table| div().child(table.clone()).test_text(format!("Lands in {table}"))))
+        .into_any_element()
+}
