@@ -156,6 +156,9 @@ pub struct Execution {
     pub error: Option<String>,
     #[serde(default)]
     pub logs: Vec<ExecutionStep>,
+    /// When someone opened this run. A failed run stays pinned on Home until then.
+    #[serde(default)]
+    pub acknowledged_at: Option<String>,
 }
 
 /// A configured AI provider. The API key is never returned, only whether one is set.

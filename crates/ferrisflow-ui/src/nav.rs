@@ -19,8 +19,10 @@ pub enum Route {
     NewWorkflow,
     WorkflowDetail(i32),
     WorkflowEdit(i32),
-    /// Runs: every execution, or the one whose record is selected by its id.
+    /// Runs: every execution.
     Executions,
+    /// Runs with one execution selected, from `/workflows/{id}/executions/{execution}`.
+    Run(String),
     /// Credentials and variables, as two tabs of one destination.
     Keys(KeysTab),
     Plugins,
@@ -70,7 +72,7 @@ impl Route {
             Self::Workflows | Self::NewWorkflow | Self::WorkflowDetail(_) | Self::WorkflowEdit(_) => {
                 Destination::Workflows
             }
-            Self::Executions => Destination::Executions,
+            Self::Executions | Self::Run(_) => Destination::Executions,
             Self::Keys(_) => Destination::Keys,
             Self::Plugins | Self::PluginDetail(_) => Destination::Plugins,
             Self::Settings(_) => Destination::Settings,
@@ -85,6 +87,7 @@ impl Route {
         match parts.as_slice() {
             [""] => Some(Self::Overview),
             ["workflows"] => Some(Self::Workflows),
+            ["workflows", _, "executions", execution] => Some(Self::Run((*execution).to_owned())),
             // Older links point at Executions, Credentials, Variables, AI settings and Account.
             ["executions"] => Some(Self::Executions),
             ["credentials"] => Some(Self::Keys(KeysTab::Credentials)),
@@ -231,6 +234,14 @@ mod tests {
         assert_eq!(Route::from_path("/variables"), Some(Route::Keys(KeysTab::Variables)));
         assert_eq!(Route::from_path("/settings/ai"), Some(Route::Settings(SettingsTab::AiProviders)));
         assert_eq!(Route::from_path("/account"), Some(Route::Settings(SettingsTab::Account)));
+    }
+
+    #[test]
+    fn a_run_link_opens_runs_with_that_run_selected() {
+        let route = Route::from_path("/workflows/3/executions/17").expect("a run link");
+        assert_eq!(route, Route::Run("17".into()));
+        assert_eq!(route.destination(), Some(Destination::Executions));
+        assert_eq!(Route::from_path("/workflows/3/executions"), None);
     }
 
     #[test]

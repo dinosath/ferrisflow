@@ -10,6 +10,7 @@ pub mod meta;
 pub mod ows_canvas;
 pub mod page_document;
 pub mod plugin_contents;
+pub mod runs;
 pub mod theme_palette;
 mod http;
 #[cfg(feature = "local")]
@@ -68,6 +69,10 @@ pub trait Backend {
     async fn run_workflow(&self, id: i32, input: Option<Value>) -> BackendResult<RunOutcome>;
 
     async fn executions(&self) -> BackendResult<Vec<Execution>>;
+    /// Marks a run as opened, so a failed one stops being pinned on Home.
+    async fn acknowledge_execution(&self, id: i32) -> BackendResult<()>;
+    /// How many failed runs nobody has opened yet.
+    async fn unacknowledged_failures(&self) -> BackendResult<u64>;
 
     async fn content_views(&self) -> BackendResult<Vec<ContentView>>;
     /// The full stored document of one view, as the editor works on it.

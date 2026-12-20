@@ -197,6 +197,10 @@ impl Workspace {
                 let page = cx.new(|cx| ExecutionList::new(backend, None, window, cx));
                 self.mount(page, window, cx);
             }
+            Route::Run(execution) => {
+                let page = cx.new(|cx| ExecutionList::new(backend, Some(execution), window, cx));
+                self.mount(page, window, cx);
+            }
             Route::Keys(tab) => {
                 let page = cx.new(|_| KeysPage::new(tab));
                 self.mount(page, window, cx);

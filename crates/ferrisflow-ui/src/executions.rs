@@ -1,42 +1,51 @@
-//! Execution history, with step details in a sheet.
+//! Runs: every execution, filtered, with the selected run's steps beside the table.
 
 use crate::{
     nav::{Navigate, Route},
     parts::{self, Choice, ChoiceState},
+    run_view::{failure_block, timeline_block},
+    status_bead::status_bead,
 };
-use ferrisflow_client::{Remote, format};
-use ferrisflow_client::{Backend, Execution, ListQuery};
+use ferrisflow_client::{Backend, Execution, ListQuery, Remote, format, runs};
 use gpui_kit::assets::IconName;
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    Styled as _, Subscription, Task, Window, div,
+    AnyElement, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, Styled as _, Subscription, Task, Window, div, px,
     component::{
-        ActiveTheme as _, IndexPath, Sizable as _, WindowExt as _,
-        alert::Alert,
+        ActiveTheme as _, IndexPath, Sizable as _,
         button::{Button, ButtonVariants as _},
         empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle},
         h_flex,
-        input::{Input, InputEvent, InputState, Textarea, TextareaState},
-        select::{Select, SelectEvent, SelectState},
+        input::{Input, InputEvent, InputState},
         scroll::ScrollableElement as _,
+        select::{Select, SelectEvent, SelectState},
         skeleton::Skeleton,
         table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow},
         v_flex,
     },
 };
-use std::rc::Rc;
+use std::{collections::HashMap, rc::Rc};
 
 pub struct ExecutionList {
     backend: Rc<dyn Backend>,
     executions: Remote<Vec<Execution>>,
+    /// Display names by workflow id, so every row names a workflow the same way.
+    names: HashMap<i32, String>,
     search: Entity<InputState>,
     started_after: Entity<InputState>,
     status: ChoiceState,
     workflow: ChoiceState,
-    /// An execution to open as soon as the list has loaded (from a link).
+    /// The selected execution's id.
+    selected: Option<i32>,
+    show_input: bool,
+    show_output: bool,
+    /// A run to select as soon as the list has loaded (from a link), by its shown id.
     open_on_load: Option<String>,
     _load: Option<Task<()>>,
+    _acknowledge: Option<Task<()>>,
+    _run: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -46,13 +55,13 @@ impl ExecutionList {
     pub fn new(
         backend: Rc<dyn Backend>, open_on_load: Option<String>, window: &mut Window, cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search executions"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search runs"));
         let started_after = cx.new(|cx| InputState::new(window, cx).placeholder("Started after, e.g. 2026-12-01"));
         let status = cx.new(|cx| {
             SelectState::new(
                 vec![
                     Choice::new("", "All statuses"),
-                    Choice::new("succeeded", "Succeeded"),
+                    Choice::new("succeeded", "Done"),
                     Choice::new("failed", "Failed"),
                     Choice::new("running", "Running"),
                 ],
@@ -74,19 +83,25 @@ impl ExecutionList {
         let mut this = Self {
             backend,
             executions: Remote::default(),
+            names: HashMap::new(),
             search,
             started_after,
             status,
             workflow,
+            selected: None,
+            show_input: false,
+            show_output: false,
             open_on_load,
             _load: None,
+            _acknowledge: None,
+            _run: None,
             _subscriptions: subscriptions,
         };
         this.reload(window, cx);
         this
     }
 
-    /// Executions that match every filter.
+    /// Runs that match every filter.
     fn visible<'a>(&self, executions: &'a [Execution], cx: &Context<Self>) -> Vec<&'a Execution> {
         let needle = self.search.read(cx).value().trim().to_lowercase();
         let status = self.status.read(cx).selected_value().cloned().unwrap_or_default();
@@ -97,7 +112,7 @@ impl ExecutionList {
             .filter(|execution| {
                 (needle.is_empty()
                     || execution.execution_id.to_lowercase().contains(&needle)
-                    || execution.workflow_name.to_lowercase().contains(&needle)
+                    || self.name_of(execution).to_lowercase().contains(&needle)
                     || execution.error.as_deref().is_some_and(|error| error.to_lowercase().contains(&needle)))
                     && (status.is_empty() || execution.status == status.as_ref())
                     && (workflow.is_empty()
@@ -105,6 +120,17 @@ impl ExecutionList {
                     && (after.is_empty() || execution.started_at.get(..10).is_some_and(|date| date >= after.as_str()))
             })
             .collect()
+    }
+
+    fn name_of(&self, execution: &Execution) -> String {
+        execution
+            .workflow_id
+            .and_then(|id| self.names.get(&id).cloned())
+            .unwrap_or_else(|| runs::humanize(&execution.workflow_name))
+    }
+
+    fn find(&self, id: i32) -> Option<Execution> {
+        self.executions.value()?.iter().find(|execution| execution.id == id).cloned()
     }
 
     fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -118,15 +144,19 @@ impl ExecutionList {
                 .map(|page| page.items)
                 .unwrap_or_default();
             this.update_in(cx, |this, window, cx| {
+                this.names = workflows
+                    .iter()
+                    .map(|workflow| (workflow.id, runs::display_name(&workflow.definition_json, &workflow.name)))
+                    .collect();
                 this.workflow.update(cx, |state, cx| {
                     let mut choices = vec![Choice::new("", "All workflows")];
-                    choices.extend(workflows.iter().map(|workflow| Choice::new(workflow.id.to_string(), workflow.name.clone())));
+                    choices.extend(workflows.iter().map(|workflow| {
+                        Choice::new(workflow.id.to_string(), runs::display_name(&workflow.definition_json, &workflow.name))
+                    }));
                     state.set_items(choices, window, cx);
                 });
                 if let (Some(wanted), Ok(executions)) = (this.open_on_load.take(), &result) {
-                    if let Some(execution) = executions.iter().find(|execution| execution.execution_id == wanted).cloned() {
-                        this.show_details(&execution, window, cx);
-                    }
+                    this.selected = executions.iter().find(|execution| execution.execution_id == wanted).map(|e| e.id);
                 }
                 this.executions.finish(revision, result);
                 cx.notify();
@@ -136,80 +166,171 @@ impl ExecutionList {
         cx.notify();
     }
 
-    fn show_details(&mut self, execution: &Execution, window: &mut Window, cx: &mut Context<Self>) {
-        let read_only = |text: String, rows: usize, window: &mut Window, cx: &mut Context<Self>| {
-            cx.new(|cx| {
-                let mut state = TextareaState::new(window, cx).rows(rows);
-                state.set_value(text, window, cx);
-                state
-            })
-        };
-        let input = read_only(format::pretty_json(&execution.input_json), 6, window, cx);
-        let output = execution
-            .output_json
-            .as_deref()
-            .map(|text| read_only(format::pretty_json(text), 10, window, cx));
-        let execution = execution.clone();
-        window.open_sheet(cx, move |sheet, _, cx| {
-            let muted = cx.theme().muted_foreground;
-            let execution = execution.clone();
-            sheet.title(execution.workflow_name.clone()).size(gpui_kit::px(520.)).child(
-                v_flex()
-                    .id("execution-details")
-                    .overflow_y_scrollbar()
-                    .gap_4()
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(status_icon(&execution.status))
-                            .child(status_label(&execution.status))
-                            .child(
-                                div().text_color(muted).child(format::timestamp(&execution.started_at)),
-                            ),
-                    )
-                    .when_some(execution.error.clone(), |column, error| {
-                        column.child(Alert::error("execution-error", error).title("It failed with"))
-                    })
-                    .child(section("Steps", muted, steps(&execution)))
-                    .child(section("Input", muted, Textarea::new(&input).readonly(true).aria_label("Input")))
-                    .when_some(output.clone(), |column, output| {
-                        column.child(section("Output", muted, Textarea::new(&output).readonly(true).aria_label("Output")))
-                    }),
-            )
+    /// Selects a run. Opening a failed run that nobody has opened yet acknowledges it, so it
+    /// stops being pinned on Home.
+    fn select(&mut self, id: i32, window: &mut Window, cx: &mut Context<Self>) {
+        self.selected = Some(id);
+        self.show_input = false;
+        self.show_output = false;
+        let needs_acknowledgement = self.find(id).is_some_and(|execution| {
+            runs::bead(&execution.status) == runs::Bead::Failed && execution.acknowledged_at.is_none()
         });
+        if needs_acknowledgement {
+            let backend = self.backend.clone();
+            self._acknowledge = Some(cx.spawn_in(window, async move |this, cx| {
+                // A refused acknowledgement leaves the run pinned, so the error is not shown here.
+                backend.acknowledge_execution(id).await.ok();
+                this.update_in(cx, |this, window, cx| this.reload(window, cx)).ok();
+            }));
+        }
+        cx.notify();
     }
 
-    fn render_table(&self, executions: &[Execution], cx: &mut Context<Self>) -> impl IntoElement {
+    /// Runs the workflow of an execution again with the same input, then selects the new run.
+    fn run_again(&mut self, execution_id: i32, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(execution) = self.find(execution_id) else { return };
+        let Some(workflow_id) = execution.workflow_id else { return };
+        let input = serde_json::from_str::<serde_json::Value>(&execution.input_json).ok().filter(|v| !v.is_null());
+        let backend = self.backend.clone();
+        self._run = Some(cx.spawn_in(window, async move |this, cx| {
+            let outcome = backend.run_workflow(workflow_id, input).await;
+            // A failed run opened straight away counts as opened.
+            if let Ok(outcome) = &outcome {
+                if runs::bead(&outcome.status) == runs::Bead::Failed {
+                    if let Ok(id) = outcome.execution_id.parse::<i32>() {
+                        backend.acknowledge_execution(id).await.ok();
+                    }
+                }
+            }
+            this.update_in(cx, |this, window, cx| {
+                if let Ok(outcome) = &outcome {
+                    this.selected = outcome.execution_id.parse::<i32>().ok();
+                }
+                this.reload(window, cx);
+            })
+            .ok();
+        }));
+    }
+
+    fn inspector(&self, execution: &Execution, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let id = execution.id;
+        let input = format::pretty_json(&execution.input_json);
+        let output = execution.output_json.as_deref().map(format::pretty_json);
+        let column = v_flex()
+            .id("run-inspector")
+            .w(px(380.))
+            .flex_shrink_0()
+            .gap_4()
+            .overflow_y_scrollbar()
+            .child(div().text_lg().font_weight(gpui_kit::FontWeight::SEMIBOLD).child(self.name_of(execution)))
+            .child(
+                h_flex()
+                    .gap_3()
+                    .child(status_bead(&execution.status, cx))
+                    .child(div().text_sm().text_color(muted).child(format::timestamp(&execution.started_at)))
+                    .when_some(execution.duration_ms, |row, ms| {
+                        row.child(div().text_sm().text_color(muted).child(format::duration(ms)))
+                    }),
+            )
+            .when_some(runs::failure(execution), |column, failure| column.child(failure_block(&failure, cx)))
+            .child(section("Steps", muted, timeline_block(&execution.logs, cx)))
+            .child(self.disclosure("Input", "toggle-input", self.show_input, input, cx))
+            .when_some(output, |column, output| {
+                column.child(self.disclosure("Output", "toggle-output", self.show_output, output, cx))
+            })
+            .child(
+                h_flex()
+                    .gap_2()
+                    .when_some(execution.workflow_id, |row, workflow_id| {
+                        row.child(
+                            Button::new("run-again")
+                                .primary()
+                                .small()
+                                .label("Run again")
+                                .on_click(cx.listener(move |this, _, window, cx| this.run_again(id, window, cx))),
+                        )
+                        .child(
+                            Button::new("open-workflow")
+                                .outline()
+                                .small()
+                                .label("Open workflow")
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    cx.emit(Navigate(Route::WorkflowEdit(workflow_id)))
+                                })),
+                        )
+                    }),
+            );
+        column.into_any_element()
+    }
+
+    /// A block that stays closed until asked for, as the plan asks for input and output.
+    fn disclosure(&self, title: &'static str, id: &'static str, open: bool, text: String, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let toggle = Button::new(id)
+            .ghost()
+            .small()
+            .label(if open { "Hide" } else { "Show" })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if id == "toggle-input" {
+                    this.show_input = !this.show_input;
+                } else {
+                    this.show_output = !this.show_output;
+                }
+                cx.notify();
+            }));
+        v_flex()
+            .gap_2()
+            .child(
+                h_flex()
+                    .justify_between()
+                    .child(div().text_sm().text_color(theme.muted_foreground).child(title))
+                    .child(toggle),
+            )
+            .when(open, |column| {
+                column.child(
+                    div()
+                        .p_3()
+                        .rounded(theme.radius)
+                        .bg(theme.secondary)
+                        .font_family(theme.mono_font_family.clone())
+                        .text_xs()
+                        .child(text.clone())
+                        .test_text(text),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn render_table(&self, executions: &[&Execution], cx: &mut Context<Self>) -> impl IntoElement {
+        let selected = self.selected;
         Table::new()
             .child(
                 TableHeader::new().child(
                     TableRow::new()
-                        .child(TableHead::new().w_32().child("Execution"))
+                        .child(TableHead::new().w_24().child("Run"))
                         .child(TableHead::new().child("Workflow"))
-                        .child(TableHead::new().w_32().child("Status"))
+                        .child(TableHead::new().w_40().child("Status"))
                         .child(TableHead::new().w_48().child("Started"))
-                        .child(TableHead::new().w_32().text_right().child("Duration"))
-                        .child(TableHead::new().w_32().child("")),
+                        .child(TableHead::new().w_24().text_right().child("Duration"))
+                        .child(TableHead::new().w_24().child("")),
                 ),
             )
             .child(TableBody::new().children(executions.iter().map(|execution| {
-                let shown = execution.clone();
+                let id = execution.id;
+                let is_selected = selected == Some(id);
                 TableRow::new()
-                    .id(("execution", execution.id as usize))
-                    .child(TableCell::new().w_32().text_color(cx.theme().muted_foreground).child(format!("#{}", execution.execution_id)))
-                    .child(TableCell::new().child(match execution.workflow_id {
-                        Some(workflow_id) => Button::new(("execution-workflow", execution.id as usize))
-                            .link()
-                            .label(execution.workflow_name.clone())
-                            .on_click(cx.listener(move |_, _, _, cx| cx.emit(Navigate(Route::WorkflowEdit(workflow_id)))))
-                            .into_any_element(),
-                        None => div().child(execution.workflow_name.clone()).into_any_element(),
-                    }))
+                    .id(("execution", id as usize))
+                    .when(is_selected, |row| row.bg(cx.theme().secondary))
                     .child(
                         TableCell::new()
-                            .w_32()
-                            .child(h_flex().gap_2().child(status_icon(&execution.status)).child(status_label(&execution.status))),
+                            .w_24()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(format!("#{}", execution.execution_id)),
                     )
+                    .child(TableCell::new().child(self.name_of(execution)))
+                    .child(TableCell::new().w_40().child(status_bead(&execution.status, cx)))
                     .child(
                         TableCell::new()
                             .w_48()
@@ -218,60 +339,24 @@ impl ExecutionList {
                     )
                     .child(
                         TableCell::new()
-                            .w_32()
+                            .w_24()
                             .text_right()
                             .child(execution.duration_ms.map(format::duration).unwrap_or_default()),
                     )
                     .child(
-                        TableCell::new().w_32().child(
-                            Button::new(("execution-details-button", execution.id as usize))
+                        TableCell::new().w_24().child(
+                            Button::new(("execution-details-button", id as usize))
                                 .small()
                                 .label("Details")
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.show_details(&shown, window, cx)
-                                })),
+                                .on_click(cx.listener(move |this, _, window, cx| this.select(id, window, cx))),
                         ),
                     )
             })))
     }
 }
 
-fn status_label(status: &str) -> &'static str {
-    match status {
-        "succeeded" => "Succeeded",
-        "failed" => "Failed",
-        "running" => "Running",
-        _ => "Unknown",
-    }
-}
-
-/// Status is shown by icon and word, never by color alone.
-fn status_icon(status: &str) -> IconName {
-    match status {
-        "succeeded" => IconName::CircleCheck,
-        "failed" => IconName::CircleX,
-        _ => IconName::Clock,
-    }
-}
-
 fn section(title: &'static str, muted: gpui_kit::Hsla, content: impl IntoElement) -> impl IntoElement {
-    v_flex().gap_1().child(div().text_sm().text_color(muted).child(title)).child(content)
-}
-
-fn steps(execution: &Execution) -> impl IntoElement {
-    if execution.logs.is_empty() {
-        return div().child("No steps were recorded.").into_any_element();
-    }
-    v_flex()
-        .gap_1()
-        .children(execution.logs.iter().enumerate().map(|(index, step)| {
-            h_flex()
-                .id(("step", index))
-                .gap_2()
-                .child(status_icon(&step.status))
-                .child(step.name.clone())
-        }))
-        .into_any_element()
+    v_flex().gap_2().child(div().text_sm().text_color(muted).child(title)).child(content)
 }
 
 impl Render for ExecutionList {
@@ -285,36 +370,35 @@ impl Render for ExecutionList {
             parts::load_error("executions-error", message.to_owned().into(), cx.listener(|this, _, window, cx| this.reload(window, cx)))
                 .into_any_element()
         } else if let Some(all) = self.executions.value() {
-            let executions = self.visible(all, cx);
+            let visible = self.visible(all, cx);
             if all.is_empty() {
                 Empty::new()
                     .header(
                         EmptyHeader::new()
-                            .title(EmptyTitle::new().child("No executions yet"))
+                            .title(EmptyTitle::new().child("No runs yet"))
                             .description(EmptyDescription::new().child("Run a workflow and its history appears here.")),
                     )
                     .into_any_element()
+            } else if visible.is_empty() {
+                Empty::new()
+                    .header(
+                        EmptyHeader::new()
+                            .title(EmptyTitle::new().child("No matching runs"))
+                            .description(EmptyDescription::new().child("Change or clear the filters to see more.")),
+                    )
+                    .into_any_element()
             } else {
-                if executions.is_empty() {
-                    Empty::new()
-                        .header(
-                            EmptyHeader::new()
-                                .title(EmptyTitle::new().child("No matching executions"))
-                                .description(EmptyDescription::new().child("Change or clear the filters to see more.")),
-                        )
-                        .into_any_element()
-                } else {
-                    let owned: Vec<Execution> = executions.into_iter().cloned().collect();
-                    self.render_table(&owned, cx).into_any_element()
-                }
+                self.render_table(&visible, cx).into_any_element()
             }
         } else {
             div().into_any_element()
         };
+        let selected = self.selected.and_then(|id| self.find(id));
+        let inspector = selected.map(|execution| self.inspector(&execution, cx));
         v_flex()
             .size_full()
             .child(parts::page_header(
-                "Executions",
+                "Runs",
                 Button::new("refresh-executions")
                     .outline()
                     .icon(IconName::RefreshCw)
@@ -333,6 +417,15 @@ impl Render for ExecutionList {
                     .child(div().w_40().child(Select::new(&self.status)))
                     .child(div().w_64().child(Input::new(&self.started_after))),
             )
-            .child(v_flex().id("executions-body").flex_1().min_h_0().overflow_y_scrollbar().p_6().child(body))
+            .child(
+                h_flex()
+                    .id("executions-body")
+                    .flex_1()
+                    .min_h_0()
+                    .gap_6()
+                    .p_6()
+                    .child(v_flex().id("executions-table").flex_1().min_w_0().overflow_y_scrollbar().child(body))
+                    .when_some(inspector, |row, inspector| row.child(inspector)),
+            )
     }
 }

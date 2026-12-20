@@ -11,7 +11,7 @@ use axum::{
     extract::{Path, Query, State},
     http::{HeaderMap, HeaderValue, Request, StatusCode},
     response::IntoResponse,
-    routing::{any, get, post},
+    routing::{any, get, post, put},
 };
 use ferrisflow_core::{
     models::workflow::{WorkflowCreate, WorkflowUpdate},
@@ -86,6 +86,17 @@ pub struct RunSavedWorkflowRequest {
 
 async fn list_executions(State(state): State<AppState>) -> Result<impl IntoResponse, ApiError> {
     Ok(Json(state.workflows().executions().await.map_err(api_error)?))
+}
+
+async fn acknowledge_execution(
+    State(state): State<AppState>, Path(id): Path<i32>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(state.workflows().acknowledge_execution(id).await.map_err(api_error)?))
+}
+
+async fn unacknowledged_failures(State(state): State<AppState>) -> Result<impl IntoResponse, ApiError> {
+    let count = state.workflows().unacknowledged_failure_count().await.map_err(api_error)?;
+    Ok(Json(json!({ "count": count })))
 }
 
 async fn execute_saved_workflow(
@@ -193,6 +204,8 @@ pub fn routes() -> axum::Router<AppState> {
         .route("/api/database/events/listen", post(listen_for_database_event))
         .route("/api/workflows/execute", post(execute_ows))
         .route("/api/executions", get(list_executions).post(execute_saved_workflow))
+        .route("/api/executions/unacknowledged-failures", get(unacknowledged_failures))
+        .route("/api/executions/{id}/acknowledge", put(acknowledge_execution))
         .route("/api/workflows/{id}", get(read_one).put(update).delete(remove))
         // Custom workflow routes stay inside the API namespace so this catch-all
         // can coexist with the static web client fallback.

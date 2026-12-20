@@ -135,6 +135,14 @@ impl Backend for LocalBackend {
         self.on_core(|core| async move { convert(core.workflows().executions().await?) }).await
     }
 
+    async fn acknowledge_execution(&self, id: i32) -> BackendResult<()> {
+        self.on_core(move |core| async move { core.workflows().acknowledge_execution(id).await.map(|_| ()) }).await
+    }
+
+    async fn unacknowledged_failures(&self) -> BackendResult<u64> {
+        self.on_core(|core| async move { core.workflows().unacknowledged_failure_count().await }).await
+    }
+
     async fn content_views(&self) -> BackendResult<Vec<ContentView>> {
         self.on_core(|core| async move { convert(core.content_views().list_all().await?) }).await
     }

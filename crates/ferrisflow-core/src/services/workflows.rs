@@ -63,6 +63,8 @@ pub struct ExecutionResponse {
     pub output_json: Option<String>,
     pub error: Option<String>,
     pub logs: Vec<ExecutionStepResponse>,
+    /// When someone opened this run. Failed runs stay pinned on Home until then.
+    pub acknowledged_at: Option<chrono::NaiveDateTime>,
 }
 
 impl From<ExecutionModel> for ExecutionResponse {
@@ -80,6 +82,7 @@ impl From<ExecutionModel> for ExecutionResponse {
             output_json: model.output_json,
             error: model.error,
             logs: serde_json::from_str(&model.logs_json).unwrap_or_default(),
+            acknowledged_at: model.acknowledged_at,
         }
     }
 }
@@ -203,6 +206,30 @@ impl<'a> Workflows<'a> {
         Ok(models.into_iter().map(Into::into).collect())
     }
 
+    /// Marks a run as seen, so a failed one stops being pinned on Home. Repeated calls keep the
+    /// first time it was opened.
+    pub async fn acknowledge_execution(&self, id: i32) -> CoreResult<ExecutionResponse> {
+        let model = ExecutionEntity::find_by_id(id)
+            .one(&self.core.db)
+            .await?
+            .ok_or_else(|| CoreError::NotFound("execution not found".to_owned()))?;
+        if model.acknowledged_at.is_some() {
+            return Ok(model.into());
+        }
+        let mut active = model.into_active_model();
+        active.acknowledged_at = Set(Some(chrono::Utc::now().naive_utc()));
+        Ok(active.update(&self.core.db).await?.into())
+    }
+
+    /// How many failed runs nobody has opened yet.
+    pub async fn unacknowledged_failure_count(&self) -> CoreResult<u64> {
+        Ok(ExecutionEntity::find()
+            .filter(ExecutionColumn::Status.eq("failed"))
+            .filter(ExecutionColumn::AcknowledgedAt.is_null())
+            .count(&self.core.db)
+            .await?)
+    }
+
     /// Run a saved workflow by id.
     pub async fn run_saved(&self, id: i32, input: Option<Value>) -> CoreResult<Value> {
         let workflow = self.load(id).await?;
@@ -286,6 +313,7 @@ impl<'a> Workflows<'a> {
             error: Set(None),
             definition_json: Set(request.definition_json.clone()),
             logs_json: Set("[]".to_string()),
+            acknowledged_at: Set(None),
         }
         .insert(db)
         .await?;

@@ -204,6 +204,15 @@ impl Backend for HttpBackend {
         self.json(self.request(Method::GET, "/api/executions")).await
     }
 
+    async fn acknowledge_execution(&self, id: i32) -> BackendResult<()> {
+        self.send(self.request(Method::PUT, &format!("/api/executions/{id}/acknowledge"))).await.map(|_| ())
+    }
+
+    async fn unacknowledged_failures(&self) -> BackendResult<u64> {
+        let body: Value = self.json(self.request(Method::GET, "/api/executions/unacknowledged-failures")).await?;
+        Ok(body.get("count").and_then(Value::as_u64).unwrap_or(0))
+    }
+
     async fn content_views(&self) -> BackendResult<Vec<ContentView>> {
         self.json(self.request(Method::GET, "/api/content-views")).await
     }

@@ -9,5 +9,6 @@ mod data_tables;
 mod harness;
 mod pages;
 mod plugins;
+mod runs;
 mod shell;
 mod workflows;

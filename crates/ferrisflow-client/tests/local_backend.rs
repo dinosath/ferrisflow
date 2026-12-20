@@ -408,3 +408,12 @@ async fn device_preferences_are_kept_and_other_settings_are_refused_offline() {
     assert_eq!(refused.kind(), ErrorKind::Invalid, "{}", refused.message());
     let _ = std::fs::remove_file(path);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn runs_can_be_acknowledged_and_unknown_ones_are_not_found() {
+    let (backend, path) = backend().await;
+    assert_eq!(backend.unacknowledged_failures().await.unwrap(), 0);
+    let refused = backend.acknowledge_execution(9_999).await.unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::NotFound, "{}", refused.message());
+    let _ = std::fs::remove_file(path);
+}
