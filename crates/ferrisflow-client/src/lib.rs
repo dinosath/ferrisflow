@@ -10,6 +10,7 @@ pub mod meta;
 pub mod ows_canvas;
 pub mod page_document;
 pub mod plugin_contents;
+pub mod theme_palette;
 mod http;
 #[cfg(feature = "local")]
 mod local;

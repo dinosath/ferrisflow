@@ -60,6 +60,13 @@ pub struct FerrisflowApp {
 
 impl FerrisflowApp {
     pub fn new(backend: Rc<dyn Backend>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // The stored light, dark or system choice takes effect as soon as it is read.
+        let for_theme = backend.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let choice = crate::theme::load(for_theme).await;
+            this.update(cx, |_, cx| crate::theme::apply(choice, cx)).ok();
+        })
+        .detach();
         let mut app = Self { backend, phase: Phase::Checking, _subscription: None };
         app.check_session(window, cx);
         app
@@ -108,7 +115,7 @@ impl FerrisflowApp {
 
 impl Render for FerrisflowApp {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let surface = v_flex().size_full().bg(cx.theme().background).text_color(cx.theme().foreground);
+        let surface = v_flex().size_full().bg(crate::theme::backdrop(cx)).text_color(cx.theme().foreground);
         match &self.phase {
             Phase::Checking => surface
                 .items_center()
