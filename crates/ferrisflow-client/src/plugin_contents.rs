@@ -4,7 +4,7 @@
 //! installs carry the plugin id in their definition, so they are found by searching the
 //! installed workflows rather than the manifest.
 
-use crate::types::Workflow;
+use crate::types::{MenuItem, Workflow};
 use serde_json::{Value, json};
 
 /// The content types a plugin brings: `content-type` resources in its manifest, and the
@@ -25,6 +25,18 @@ pub fn database_schemas(manifest: &Value) -> Vec<Value> {
         .flatten()
         .cloned();
     from_resources.chain(from_database).collect()
+}
+
+/// The menu entries of every enabled plugin in the order the navigation lists them: by plugin name, then by
+/// the order the plugin declared them. An entry repeated within a plugin is listed once.
+pub fn menu_in_order(items: &[MenuItem]) -> Vec<MenuItem> {
+    let mut sorted: Vec<MenuItem> = items.to_vec();
+    sorted.sort_by(|a, b| {
+        (a.plugin_name.to_lowercase(), &a.plugin_uid, a.position).cmp(&(b.plugin_name.to_lowercase(), &b.plugin_uid, b.position))
+    });
+    let mut seen = std::collections::HashSet::new();
+    sorted.retain(|item| seen.insert((item.plugin_uid.clone(), item.label.clone(), item.path.clone())));
+    sorted
 }
 
 /// The installed workflows that belong to a plugin, as the plugin screen names them.
@@ -193,5 +205,28 @@ mod tests {
         let mut broken = workflow("x", Some("example.novels"));
         broken.definition_json = "not json".into();
         assert!(workflows_of("example.novels", &[broken]).is_empty());
+    }
+
+    fn entry(plugin: &str, name: &str, label: &str, position: usize) -> MenuItem {
+        MenuItem {
+            plugin_uid: plugin.into(),
+            plugin_name: name.into(),
+            label: label.into(),
+            path: "/plugins".into(),
+            icon: None,
+            position,
+        }
+    }
+
+    #[test]
+    fn menu_entries_follow_the_plugin_name_then_their_declared_order_and_drop_repeats() {
+        let items = [
+            entry("b.two", "beta", "Second", 1),
+            entry("b.two", "beta", "First", 0),
+            entry("a.one", "Alpha", "Only", 0),
+            entry("a.one", "Alpha", "Only", 3),
+        ];
+        let labels: Vec<String> = menu_in_order(&items).into_iter().map(|item| item.label).collect();
+        assert_eq!(labels, ["Only", "First", "Second"]);
     }
 }

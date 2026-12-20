@@ -1,7 +1,7 @@
 //! Installed plugins: see what each one provides, turn it on or off, remove it.
 
 use crate::nav::{Navigate, Route};
-use crate::{parts, theme};
+use crate::{parts, plugin_menu};
 use ferrisflow_client::plugin_contents::package_preview;
 use ferrisflow_client::{Backend, Plugin, Remote};
 use gpui_kit::assets::IconName;
@@ -114,7 +114,7 @@ impl Plugins {
                 }
                 this.reload(cx);
                 // A plugin may bring designs, so the list of designs follows the plugins.
-                theme::reload_catalogue(this.backend.clone(), cx);
+                plugin_menu::changed(this.backend.clone(), cx);
             })
             .ok();
         })
@@ -233,7 +233,7 @@ impl Plugins {
                     window.push_notification((NotificationType::Success, format!("Installed {}.", plugin.name)), cx);
                     this.reload(cx);
                     // A plugin may bring designs, so the list of designs follows the plugins.
-                    theme::reload_catalogue(this.backend.clone(), cx);
+                    plugin_menu::changed(this.backend.clone(), cx);
                     // The plugin's own screen lists everything it added, with links.
                     cx.emit(Navigate(Route::PluginDetail(plugin.uid.clone())));
                 }
@@ -276,7 +276,7 @@ impl Plugins {
                 }
                 this.reload(cx);
                 // A plugin may bring designs, so the list of designs follows the plugins.
-                theme::reload_catalogue(this.backend.clone(), cx);
+                plugin_menu::changed(this.backend.clone(), cx);
             })
             .ok();
         })

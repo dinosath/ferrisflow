@@ -178,3 +178,37 @@ async fn a_workflow_list_view_lists_only_the_workflows_it_names(cx: &mut TestApp
     let runs = ui.labels().iter().filter(|label| *label == "Run…").count();
     assert_eq!(runs, 1, "only the named workflow should be listed: {:?}", ui.labels());
 }
+
+/// A plugin with three menu entries: one to a screen of the app, one to a web address, and one to a
+/// path the app has no screen for.
+const MENU_PLUGIN: &str = r#"{"plugin":{"id":"acme.menu","name":"Menu plugin","version":"1.0.0"},"menuItems":[{"label":"Menu board","path":"/plugins/acme.menu"},{"label":"Menu docs","path":"https://example.com/docs"},{"label":"Menu nowhere","path":"/no/such/screen"}]}"#;
+
+#[gpui_kit::test]
+async fn a_plugins_menu_entries_join_the_navigation_and_leave_with_it(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    assert!(!ui.has("Menu board"), "no entry before the plugin is installed");
+
+    ui.go("Plugins");
+    ui.click("Import plugin…");
+    ui.fill("Plugin package JSON", MENU_PLUGIN);
+    ui.click("Import");
+    confirm_install(&mut ui);
+
+    // The entries that lead somewhere are in the rail; the one with no screen is left out.
+    ui.wait_for_label("Menu board");
+    assert!(ui.has("Menu docs"), "a web address is an entry too: {:?}", ui.labels());
+    assert!(!ui.has("Menu nowhere"), "an entry with no screen is not shown as a dead button");
+
+    // An entry opens its screen and is highlighted while that screen is open.
+    ui.go("Home");
+    ui.click("Menu board");
+    ui.wait_for_label("Export");
+    assert!(ui.has_role(Role::TreeItem, "Menu board"));
+
+    // Removing the plugin takes its entries away at once.
+    ui.go("Plugins");
+    ui.click("Remove Menu plugin");
+    ui.click_role(Role::Button, "Remove");
+    ui.wait_until_gone("Menu board");
+    assert!(!ui.has("Menu docs"));
+}

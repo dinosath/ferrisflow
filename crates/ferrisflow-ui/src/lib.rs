@@ -15,6 +15,7 @@ mod overview;
 mod palette;
 mod page_editor;
 mod pages;
+mod plugin_menu;
 mod plugins;
 mod resources;
 mod parts;

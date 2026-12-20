@@ -2,7 +2,7 @@
 
 use crate::{
     nav::{Navigate, Route},
-    parts, theme,
+    parts, plugin_menu,
 };
 use ferrisflow_client::{Backend, ListQuery, Plugin, Remote, plugin_contents, transfer};
 use gpui_kit::assets::IconName;
@@ -99,7 +99,7 @@ impl PluginDetail {
                 this.busy = false;
                 match result {
                     Ok(_) => {
-                        theme::reload_catalogue(this.backend.clone(), cx);
+                        plugin_menu::changed(this.backend.clone(), cx);
                         this.load(window, cx)
                     }
                     Err(error) => window.push_notification(
@@ -182,7 +182,7 @@ impl PluginDetail {
                 this.busy = false;
                 match result {
                     Ok(plugin) => {
-                        theme::reload_catalogue(this.backend.clone(), cx);
+                        plugin_menu::changed(this.backend.clone(), cx);
                         window.push_notification((NotificationType::Success, format!("Updated to v{}.", plugin.version)), cx);
                         this.load(window, cx);
                     }
@@ -233,7 +233,7 @@ impl PluginDetail {
                 this.busy = false;
                 match result {
                     Ok(()) => {
-                        theme::reload_catalogue(this.backend.clone(), cx);
+                        plugin_menu::changed(this.backend.clone(), cx);
                         cx.emit(Navigate(Route::Plugins))
                     }
                     Err(error) => window.push_notification(

@@ -9,7 +9,7 @@ use crate::{
     palette::{OpenPalette, Palette},
     page_editor::PageEditor,
     pages::Pages,
-    parts,
+    parts, plugin_menu,
     plugins::{
         Plugins,
         content_type::ContentTypeViewer,
@@ -21,14 +21,14 @@ use crate::{
     theme,
     workflows::{detail::WorkflowDetail, editor::WorkflowEditor, list::WorkflowList},
 };
-use ferrisflow_client::{Backend, BackendKind, Principal};
+use ferrisflow_client::{Backend, BackendKind, MenuItem, Principal, plugin_contents::menu_in_order};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyView, AppContext as _, Context, Entity, EventEmitter, FocusHandle, IntoElement, ParentElement as _, Render, SharedString,
-    InteractiveElement as _, Role, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window, div, px,
+    InteractiveElement as _, Role, StatefulInteractiveElement, Task, Styled as _, Subscription, TestSupportExt as _, Window, div, px,
     component::{
         ActiveTheme as _, Icon, Sizable as _,
         button::{Button, ButtonVariants as _},
@@ -152,6 +152,10 @@ struct Workspace {
     /// Listens to the current page; replaced with the page.
     _page_subscription: Option<Subscription>,
     _palette_subscription: Option<Subscription>,
+    /// The entries plugins add to the navigation, in the order they are listed.
+    plugin_menu: Vec<MenuItem>,
+    _menu_load: Option<Task<()>>,
+    _menu_watch: Option<Subscription>,
     /// Keeps keystrokes such as the palette's reaching the shell when no page has focus.
     focus: FocusHandle,
 }
@@ -170,11 +174,35 @@ impl Workspace {
             page: placeholder,
             _page_subscription: None,
             _palette_subscription: None,
+            plugin_menu: Vec::new(),
+            _menu_load: None,
+            _menu_watch: None,
             focus,
         };
+        // Plugins that are installed, turned on or off, or removed change the navigation at once.
+        this._menu_watch = Some(cx.observe_global::<plugin_menu::PluginsRevision>(|this, cx| this.load_menu(cx)));
+        this.load_menu(cx);
         // The app opens on the overview, like the web app always has.
         this.go(Route::Overview, window, cx);
         this
+    }
+
+    fn load_menu(&mut self, cx: &mut Context<Self>) {
+        let backend = self.backend.clone();
+        self._menu_load = Some(cx.spawn(async move |this, cx| {
+            // A failed read keeps the entries as they were: they are a convenience, not the navigation.
+            let items = backend.plugin_menu_items().await;
+            this.update(cx, |this, cx| {
+                if let Ok(items) = items {
+                    this.plugin_menu = menu_in_order(&items)
+                        .into_iter()
+                        .filter(|item| plugin_menu::target(item).is_some())
+                        .collect();
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
     }
 
     /// Show `entity` as the page, and follow its navigation requests.
@@ -287,29 +315,29 @@ impl Workspace {
 
     /// One rail item: its icon above its label. The item that owns the open page is highlighted.
     fn render_rail_item(&self, destination: Destination, cx: &mut Context<Self>) -> impl IntoElement {
-        let active = self.route.destination() == Some(destination);
-        let (_, ink, active_fill) = theme::rail(cx);
-        let (text, muted) = if theme::current(cx).rail.is_some() { (ink, ink) } else { (cx.theme().foreground, ink) };
-        let accent = active_fill;
-        div()
-            .id(destination.label())
-            .test_support()
-            .role(Role::TreeItem)
-            .aria_label(destination.label())
-            .aria_selected(active)
-            .w(px(64.))
-            .py_2()
-            .rounded(cx.theme().radius_lg)
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap_1()
-            .cursor_pointer()
-            .when(active, |item| item.bg(accent))
-            .text_color(if active { text } else { muted })
-            .child(Icon::new(destination.icon()))
-            .child(div().text_xs().child(destination.label()).test_text(destination.label()))
-            .on_click(cx.listener(move |this, _, window, cx| this.go(destination.route(), window, cx)))
+        // A plugin entry that leads to the open page owns the highlight instead of Pages.
+        let on_plugin_entry = self.plugin_menu.iter().any(|item| self.leads_here(item));
+        let active = self.route.destination() == Some(destination)
+            && !(destination == Destination::Pages && on_plugin_entry);
+        let go = cx.listener(move |this, _, window, cx| this.go(destination.route(), window, cx));
+        rail_button(destination.label().into(), destination.label().into(), destination.icon(), active, cx).on_click(go)
+    }
+
+    /// Whether this plugin entry leads to the page that is open.
+    fn leads_here(&self, item: &MenuItem) -> bool {
+        matches!(plugin_menu::target(item), Some(plugin_menu::Target::Page(route)) if route == self.route)
+    }
+
+    /// One entry a plugin adds to the navigation.
+    fn render_plugin_entry(&self, item: &MenuItem, cx: &mut Context<Self>) -> impl IntoElement {
+        let target = plugin_menu::target(item);
+        let id = SharedString::from(format!("plugin-menu-{}-{}", item.plugin_uid, item.label));
+        let open = cx.listener(move |this, _, window, cx| match target.clone() {
+            Some(plugin_menu::Target::Page(route)) => this.go(route, window, cx),
+            Some(plugin_menu::Target::Link(url)) => cx.open_url(&url),
+            None => {}
+        });
+        rail_button(id, item.label.clone().into(), plugin_menu::icon(item.icon.as_deref()), self.leads_here(item), cx).on_click(open)
     }
 
     fn render_rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -324,10 +352,15 @@ impl Workspace {
             .border_r_1()
             .border_color(cx.theme().border)
             .bg(theme::rail(cx).0);
+        // The entries scroll, so a plugin with many cannot push the account button off the window.
+        let mut items = v_flex().id("rail-items").w_full().flex_1().min_h_0().gap_1().items_center().overflow_y_scroll();
         for destination in Destination::RAIL {
-            rail = rail.child(self.render_rail_item(destination, cx));
+            items = items.child(self.render_rail_item(destination, cx));
         }
-        rail = rail.child(div().flex_1());
+        for item in self.plugin_menu.clone() {
+            items = items.child(self.render_plugin_entry(&item, cx));
+        }
+        rail = rail.child(items);
         rail = rail.child(
             Button::new("open-account")
                 .ghost()
@@ -427,4 +460,31 @@ impl Render for Blank {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         gpui_kit::div()
     }
+}
+
+/// The look every rail item shares: an icon above a label, highlighted when it owns the open page. The
+/// caller adds what a click does.
+fn rail_button(
+    id: SharedString, label: SharedString, icon: IconName, active: bool, cx: &mut Context<Workspace>,
+) -> impl StatefulInteractiveElement + IntoElement {
+    let (_, ink, active_fill) = theme::rail(cx);
+    let (text, muted) = if theme::current(cx).rail.is_some() { (ink, ink) } else { (cx.theme().foreground, ink) };
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::TreeItem)
+        .aria_label(label.clone())
+        .aria_selected(active)
+        .w(px(64.))
+        .py_2()
+        .rounded(cx.theme().radius_lg)
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_1()
+        .cursor_pointer()
+        .when(active, |item| item.bg(active_fill))
+        .text_color(if active { text } else { muted })
+        .child(Icon::new(icon))
+        .child(div().text_xs().child(label.clone()).test_text(label))
 }
