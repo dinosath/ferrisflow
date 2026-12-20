@@ -1,0 +1,15 @@
+wait 6000
+click label:"Data tables" role:treeitem
+wait 1500
+click label:"Save search…"
+wait 800
+click label:"Search name"
+type Everything
+click label:"Save" role:button
+wait 500
+click label:Everything
+click label:Plugins role:treeitem
+wait 1000
+click label:"Import plugin…"
+wait 800
+find label:"Plugin package JSON"

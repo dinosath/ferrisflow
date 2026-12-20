@@ -40,7 +40,7 @@ async fn only_enabled_plugins_add_tables_to_the_sidebar(cx: &mut TestAppContext)
         r#"{"plugin":{"id":"acme.rows","name":"Rows plugin","version":"1.0.0"},"views":[{"id":"rows","name":"Acme rows","type":"datatable"}]}"#,
     );
     ui.click("Import");
-    ui.wait_for_label("Remove Rows plugin");
+    crate::plugins::confirm_install(&mut ui);
 
     ui.go("Data");
     ui.wait_for_label("Acme rows");

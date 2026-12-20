@@ -36,6 +36,62 @@ pub fn workflows_of(plugin: &str, workflows: &[Workflow]) -> Vec<Value> {
         .collect()
 }
 
+/// What a package would add, read from the package before anything is installed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PackagePreview {
+    pub name: String,
+    pub version: String,
+    pub workflows: usize,
+    pub tables: usize,
+    pub pages: usize,
+    pub views: usize,
+    pub menu_items: usize,
+}
+
+impl PackagePreview {
+    /// "53 workflows · 2 tables · 1 page", or `None` when the package adds nothing countable.
+    pub fn summary(&self) -> Option<String> {
+        let parts: Vec<String> = [
+            (self.workflows, "workflow"),
+            (self.tables, "table"),
+            (self.pages, "page"),
+            (self.views, "view"),
+            (self.menu_items, "menu item"),
+        ]
+        .into_iter()
+        .filter(|(number, _)| *number > 0)
+        .map(|(number, noun)| format!("{number} {noun}{}", if number == 1 { "" } else { "s" }))
+        .collect();
+        (!parts.is_empty()).then(|| parts.join(" · "))
+    }
+}
+
+/// Reads the preview of a package, which is either `{ "manifest": … }` or a bare manifest.
+/// `None` when it isn't a plugin: not an object, or without a name or id.
+pub fn package_preview(package: &Value) -> Option<PackagePreview> {
+    let manifest = package.get("manifest").filter(|value| value.is_object()).unwrap_or(package);
+    manifest.as_object()?;
+    let meta = manifest.get("plugin").filter(|value| value.is_object()).unwrap_or(manifest);
+    let text = |keys: &[&str]| keys.iter().find_map(|key| meta.get(*key).and_then(Value::as_str)).map(str::to_owned);
+    let name = text(&["name", "title", "id", "uid"])?;
+    let list = |key: &str| manifest.get(key).and_then(Value::as_array).map_or(0, Vec::len);
+    let resources = |kind: &str| {
+        manifest
+            .get("resources")
+            .and_then(Value::as_array)
+            .map_or(0, |all| all.iter().filter(|r| r.get("type").and_then(Value::as_str) == Some(kind)).count())
+    };
+    Some(PackagePreview {
+        name,
+        version: text(&["version"]).unwrap_or_default(),
+        workflows: list("workflows") + resources("workflow"),
+        tables: database_schemas(manifest).len(),
+        pages: list("pages"),
+        views: list("views"),
+        menu_items: list("menuItems") + list("menu_items"),
+    })
+}
+
 /// The plugin id a workflow definition records in `document.metadata.ferrisflow.plugin`.
 fn plugin_of(definition_json: &str) -> Option<String> {
     let definition: Value = serde_json::from_str(definition_json).ok()?;
@@ -81,6 +137,33 @@ mod tests {
     fn the_database_section_still_counts_when_a_manifest_uses_it() {
         let manifest = json!({ "database": { "contentTypes": [{ "uid": "a" }, { "uid": "b" }] } });
         assert_eq!(database_schemas(&manifest).len(), 2);
+    }
+
+    #[test]
+    fn a_package_previews_what_it_adds() {
+        let package = json!({
+            "manifest": {
+                "plugin": { "id": "example.novels", "name": "Novels", "version": "1.2.0" },
+                "workflows": [{}, {}],
+                "resources": [
+                    { "type": "content-type", "definition": { "uid": "novels" } },
+                    { "type": "workflow", "definition": {} }
+                ],
+                "pages": [{}],
+                "menuItems": [{}]
+            }
+        });
+        let preview = package_preview(&package).expect("a plugin");
+        assert_eq!((preview.name.as_str(), preview.version.as_str()), ("Novels", "1.2.0"));
+        assert_eq!((preview.workflows, preview.tables, preview.pages, preview.menu_items), (3, 1, 1, 1));
+        assert_eq!(preview.summary().as_deref(), Some("3 workflows · 1 table · 1 page · 1 menu item"));
+    }
+
+    #[test]
+    fn a_bare_manifest_previews_and_a_non_plugin_does_not() {
+        assert_eq!(package_preview(&json!({ "name": "Tiny", "version": "1" })).unwrap().summary(), None);
+        assert!(package_preview(&json!({ "views": [] })).is_none());
+        assert!(package_preview(&json!([1, 2])).is_none());
     }
 
     #[test]

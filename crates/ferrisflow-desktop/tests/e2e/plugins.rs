@@ -3,13 +3,20 @@ use gpui_kit::{Role, TestAppContext};
 
 const NOTES: &str = r#"{"plugin":{"id":"acme.notes","name":"Notes","version":"1.0.0"}}"#;
 
-/// Open the Plugins screen and import `Notes`, whose row is the last "Open".
+/// Confirm the install that follows "Import". A finished install opens the plugin's own screen.
+pub fn confirm_install(ui: &mut Ui) {
+    ui.wait_for_label("Install");
+    ui.click_role(Role::Button, "Install");
+    ui.wait_for_label("Export");
+}
+
+/// Open the Plugins screen and import `Notes`, ending on its own screen.
 fn import_notes(ui: &mut Ui) {
     ui.go("Plugins");
     ui.click("Import plugin…");
     ui.fill("Plugin package JSON", NOTES);
     ui.click("Import");
-    ui.wait_for_label("Remove Notes");
+    confirm_install(ui);
 }
 
 #[gpui_kit::test]
@@ -24,8 +31,38 @@ async fn a_pasted_package_installs_and_garbage_keeps_the_dialog_open(cx: &mut Te
     ui.press("secondary-a");
     ui.type_text(NOTES);
     ui.click("Import");
-    ui.wait_for_label("Remove Notes");
+    confirm_install(&mut ui);
     ui.wait_until_gone("Plugin package JSON");
+}
+
+#[gpui_kit::test]
+async fn the_import_says_what_a_plugin_adds_before_installing_and_cancel_installs_nothing(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    ui.go("Plugins");
+    ui.click("Import plugin…");
+    ui.fill(
+        "Plugin package JSON",
+        r#"{"plugin":{"id":"acme.two","name":"Two views","version":"2.0.0"},"views":[{"id":"a","name":"A","type":"datatable"},{"id":"b","name":"B","type":"datatable"}]}"#,
+    );
+    ui.click("Import");
+    ui.wait_for_label("Install");
+    assert!(ui.shows_text("It adds 2 views."), "the preview should count what the package adds: {:?}", ui.labels());
+    ui.click_role(Role::Button, "Cancel");
+    ui.wait_until_gone("Install");
+    assert!(!ui.has("Remove Two views"), "cancelling must not install the plugin");
+}
+
+#[gpui_kit::test]
+async fn a_package_that_is_not_a_plugin_is_refused_before_installing(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    ui.go("Plugins");
+    ui.click("Import plugin…");
+    ui.fill("Plugin package JSON", r#"{"views":[]}"#);
+    ui.click("Import");
+    ui.wait_until_gone("Plugin package JSON");
+    ui.settle();
+    assert!(!ui.has("Install"), "nothing should be offered for install: {:?}", ui.labels());
+    assert!(ui.has("Import plugin…"), "the user stays on the Plugins screen");
 }
 
 #[gpui_kit::test]
@@ -48,8 +85,7 @@ async fn the_plugin_screen_counts_the_content_types_a_plugin_brings(cx: &mut Tes
     ui.click("Import plugin…");
     ui.fill("Plugin package JSON", SCHEMA_PLUGIN);
     ui.click("Import");
-    ui.wait_for_label("Remove Schema plugin");
-    ui.click("Open");
+    confirm_install(&mut ui);
     ui.wait_for_text("Database schemas: 1");
     assert!(ui.shows_text("Workflows: 0"), "a plugin without workflows should count none");
 }
@@ -58,8 +94,6 @@ async fn the_plugin_screen_counts_the_content_types_a_plugin_brings(cx: &mut Tes
 async fn a_plugin_can_be_disabled_updated_and_deleted(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx).await;
     import_notes(&mut ui);
-    ui.click("Open");
-    ui.wait_for_label("Export");
 
     // Disable and enable.
     ui.click("Disable");
@@ -133,7 +167,7 @@ async fn a_workflow_list_view_lists_only_the_workflows_it_names(cx: &mut TestApp
         r#"{"plugin":{"id":"acme.wf","name":"Workflow list plugin","version":"1.0.0"},"menuItems":[{"label":"Acme workflows","path":"/plugins/acme.wf/views/wf"}],"views":[{"id":"wf","name":"Acme workflows","type":"workflow-list","config":{"workflowNames":["daily-report"]}}]}"#,
     );
     ui.click("Import");
-    ui.wait_for_label("Remove Workflow list plugin");
+    confirm_install(&mut ui);
     // Plugin pages are listed under "Your pages" on the Pages screen.
     ui.go("Pages");
     ui.wait_for_label("Acme workflows");

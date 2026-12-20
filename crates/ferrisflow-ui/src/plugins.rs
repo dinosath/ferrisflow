@@ -2,8 +2,10 @@
 
 use crate::nav::{Navigate, Route};
 use crate::parts;
+use ferrisflow_client::plugin_contents::package_preview;
 use ferrisflow_client::{Backend, Plugin, Remote};
 use gpui_kit::assets::IconName;
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -47,6 +49,7 @@ pub struct Plugins {
 }
 
 /// Where an imported plugin comes from: an HTTPS URL that serves a bundle, or a pasted package.
+#[derive(Clone)]
 enum PluginSource {
     Url(String),
     Package(Value),
@@ -159,10 +162,60 @@ impl Plugins {
                             }
                         }
                     };
-                    plugins.update(cx, |this, cx| this.import(source, window, cx));
+                    plugins.update(cx, |this, cx| this.preview(source, window, cx));
                     true
                 })
         });
+    }
+
+    /// Reads what the package adds and asks before installing it, so nothing lands unseen.
+    fn preview(&mut self, source: PluginSource, window: &mut Window, cx: &mut Context<Self>) {
+        let backend = self.backend.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let package = match &source {
+                PluginSource::Package(package) => Ok(package.clone()),
+                PluginSource::Url(url) => match backend.fetch_workflow_url(url).await {
+                    Ok(text) => serde_json::from_str::<Value>(&text)
+                        .map_err(|_| "The address didn’t serve a JSON plugin package.".to_owned()),
+                    Err(error) => Err(error.message().to_owned()),
+                },
+            };
+            this.update_in(cx, |_, window, cx| {
+                let preview = package.as_ref().ok().and_then(package_preview);
+                let Some(preview) = preview else {
+                    let reason = package.err().unwrap_or_else(|| "The package has no plugin name or id.".to_owned());
+                    window.push_notification((NotificationType::Error, format!("Couldn’t import. {reason}")), cx);
+                    return;
+                };
+                let view = cx.entity();
+                let title = format!("Install “{}”{}?", preview.name, if preview.version.is_empty() {
+                    String::new()
+                } else {
+                    format!(" v{}", preview.version)
+                });
+                let description = match preview.summary() {
+                    Some(summary) => format!("It adds {summary}."),
+                    None => "It adds no workflows, tables or pages of its own.".to_owned(),
+                };
+                window.open_alert_dialog(cx, move |alert, _, _| {
+                    let (view, source) = (view.clone(), source.clone());
+                    alert
+                        .title(title.clone())
+                        // Recorded so the end-to-end tests can read what the install would add.
+                        .description(div().child(description.clone()).test_text(description.clone()))
+                        .confirm()
+                        .ok_text("Install")
+                        .show_cancel(true)
+                        .on_ok(move |_, window, cx| {
+                            let source = source.clone();
+                            view.update(cx, |this, cx| this.import(source, window, cx));
+                            true
+                        })
+                });
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn import(&mut self, source: PluginSource, window: &mut Window, cx: &mut Context<Self>) {
@@ -174,8 +227,10 @@ impl Plugins {
             };
             this.update_in(cx, |this, window, cx| match installed {
                 Ok(plugin) => {
-                    window.push_notification((NotificationType::Success, format!("Imported {}.", plugin.name)), cx);
+                    window.push_notification((NotificationType::Success, format!("Installed {}.", plugin.name)), cx);
                     this.reload(cx);
+                    // The plugin's own screen lists everything it added, with links.
+                    cx.emit(Navigate(Route::PluginDetail(plugin.uid.clone())));
                 }
                 Err(error) => window.push_notification(
                     (NotificationType::Error, format!("Couldn’t import. {}", error.message())),
