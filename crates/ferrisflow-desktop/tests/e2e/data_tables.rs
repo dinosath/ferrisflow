@@ -158,3 +158,19 @@ async fn the_system_tables_stay_in_a_group_until_asked_for(cx: &mut TestAppConte
     ui.click(&close);
     assert!(!ui.shows_text("Users"));
 }
+
+#[gpui_kit::test]
+async fn a_record_opens_in_full_beside_the_table_and_closes(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    ui.go("Data");
+    ui.wait_for_label("Show record 1");
+    assert!(!ui.has("Close record"), "no record is open until one is picked");
+    ui.click("Show record 1");
+    ui.wait_for_label("Close record");
+    assert!(
+        ui.with(|window, _| gpui_kit::base::test_support::texts(window).iter().any(|shown| shown.visible() && shown.text().starts_with("id: "))),
+        "the inspector should list the record's fields in full"
+    );
+    ui.click("Close record");
+    ui.wait_until_gone("Close record");
+}

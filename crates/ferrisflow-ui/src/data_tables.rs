@@ -59,6 +59,8 @@ pub struct DataTables {
     tables: Remote<DatabaseTables>,
     selected: Option<String>,
     records: Remote<TableRecords>,
+    /// The row shown in the inspector, as an index among the rows that match the search.
+    record: Option<usize>,
     search: Entity<InputState>,
     /// Tables that enabled plugins add. They open as their own screen.
     plugin_tables: Vec<PluginTable>,
@@ -110,6 +112,7 @@ impl DataTables {
             tables: Remote::default(),
             selected: None,
             records: Remote::default(),
+            record: None,
             search,
             plugin_tables: Vec::new(),
             saved: Vec::new(),
@@ -270,6 +273,7 @@ impl DataTables {
 
     fn select(&mut self, table: String, cx: &mut Context<Self>) {
         self.selected = Some(table.clone());
+        self.record = None;
         let revision = self.records.begin();
         let backend = self.backend.clone();
         self._records_task = Some(cx.spawn(async move |this, cx| {
@@ -531,8 +535,11 @@ impl DataTables {
                 )
                 .into_any_element();
         }
-        v_flex()
+        let inspected = self.record.and_then(|index| matching.get(index).copied());
+        let list = v_flex()
             .gap_3()
+            .flex_1()
+            .min_w_0()
             .child(div().text_sm().text_color(muted).child(summary))
             .child(if matching.is_empty() {
                 Empty::new()
@@ -544,18 +551,68 @@ impl DataTables {
                     .into_any_element()
             } else {
                 Table::new()
-                    .child(TableHeader::new().child(TableRow::new().children(
+                    .child(TableHeader::new().child(TableRow::new().child(TableHead::new().flex_none().w_10()).children(
                         records.columns.iter().map(|column| TableHead::new().child(column.clone())),
                     )))
                     .child(TableBody::new().children(matching.iter().take(ROW_LIMIT).enumerate().map(
                         |(index, row)| {
-                            TableRow::new().id(("record", index)).children(records.columns.iter().map(|column| {
-                                TableCell::new().overflow_hidden().child(one_line(&cell_text(&row[column.as_str()])))
-                            }))
+                            TableRow::new()
+                                .id(("record", index))
+                                .child(TableCell::new().flex_none().w_10().child(
+                                    Button::new(("show-record", index))
+                                        .ghost()
+                                        .icon(IconName::Eye)
+                                        .tooltip(format!("Show record {}", index + 1))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.record = Some(index);
+                                            cx.notify();
+                                        })),
+                                ))
+                                .children(records.columns.iter().map(|column| {
+                                    TableCell::new().overflow_hidden().child(one_line(&cell_text(&row[column.as_str()])))
+                                }))
                         },
                     )))
                     .into_any_element()
-            })
+            });
+        h_flex()
+            .gap_6()
+            .items_start()
+            .child(list)
+            .when_some(inspected, |row, record| row.child(self.record_inspector(&records.columns, record, cx)))
+            .into_any_element()
+    }
+
+    /// Every field of one record in full, since the table shows each cell on one line.
+    fn record_inspector(&self, columns: &[String], row: &Value, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let muted = cx.theme().muted_foreground;
+        v_flex()
+            .id("record-inspector")
+            .w(gpui_kit::px(380.))
+            .flex_shrink_0()
+            .gap_3()
+            .child(
+                h_flex()
+                    .justify_between()
+                    .child(div().font_weight(gpui_kit::FontWeight::SEMIBOLD).child("Record"))
+                    .child(
+                        Button::new("close-record")
+                            .ghost()
+                            .icon(IconName::X)
+                            .tooltip("Close record")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.record = None;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .children(columns.iter().map(|column| {
+                let text = cell_text(&row[column.as_str()]);
+                v_flex()
+                    .gap_1()
+                    .child(div().text_sm().text_color(muted).child(column.clone()))
+                    .child(div().child(text.clone()).test_text(format!("{column}: {text}")))
+            }))
             .into_any_element()
     }
 }
