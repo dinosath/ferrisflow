@@ -1,7 +1,7 @@
 //! Installed plugins: see what each one provides, turn it on or off, remove it.
 
 use crate::nav::{Navigate, Route};
-use crate::parts;
+use crate::{parts, theme};
 use ferrisflow_client::plugin_contents::package_preview;
 use ferrisflow_client::{Backend, Plugin, Remote};
 use gpui_kit::assets::IconName;
@@ -67,6 +67,7 @@ fn provides(plugin: &Plugin) -> String {
     let parts: Vec<String> = [
         (count(manifest, "views"), "view"),
         (count(manifest, "pages"), "page"),
+        (count(manifest, "themes"), "theme"),
         (menu, "menu item"),
     ]
     .into_iter()
@@ -112,6 +113,8 @@ impl Plugins {
                     window.push_notification((NotificationType::Error, error.message().to_owned()), cx);
                 }
                 this.reload(cx);
+                // A plugin may bring designs, so the list of designs follows the plugins.
+                theme::reload_catalogue(this.backend.clone(), cx);
             })
             .ok();
         })
@@ -229,6 +232,8 @@ impl Plugins {
                 Ok(plugin) => {
                     window.push_notification((NotificationType::Success, format!("Installed {}.", plugin.name)), cx);
                     this.reload(cx);
+                    // A plugin may bring designs, so the list of designs follows the plugins.
+                    theme::reload_catalogue(this.backend.clone(), cx);
                     // The plugin's own screen lists everything it added, with links.
                     cx.emit(Navigate(Route::PluginDetail(plugin.uid.clone())));
                 }
@@ -270,6 +275,8 @@ impl Plugins {
                     window.push_notification((NotificationType::Error, error.message().to_owned()), cx);
                 }
                 this.reload(cx);
+                // A plugin may bring designs, so the list of designs follows the plugins.
+                theme::reload_catalogue(this.backend.clone(), cx);
             })
             .ok();
         })

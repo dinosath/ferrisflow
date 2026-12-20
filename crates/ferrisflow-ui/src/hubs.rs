@@ -8,7 +8,7 @@ use crate::{
     settings::ai_providers::AiProviders,
     theme,
 };
-use ferrisflow_client::design::{self, DESIGN_PREFERENCE, Design};
+use ferrisflow_client::design::{Catalogue, DESIGN_PREFERENCE, Design};
 use ferrisflow_client::theme_palette::{THEME_PREFERENCE, ThemeChoice};
 use ferrisflow_client::{Backend, Principal};
 use gpui_kit::base::TestTextExt as _;
@@ -22,6 +22,7 @@ use gpui_kit::{
     Render, SharedString, Styled as _, Task, Window, div,
 };
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// The workspaces the General tab can switch between. Only the label changes for now.
 pub const TENANTS: [(&str, &str); 3] =
@@ -182,7 +183,8 @@ impl Render for General {
 pub struct Appearance {
     backend: Rc<dyn Backend>,
     choice: ThemeChoice,
-    design: &'static Design,
+    design: Arc<Design>,
+    catalogue: Catalogue,
     _load: Option<Task<()>>,
 }
 
@@ -191,20 +193,23 @@ impl Appearance {
         let for_load = backend.clone();
         let load = cx.spawn(async move |this, cx| {
             let choice = theme::load(for_load.clone()).await;
-            let chosen = theme::load_design(for_load).await;
+            let (catalogue, stored) = theme::load_catalogue(for_load).await;
             this.update(cx, |this, cx| {
                 this.choice = choice;
-                this.design = chosen;
+                // Plugins may have been installed, turned off or removed since the app started.
+                theme::install_catalogue(catalogue.clone(), stored.as_deref(), cx);
+                this.design = theme::design(cx);
+                this.catalogue = catalogue;
                 cx.notify();
             })
             .ok();
         });
-        Self { backend, choice: ThemeChoice::System, design: theme::design(cx), _load: Some(load) }
+        Self { backend, choice: ThemeChoice::System, design: theme::design(cx), catalogue: theme::catalogue(cx), _load: Some(load) }
     }
 
-    fn choose_design(&mut self, chosen: &'static Design, cx: &mut Context<Self>) {
-        self.design = chosen;
-        theme::set_design(chosen, cx);
+    fn choose_design(&mut self, chosen: Arc<Design>, cx: &mut Context<Self>) {
+        self.design = chosen.clone();
+        theme::set_design(chosen.clone(), cx);
         theme::apply(self.choice, cx);
         let backend = self.backend.clone();
         let id = chosen.id.clone();
@@ -241,13 +246,23 @@ impl Render for Appearance {
         // Recorded for the end-to-end tests, which read the chosen theme as text.
         let recorded = format!("Theme: {}", current.label());
         let mut designs = v_flex().gap_2();
-        for chosen in design::all() {
+        for chosen in &self.catalogue.designs {
             let open = chosen.id == self.design.id;
+            let tip = match &chosen.plugin {
+                Some(plugin) => format!("From the plugin {plugin}. {}", chosen.summary),
+                None => chosen.summary.clone(),
+            };
+            let target = chosen.clone();
             let button = Button::new(SharedString::from(format!("design-{}", chosen.id)))
                 .label(chosen.name.clone())
-                .tooltip(chosen.summary.clone())
-                .on_click(cx.listener(move |this, _, _, cx| this.choose_design(chosen, cx)));
+                .tooltip(tip)
+                .on_click(cx.listener(move |this, _, _, cx| this.choose_design(target.clone(), cx)));
             designs = designs.child(if open { button.primary() } else { button.outline() });
+        }
+        let mut problems = v_flex().gap_1();
+        for problem in &self.catalogue.problems {
+            let line = format!("Left out: {problem}");
+            problems = problems.child(div().text_sm().text_color(cx.theme().danger).child(line.clone()).test_text(line));
         }
         let recorded_design = format!("Design: {}", self.design.name);
         v_flex()
@@ -260,6 +275,7 @@ impl Render for Appearance {
             .child(div().font_weight(gpui_kit::FontWeight::SEMIBOLD).child("Design"))
             .child(div().text_sm().text_color(muted).child("The same screens in a different look. Each design has a light and a dark mode."))
             .child(designs)
+            .child(problems)
             .child(div().text_sm().child(recorded_design.clone()).test_text(recorded_design))
     }
 }

@@ -46,6 +46,7 @@ pub struct PackagePreview {
     pub pages: usize,
     pub views: usize,
     pub menu_items: usize,
+    pub themes: usize,
 }
 
 impl PackagePreview {
@@ -57,6 +58,7 @@ impl PackagePreview {
             (self.pages, "page"),
             (self.views, "view"),
             (self.menu_items, "menu item"),
+            (self.themes, "theme"),
         ]
         .into_iter()
         .filter(|(number, _)| *number > 0)
@@ -89,6 +91,7 @@ pub fn package_preview(package: &Value) -> Option<PackagePreview> {
         pages: list("pages"),
         views: list("views"),
         menu_items: list("menuItems") + list("menu_items"),
+        themes: list("themes"),
     })
 }
 
@@ -150,13 +153,15 @@ mod tests {
                     { "type": "workflow", "definition": {} }
                 ],
                 "pages": [{}],
+                "themes": [{}, {}],
                 "menuItems": [{}]
             }
         });
         let preview = package_preview(&package).expect("a plugin");
         assert_eq!((preview.name.as_str(), preview.version.as_str()), ("Novels", "1.2.0"));
         assert_eq!((preview.workflows, preview.tables, preview.pages, preview.menu_items), (3, 1, 1, 1));
-        assert_eq!(preview.summary().as_deref(), Some("3 workflows · 1 table · 1 page · 1 menu item"));
+        assert_eq!(preview.themes, 2);
+        assert_eq!(preview.summary().as_deref(), Some("3 workflows · 1 table · 1 page · 1 menu item · 2 themes"));
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 use crate::{
     nav::{Navigate, Route},
-    parts,
+    parts, theme,
 };
 use ferrisflow_client::{Backend, ListQuery, Plugin, Remote, plugin_contents, transfer};
 use gpui_kit::assets::IconName;
@@ -29,10 +29,11 @@ use serde_json::{Value, json};
 use std::rc::Rc;
 
 /// The parts of a manifest that the screen counts and lists, with their labels.
-const KINDS: [(&str, &str); 5] = [
+const KINDS: [(&str, &str); 6] = [
     ("Database schemas", "databases"),
     ("Workflows", "workflows"),
     ("Pages", "pages"),
+    ("Themes", "themes"),
     ("Menu items", "menuItems"),
     ("Views", "views"),
 ];
@@ -97,7 +98,10 @@ impl PluginDetail {
             this.update_in(cx, |this, window, cx| {
                 this.busy = false;
                 match result {
-                    Ok(_) => this.load(window, cx),
+                    Ok(_) => {
+                        theme::reload_catalogue(this.backend.clone(), cx);
+                        this.load(window, cx)
+                    }
                     Err(error) => window.push_notification(
                         (NotificationType::Error, format!("Couldn’t update. {}", error.message())),
                         cx,
@@ -178,6 +182,7 @@ impl PluginDetail {
                 this.busy = false;
                 match result {
                     Ok(plugin) => {
+                        theme::reload_catalogue(this.backend.clone(), cx);
                         window.push_notification((NotificationType::Success, format!("Updated to v{}.", plugin.version)), cx);
                         this.load(window, cx);
                     }
@@ -227,7 +232,10 @@ impl PluginDetail {
             this.update_in(cx, |this, window, cx| {
                 this.busy = false;
                 match result {
-                    Ok(()) => cx.emit(Navigate(Route::Plugins)),
+                    Ok(()) => {
+                        theme::reload_catalogue(this.backend.clone(), cx);
+                        cx.emit(Navigate(Route::Plugins))
+                    }
                     Err(error) => window.push_notification(
                         (NotificationType::Error, format!("Couldn’t remove. {}", error.message())),
                         cx,

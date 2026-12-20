@@ -5,12 +5,13 @@
 //! shadow. Data surfaces use the more opaque glass, which the palette's contrast tests cover.
 
 use ferrisflow_client::Backend;
-use ferrisflow_client::design::{self, DESIGN_PREFERENCE, DEFAULT_DESIGN, Design};
+use ferrisflow_client::design::{Catalogue, DESIGN_PREFERENCE, Design};
 use ferrisflow_client::theme_palette::{Palette, Rgba, THEME_PREFERENCE, ThemeChoice};
 use gpui_kit::component::{Theme, ThemeColor, ThemeMode};
 use gpui_kit::{App, Background, Global, Hsla, linear_color_stop, linear_gradient, px};
 use std::borrow::Cow;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// The UI face. Bundled in the binary, so it does not depend on the operating system.
 pub const UI_FONT: &str = "Bricolage Grotesque";
@@ -26,24 +27,74 @@ pub fn bundled_fonts() -> Vec<Cow<'static, [u8]>> {
 }
 
 /// The design in use. Every colour, corner and rail comes from it, so changing it restyles the whole app.
-struct ActiveDesign(&'static Design);
+struct ActiveDesign(Arc<Design>);
 
 impl Global for ActiveDesign {}
 
+/// The designs on offer: the bundled ones and those of the enabled plugins.
+struct Designs(Catalogue);
+
+impl Global for Designs {}
+
+/// Light, dark or system, as last applied.
+pub struct Chosen(pub ThemeChoice);
+
+impl Global for Chosen {}
+
 /// The design in use.
-pub fn design(cx: &App) -> &'static Design {
-    cx.try_global::<ActiveDesign>().map(|active| active.0).unwrap_or_else(|| {
-        design::find(DEFAULT_DESIGN).expect("the default design is bundled")
-    })
+pub fn design(cx: &App) -> Arc<Design> {
+    match cx.try_global::<ActiveDesign>() {
+        Some(active) => active.0.clone(),
+        None => Catalogue::bundled().resolve(None),
+    }
+}
+
+/// The designs on offer, and what was wrong with the ones left out.
+pub fn catalogue(cx: &App) -> Catalogue {
+    cx.try_global::<Designs>().map(|designs| designs.0.clone()).unwrap_or_default()
 }
 
 /// Switches the design. Call [`apply`] after it to put its colours on the theme.
-pub fn set_design(chosen: &'static Design, cx: &mut App) {
+pub fn set_design(chosen: Arc<Design>, cx: &mut App) {
     cx.set_global(ActiveDesign(chosen));
+}
+
+/// The light, dark or system choice in force.
+pub fn choice(cx: &App) -> ThemeChoice {
+    cx.try_global::<Chosen>().map_or(ThemeChoice::System, |chosen| chosen.0)
+}
+
+/// Takes a new catalogue and the stored design id: the stored design is used if the catalogue still has
+/// it, otherwise the default is, and either way the colours are applied. The stored id is left as it is,
+/// so a design that comes back with its plugin is picked up again.
+pub fn install_catalogue(catalogue: Catalogue, stored: Option<&str>, cx: &mut App) {
+    let chosen = catalogue.resolve(stored);
+    cx.set_global(Designs(catalogue));
+    set_design(chosen, cx);
+    apply(choice(cx), cx);
+}
+
+/// Reads the plugins and the stored design, then installs them. Call after anything that can change
+/// which plugins are enabled.
+pub fn reload_catalogue(backend: Rc<dyn Backend>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let (catalogue, stored) = load_catalogue(backend).await;
+        cx.update(|cx| install_catalogue(catalogue, stored.as_deref(), cx));
+    })
+    .detach();
+}
+
+/// The catalogue of the enabled plugins' designs and the stored design id. An unreachable backend
+/// gives the bundled designs.
+pub async fn load_catalogue(backend: Rc<dyn Backend>) -> (Catalogue, Option<String>) {
+    let plugins = backend.plugins().await.unwrap_or_default();
+    let stored = backend.preference(DESIGN_PREFERENCE).await.ok().flatten();
+    (Catalogue::with_plugins(&plugins), stored)
 }
 
 /// Applies a choice of light, dark or system to the app. Call again whenever the choice or the design changes.
 pub fn apply(choice: ThemeChoice, cx: &mut App) {
+    cx.set_global(Chosen(choice));
     match choice {
         ThemeChoice::System => Theme::sync_system_appearance(None, cx),
         ThemeChoice::Light => Theme::change(ThemeMode::Light, None, cx),
@@ -69,15 +120,9 @@ pub async fn load(backend: Rc<dyn Backend>) -> ThemeChoice {
     ThemeChoice::from_preference(stored.as_deref())
 }
 
-/// Reads the stored design. An unreachable backend keeps the default.
-pub async fn load_design(backend: Rc<dyn Backend>) -> &'static Design {
-    let stored = backend.preference(DESIGN_PREFERENCE).await.ok().flatten();
-    design::from_preference(stored.as_deref())
-}
-
 /// The palette for the design and mode the app is in.
-pub fn current(cx: &App) -> &'static Palette {
-    design(cx).palette(Theme::global(cx).mode.is_dark())
+pub fn current(cx: &App) -> Palette {
+    design(cx).palette(Theme::global(cx).mode.is_dark()).clone()
 }
 
 /// What the side rail is painted with: its background, its text, and the highlight behind the open item.
@@ -160,14 +205,14 @@ mod tests {
 
     #[test]
     fn the_light_and_dark_palettes_are_chosen_by_mode() {
-        let chosen = design::find("sea-glass").unwrap();
+        let chosen = Catalogue::bundled().find("sea-glass").unwrap();
         assert_eq!(chosen.palette(false), &chosen.light);
         assert_eq!(chosen.palette(true), &chosen.dark);
     }
 
     #[test]
     fn the_surface_is_opaque_in_every_design_so_text_on_it_is_readable() {
-        for chosen in design::all() {
+        for chosen in ferrisflow_client::design::all() {
             for dark in [false, true] {
                 let mut colors = ThemeColor::default();
                 tint(chosen.palette(dark), &mut colors);

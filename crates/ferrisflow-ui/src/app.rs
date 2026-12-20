@@ -62,10 +62,10 @@ impl FerrisflowApp {
         let for_theme = backend.clone();
         cx.spawn_in(window, async move |this, cx| {
             let choice = theme::load(for_theme.clone()).await;
-            let chosen = theme::load_design(for_theme).await;
+            let (catalogue, stored) = theme::load_catalogue(for_theme).await;
             this.update(cx, |_, cx| {
-                theme::set_design(chosen, cx);
-                theme::apply(choice, cx);
+                cx.set_global(theme::Chosen(choice));
+                theme::install_catalogue(catalogue, stored.as_deref(), cx);
             })
             .ok();
         })
