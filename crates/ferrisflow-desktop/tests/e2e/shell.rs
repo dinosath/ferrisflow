@@ -47,3 +47,15 @@ async fn credentials_and_variables_keep_their_content_after_a_redraw(cx: &mut Te
     ui.with(|window, _| window.refresh());
     ui.wait_for_text("No variables defined");
 }
+
+#[gpui_kit::test]
+async fn the_command_palette_opens_from_the_keyboard_and_goes_where_asked(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    // The same keystroke the app binds: Cmd+K on macOS, Ctrl+K elsewhere.
+    ui.press(if cfg!(target_os = "macos") { "cmd-k" } else { "ctrl-k" });
+    ui.wait_for_label("Command palette");
+    ui.type_text("Plugins");
+    ui.press("enter");
+    ui.wait_for_label("Import plugin…");
+    assert!(!ui.has("Command palette"), "choosing an entry closes the palette");
+}

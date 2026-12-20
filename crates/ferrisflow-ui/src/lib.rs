@@ -12,6 +12,7 @@ mod hubs;
 mod images;
 mod nav;
 mod overview;
+mod palette;
 mod page_editor;
 mod pages;
 mod plugins;
@@ -40,6 +41,7 @@ pub fn init(cx: &mut App) {
     cx.text_system().add_fonts(theme::bundled_fonts()).expect("the bundled fonts are valid");
     // Until the stored choice is read, the theme follows the system.
     theme::apply(ferrisflow_client::theme_palette::ThemeChoice::System, cx);
+    palette::bind_keys(cx);
 }
 
 /// Open the main window showing the whole app, backed by `backend`.

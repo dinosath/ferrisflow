@@ -6,6 +6,7 @@ use crate::{
     hubs::{KeysPage, SettingsPage},
     nav::{BOTTOM_TABS, Destination, Layout, Navigate, Route, SettingsTab},
     overview::Overview,
+    palette::{OpenPalette, Palette},
     page_editor::PageEditor,
     pages::Pages,
     parts,
@@ -23,9 +24,10 @@ use crate::{
 use ferrisflow_client::{Backend, BackendKind, Principal};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestTextExt as _;
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyView, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render, SharedString,
+    AnyView, AppContext as _, Context, Entity, EventEmitter, FocusHandle, IntoElement, ParentElement as _, Render, SharedString,
     InteractiveElement as _, Role, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window, div, px,
     component::{
         ActiveTheme as _, Icon, Sizable as _,
@@ -144,6 +146,9 @@ struct Workspace {
     page: AnyView,
     /// Listens to the current page; replaced with the page.
     _page_subscription: Option<Subscription>,
+    _palette_subscription: Option<Subscription>,
+    /// Keeps keystrokes such as the palette's reaching the shell when no page has focus.
+    focus: FocusHandle,
 }
 
 impl EventEmitter<SignedOut> for Workspace {}
@@ -151,7 +156,17 @@ impl EventEmitter<SignedOut> for Workspace {}
 impl Workspace {
     fn new(backend: Rc<dyn Backend>, principal: Principal, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let placeholder = cx.new(|_| Blank).into();
-        let mut this = Self { backend, principal, route: Route::Overview, page: placeholder, _page_subscription: None };
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        let mut this = Self {
+            backend,
+            principal,
+            route: Route::Overview,
+            page: placeholder,
+            _page_subscription: None,
+            _palette_subscription: None,
+            focus,
+        };
         // The app opens on the overview, like the web app always has.
         this.go(Route::Overview, window, cx);
         this
@@ -364,9 +379,24 @@ impl Workspace {
     }
 }
 
+impl Workspace {
+    /// Opens the command palette in a dialog. Choosing an entry goes to its route.
+    fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let backend = self.backend.clone();
+        let palette = cx.new(|cx| Palette::new(backend, window, cx));
+        self._palette_subscription = Some(cx.subscribe_in(&palette, window, |this, _, event: &Navigate, window, cx| {
+            this.go(event.0.clone(), window, cx);
+        }));
+        let view = palette.clone();
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog.title("Command palette").w(px(576.)).child(view.clone()).footer(div())
+        });
+    }
+}
+
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        match Layout::for_width(f32::from(window.viewport_size().width)) {
+        let shell = match Layout::for_width(f32::from(window.viewport_size().width)) {
             Layout::Rail => h_flex()
                 .size_full()
                 .child(self.render_rail(cx))
@@ -377,7 +407,12 @@ impl Render for Workspace {
                 .child(div().flex_1().min_h_0().child(self.page.clone()))
                 .child(self.render_tab_bar(cx))
                 .into_any_element(),
-        }
+        };
+        div()
+            .size_full()
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &OpenPalette, window, cx| this.open_palette(window, cx)))
+            .child(shell)
     }
 }
 
