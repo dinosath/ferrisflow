@@ -48,7 +48,7 @@ COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/app/target,sharing=locked \
-    CARGO_TARGET_DIR=/app/target trunk build --release --dist /app/out crates/ferrisflow-web/index.html
+    CARGO_TARGET_DIR=/app/target trunk build --dist /app/out crates/ferrisflow-web/index.html --release
 
 FROM docker.io/nginxinc/nginx-unprivileged:stable-alpine-slim AS frontend
 COPY docker/frontend.conf.template /etc/nginx/templates/default.conf.template

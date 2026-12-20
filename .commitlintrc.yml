@@ -1,0 +1,6 @@
+# The Conventional Commits rules, without the sentence-case rule: subjects often start with a proper noun
+# (Linux, GPUI, OIDC), and the local convco hook does not enforce it either.
+extends:
+  - "@commitlint/config-conventional"
+rules:
+  subject-case: [0]

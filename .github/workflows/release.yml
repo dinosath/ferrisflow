@@ -136,7 +136,7 @@ jobs:
         with:
           "tool": "trunk"
       - name: "Build the web app"
-        run: "trunk build --release crates/ferrisflow-web/index.html"
+        run: "trunk build crates/ferrisflow-web/index.html --release"
       - uses: swatinem/rust-cache@v2
         with:
           key: ${{ join(matrix.targets, '-') }}
