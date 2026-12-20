@@ -32,7 +32,7 @@ On Fedora, Universal Blue, and other rpm-ostree systems:
 ```sh
 sudo rpm-ostree install gcc gcc-c++ pkg-config fontconfig-devel freetype-devel \
   libxkbcommon-devel libxkbcommon-x11-devel wayland-devel libxkbcommon-x11 \
-  libxcb-devel alsa-lib-devel vulkan-loader-devel
+  libxcb-devel alsa-lib-devel vulkan-loader-devel libstdc++-devel
 systemctl reboot
 ```
 
