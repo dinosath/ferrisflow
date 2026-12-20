@@ -9,6 +9,7 @@ pub mod format;
 pub mod meta;
 pub mod ows_canvas;
 pub mod page_document;
+pub mod page_preview;
 pub mod plugin_contents;
 pub mod runs;
 pub mod tables;

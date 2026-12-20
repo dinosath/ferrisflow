@@ -33,9 +33,24 @@ pub fn friendly_table_name(table: &str) -> String {
     }
 }
 
+/// The name a page or view shows for its content type: `core.page` reads as "Page", and a plugin's
+/// `local_novels_novel` reads as "Novels novel".
+pub fn source_label(source: &str) -> String {
+    let table = source.replace('.', "_");
+    let table = table.strip_prefix("core_").unwrap_or(&table);
+    friendly_table_name(table)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn content_types_read_as_words() {
+        assert_eq!(source_label("core.page"), "Page");
+        assert_eq!(source_label("local_novels_novel"), "Novels novel");
+        assert_eq!(source_label("content_entries"), "Content entries");
+    }
 
     #[test]
     fn internal_tables_are_system_and_the_rest_are_not() {

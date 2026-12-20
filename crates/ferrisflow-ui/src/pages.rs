@@ -5,8 +5,11 @@
 
 use crate::nav::{Navigate, Route};
 use crate::parts;
+use ferrisflow_client::page_preview::{PreviewShape, preview_shape};
+use ferrisflow_client::tables::source_label;
 use ferrisflow_client::{Backend, ContentView, MenuItem, Remote};
 use gpui_kit::assets::IconName;
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::{Disableable as _, WindowExt as _, button::ButtonVariants as _, notification::NotificationType};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -106,62 +109,103 @@ impl Pages {
         });
     }
 
-    fn render_row(&self, index: usize, view: &ContentView, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_card(&self, index: usize, view: &ContentView, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let is_page = view.source == PAGE_TYPE;
         let (record_id, for_delete) = (view.record_id, view.clone());
-        h_flex()
+        v_flex()
             .id(("page", index))
-            .w_full()
-            .gap_4()
-            .p_4()
-            .justify_between()
+            .min_w_0()
             .border_1()
             .border_color(cx.theme().border)
             .rounded_lg()
-            .child(
-                v_flex()
-                    .gap_1()
-                    .min_w_0()
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(div().font_weight(gpui_kit::FontWeight::SEMIBOLD).child(view.name.clone()))
-                            .when(view.is_default, |row| row.child(div().text_sm().text_color(muted).child("Default"))),
-                    )
-                    .child(div().text_sm().text_color(muted).child(format!(
-                        "{} · {}",
-                        kind_label(&view.view_type),
-                        view.source
-                    ))),
-            )
+            .overflow_hidden()
+            .child(preview(preview_shape(&view.view_type), cx))
             .child(
                 h_flex()
-                    .gap_1()
+                    .w_full()
+                    .gap_4()
+                    .p_4()
+                    .justify_between()
                     .child(
-                        Button::new(("edit-page", index))
-                            .ghost()
-                            .icon(IconName::SquarePen)
-                            .tooltip(format!("Edit {}", view.name))
-                            .disabled(record_id.is_none())
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                if let Some(record_id) = record_id {
-                                    cx.emit(Navigate(Route::PageEdit(record_id)));
-                                }
-                            })),
+                        v_flex()
+                            .gap_1()
+                            .min_w_0()
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                            .truncate()
+                                            .child(view.name.clone()),
+                                    )
+                                    .when(view.is_default, |row| {
+                                        row.child(div().text_sm().text_color(muted).child("Default"))
+                                    }),
+                            )
+                            .child({
+                                let line = format!("{} · {}", kind_label(&view.view_type), source_label(&view.source));
+                                div().text_sm().text_color(muted).child(line.clone()).test_text(line)
+                            }),
                     )
-                    .when(is_page, |actions| {
-                        actions.child(
-                            Button::new(("remove-page", index))
-                                .ghost()
-                                .icon(IconName::Trash)
-                                .tooltip(format!("Remove {}", view.name))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.confirm_delete(&for_delete, window, cx)
-                                })),
-                        )
-                    }),
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .child(
+                                Button::new(("edit-page", index))
+                                    .ghost()
+                                    .icon(IconName::SquarePen)
+                                    .tooltip(format!("Edit {}", view.name))
+                                    .disabled(record_id.is_none())
+                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                        if let Some(record_id) = record_id {
+                                            cx.emit(Navigate(Route::PageEdit(record_id)));
+                                        }
+                                    })),
+                            )
+                            .when(is_page, |actions| {
+                                actions.child(
+                                    Button::new(("remove-page", index))
+                                        .ghost()
+                                        .icon(IconName::Trash)
+                                        .tooltip(format!("Remove {}", view.name))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.confirm_delete(&for_delete, window, cx)
+                                        })),
+                                )
+                            }),
+                    ),
             )
+    }
+}
+
+/// A small outline of a page's view type, drawn from theme colours. It shows the shape of the
+/// page, not its data, so the gallery loads without reading any rows.
+fn preview(shape: PreviewShape, cx: &mut Context<Pages>) -> impl IntoElement {
+    let bar = cx.theme().border;
+    let accent = cx.theme().primary;
+    let surface = cx.theme().muted;
+    let frame = div().w_full().h_24().p_3().bg(surface);
+    match shape {
+        PreviewShape::Rows => frame.child(v_flex().gap_2().children((0..3).map(|row| {
+            div().h_2().rounded_sm().bg(if row == 0 { accent } else { bar }).w_full()
+        }))),
+        PreviewShape::Tiles => frame.child(h_flex().gap_1().flex_wrap().children((0..4).map(|_| {
+            div().size_8().rounded_sm().bg(bar)
+        }))),
+        PreviewShape::Lanes => frame.child(h_flex().gap_2().children((0..3).map(|lane| {
+            v_flex().gap_1().flex_1().children((0..2).map(move |card| {
+                let fill = if lane == 0 && card == 0 { accent } else { bar };
+                div().h_4().rounded_sm().bg(fill)
+            }))
+        }))),
+        PreviewShape::Days => frame.child(div().w_full().grid().grid_cols(7).gap_1().children((0..7).map(|_| {
+            div().h_8().rounded_sm().bg(bar)
+        }))),
+        PreviewShape::Fields => frame.child(v_flex().gap_2().children((0..3).map(|_| {
+            h_flex().gap_2().children([div().w_16().h_2().rounded_sm().bg(bar), div().flex_1().h_2().rounded_sm().bg(accent)])
+        }))),
     }
 }
 
@@ -181,11 +225,11 @@ impl Render for Pages {
                     )
                     .into_any_element()
             } else {
-                let mut rows = v_flex().gap_3();
+                let mut grid = div().w_full().grid().grid_cols(2).gap_3();
                 for (index, view) in views.iter().enumerate() {
-                    rows = rows.child(self.render_row(index, view, cx));
+                    grid = grid.child(self.render_card(index, view, cx));
                 }
-                rows.into_any_element()
+                grid.into_any_element()
             }
         } else {
             parts::load_error(

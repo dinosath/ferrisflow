@@ -27,6 +27,15 @@ async fn a_page_built_from_the_add_menu_is_saved_and_listed(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+async fn a_page_card_names_its_kind_and_its_content_type(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    create_page(&mut ui, "Team home", "Welcome");
+    // A standalone page reads as a grid of "Page" content, not as the raw `core.page` id.
+    ui.wait_for_text("Grid · Page");
+    assert!(!ui.shows_text("Grid · core.page"), "the raw content type id should not be shown");
+}
+
+#[gpui_kit::test]
 async fn a_page_needs_a_name_before_it_is_saved(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx).await;
     ui.go("Pages");
