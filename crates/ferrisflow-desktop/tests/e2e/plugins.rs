@@ -37,6 +37,23 @@ async fn an_empty_import_is_refused(cx: &mut TestAppContext) {
     assert!(ui.has("Plugin package JSON"), "an empty import must keep the dialog open");
 }
 
+/// A plugin whose only contents are one content type, declared under `resources`. Content types
+/// need the built-in content-types plugin, as the bundled novels plugin declares.
+const SCHEMA_PLUGIN: &str = r#"{"plugin":{"id":"acme.schema","name":"Schema plugin","version":"1.0.0"},"dependencies":[{"id":"ferrisflow.content-types","version":"^1.0.0"}],"resources":[{"type":"content-type","definition":{"uid":"notes","display_name":"Notes","schema":{"fields":[{"name":"title","label":"Title","type":"text","required":true}]}}}]}"#;
+
+#[gpui_kit::test]
+async fn the_plugin_screen_counts_the_content_types_a_plugin_brings(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    ui.go("Plugins");
+    ui.click("Import plugin…");
+    ui.fill("Plugin package JSON", SCHEMA_PLUGIN);
+    ui.click("Import");
+    ui.wait_for_label("Remove Schema plugin");
+    ui.click("Open");
+    ui.wait_for_text("Database schemas: 1");
+    assert!(ui.shows_text("Workflows: 0"), "a plugin without workflows should count none");
+}
+
 #[gpui_kit::test]
 async fn a_plugin_can_be_disabled_updated_and_deleted(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx).await;

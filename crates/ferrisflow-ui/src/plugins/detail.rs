@@ -4,8 +4,9 @@ use crate::{
     nav::{Navigate, Route},
     parts,
 };
-use ferrisflow_client::{Backend, Plugin, Remote, transfer};
+use ferrisflow_client::{Backend, ListQuery, Plugin, Remote, plugin_contents, transfer};
 use gpui_kit::assets::IconName;
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, ClipboardItem, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
@@ -41,6 +42,8 @@ pub struct PluginDetail {
     uid: String,
     plugin: Remote<Plugin>,
     manifest: Entity<TextareaState>,
+    /// The workflows this plugin installed, named as the screen lists them.
+    installed: Vec<Value>,
     /// A change is in flight; the actions wait for it.
     busy: bool,
 }
@@ -50,7 +53,7 @@ impl EventEmitter<Navigate> for PluginDetail {}
 impl PluginDetail {
     pub fn new(backend: Rc<dyn Backend>, uid: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let manifest = cx.new(|cx| TextareaState::new(window, cx).rows(20));
-        let mut this = Self { backend, uid, plugin: Remote::default(), manifest, busy: false };
+        let mut this = Self { backend, uid, plugin: Remote::default(), manifest, installed: Vec::new(), busy: false };
         this.load(window, cx);
         this
     }
@@ -60,10 +63,17 @@ impl PluginDetail {
         let (backend, uid) = (self.backend.clone(), self.uid.clone());
         cx.spawn_in(window, async move |this, cx| {
             let result = backend.plugin(&uid).await;
+            // The workflows a plugin installs are not in its manifest; they are found among the installed ones.
+            let workflows = backend
+                .list_workflows(&ListQuery { page_size: 500, ..ListQuery::default() })
+                .await
+                .map(|page| page.items)
+                .unwrap_or_default();
             this.update_in(cx, |this, window, cx| {
                 if let Ok(plugin) = &result {
                     let text = serde_json::to_string_pretty(&plugin.manifest).unwrap_or_default();
                     this.manifest.update(cx, |state, cx| state.set_value(text, window, cx));
+                    this.installed = plugin_contents::workflows_of(&this.uid, &workflows);
                 }
                 this.plugin.finish(revision, result);
                 cx.notify();
@@ -235,11 +245,14 @@ impl PluginDetail {
         let border = cx.theme().border;
         let radius = cx.theme().radius;
         let row = |label: &'static str, value: String| {
+            // Recorded for the end-to-end tests, which read each count as text such as "Workflows: 5".
+            let recorded = format!("{label}: {value}");
             h_flex()
                 .justify_between()
                 .gap_4()
                 .child(div().text_color(muted).child(label))
                 .child(value)
+                .test_text(recorded)
         };
         let status = match (plugin.enabled, plugin.is_builtin()) {
             (true, true) => "Enabled · built in",
@@ -251,7 +264,7 @@ impl PluginDetail {
         let mut provides = v_flex().flex_1().min_w_0().gap_2().p_4().rounded(radius).border_1().border_color(border);
         provides = provides.child(div().font_weight(gpui_kit::FontWeight::SEMIBOLD).child("Provides"));
         for (label, kind) in KINDS {
-            let items = resources(&plugin.manifest, kind);
+            let items = if kind == "workflows" { self.installed.clone() } else { resources(&plugin.manifest, kind) };
             let mut section = v_flex().gap_1().child(row(label, items.len().to_string()));
             for item in &items {
                 section = section.child(div().text_sm().text_color(muted).child(resource_label(item)));
@@ -394,12 +407,12 @@ fn package(plugin: &Plugin, manifest: Value) -> Value {
     json!({ "manifest": manifest, "files": files })
 }
 
-/// The entries a manifest declares under `kind`. Content types live under `database`.
+/// The entries a manifest declares under `kind`. Content types are found by `plugin_contents`.
 fn resources(manifest: &Value, kind: &str) -> Vec<Value> {
+    if kind == "databases" {
+        return plugin_contents::database_schemas(manifest);
+    }
     let list = match kind {
-        "databases" => manifest
-            .get("database")
-            .and_then(|database| database.get("contentTypes").or_else(|| database.get("content_types"))),
         "menuItems" => manifest.get("menuItems").or_else(|| manifest.get("menu_items")),
         _ => manifest.get(kind),
     };

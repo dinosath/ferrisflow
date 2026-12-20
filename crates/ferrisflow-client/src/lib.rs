@@ -9,6 +9,7 @@ pub mod format;
 pub mod meta;
 pub mod ows_canvas;
 pub mod page_document;
+pub mod plugin_contents;
 mod http;
 #[cfg(feature = "local")]
 mod local;
