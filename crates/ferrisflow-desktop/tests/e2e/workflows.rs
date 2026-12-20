@@ -7,7 +7,7 @@ pub(crate) fn create(ui: &mut Ui, name: &str) {
     ui.click("New workflow…");
     ui.fill("Workflow name", name);
     ui.click("Create");
-    ui.wait_for_label("Check definition");
+    ui.wait_for_label("More");
 }
 
 #[gpui_kit::test]
@@ -17,7 +17,7 @@ async fn a_workflow_needs_a_name(cx: &mut TestAppContext) {
     ui.click("New workflow…");
     ui.click("Create");
     assert!(ui.has("Workflow name"), "a blank name must keep the dialog open");
-    assert!(!ui.has("Check definition"), "no editor should open without a name");
+    assert!(!ui.has("More"), "no editor should open without a name");
 }
 
 #[gpui_kit::test]
@@ -415,4 +415,15 @@ async fn a_workflow_opens_from_its_name_and_its_tabs_show_what_it_does(cx: &mut 
     ui.wait_for_text("This workflow has not run yet.");
     ui.click("Definition");
     ui.wait_for_label("Workflow definition");
+}
+
+#[gpui_kit::test]
+async fn the_rarer_editor_actions_sit_in_more_and_run_stays_on_a_valid_definition(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    create(&mut ui, "Daily report");
+    ui.wait_for_label("More");
+    ui.click("More");
+    ui.click("Check definition");
+    ui.wait_for_text("The definition is valid.");
+    assert!(!ui.disabled("Run"), "a saved, valid definition can run");
 }

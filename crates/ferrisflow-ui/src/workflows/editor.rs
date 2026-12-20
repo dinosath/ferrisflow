@@ -12,6 +12,7 @@ use crate::parts;
 use ferrisflow_client::{Remote, format};
 use ferrisflow_client::{Backend, RunOutcome, Workflow, WorkflowDraft};
 use gpui_kit::assets::IconName;
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::{Focusable as _, InteractiveElement as _};
@@ -26,6 +27,7 @@ use gpui_kit::{
         form::{Field, Form},
         h_flex,
         input::{Escape, Input, InputEvent, InputState, Textarea, TextareaState},
+        menu::{DropdownMenu as _, PopupMenuItem},
         notification::NotificationType,
         scroll::ScrollableElement as _,
         spinner::Spinner,
@@ -365,22 +367,39 @@ impl WorkflowEditor {
         .detach();
     }
 
+    /// The toolbar: the rarer actions sit in one overflow menu, and Run says why it is off.
     fn render_toolbar(&self, dirty: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        // Run is off while there are unsaved changes, while it runs, and while the last check failed.
+        let invalid = match &self.check {
+            Some(Check::Invalid(message)) => Some(format!("Fix the definition first: {message}")),
+            _ => None,
+        };
+        let run_reason = if dirty {
+            Some("Save your changes to run them".to_owned())
+        } else if let Some(reason) = &invalid {
+            Some(reason.clone())
+        } else {
+            None
+        };
+        let view = cx.entity();
         h_flex()
             .gap_2()
             .child(
-                Button::new("workflow-settings")
+                Button::new("more-actions")
                     .outline()
-                    .icon(IconName::Settings)
-                    .label("Settings…")
-                    .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
-            )
-            .child(
-                Button::new("check-definition")
-                    .outline()
-                    .label("Check definition")
-                    .loading(self.checking)
-                    .on_click(cx.listener(|this, _, window, cx| this.check_definition(window, cx))),
+                    .icon(IconName::Ellipsis)
+                    .label("More")
+                    .dropdown_menu(move |menu, window, _| {
+                        let view = view.clone();
+                        menu.item(PopupMenuItem::new("Check definition").on_click(window.listener_for(
+                            &view,
+                            |this, _, window, cx| this.check_definition(window, cx),
+                        )))
+                        .item(PopupMenuItem::new("Settings…").on_click(window.listener_for(
+                            &view,
+                            |this, _, window, cx| this.open_settings(window, cx),
+                        )))
+                    }),
             )
             .child(
                 Button::new("run-workflow")
@@ -388,8 +407,8 @@ impl WorkflowEditor {
                     .icon(IconName::Play)
                     .label("Run")
                     .loading(self.running)
-                    .disabled(dirty || self.running)
-                    .tooltip(if dirty { "Save your changes to run them" } else { "Run the saved workflow" })
+                    .disabled(run_reason.is_some() || self.running)
+                    .tooltip(run_reason.clone().unwrap_or_else(|| "Run the saved workflow".to_owned()))
                     .on_click(cx.listener(|this, _, window, cx| this.run(window, cx))),
             )
             .child(
@@ -409,6 +428,7 @@ impl WorkflowEditor {
                 .text_color(cx.theme().muted_foreground)
                 .child(IconName::CircleCheck)
                 .child("The definition is valid.")
+                .test_text("The definition is valid.")
                 .into_any_element(),
             Check::Invalid(message) => Alert::error("definition-error", message.clone())
                 .title("The definition has a problem")
