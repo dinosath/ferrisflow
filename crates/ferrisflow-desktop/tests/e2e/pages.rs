@@ -139,6 +139,21 @@ async fn an_element_dragged_onto_another_takes_its_place(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+async fn the_grid_outline_can_be_shown_and_hidden_while_building(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    ui.go("Pages");
+    ui.click("New page");
+    ui.wait_for_label("Add…");
+    ui.click("Show grid");
+    ui.wait_for_label("Hide grid");
+    ui.click("Hide grid");
+    ui.wait_for_label("Show grid");
+    // The grid is a build-time aid, so it is not offered in the preview.
+    ui.click("Preview");
+    ui.wait_until_gone("Show grid");
+}
+
+#[gpui_kit::test]
 async fn a_list_with_search_takes_text_in_its_search_box(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx).await;
     ui.go("Pages");
