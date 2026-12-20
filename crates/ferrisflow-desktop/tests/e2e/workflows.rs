@@ -55,6 +55,18 @@ async fn a_created_workflow_appears_in_the_list(cx: &mut TestAppContext) {
     ui.wait_for_label("More actions for Nightly sync");
 }
 
+#[gpui_kit::test]
+async fn workflows_are_grouped_under_a_header_that_folds_them(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    create(&mut ui, "Nightly sync");
+    ui.click("Workflows");
+    ui.wait_for_label("Made in this workspace · 1 workflow");
+    ui.click("Made in this workspace · 1 workflow");
+    ui.wait_until_gone("More actions for Nightly sync");
+    ui.click("Made in this workspace · 1 workflow");
+    ui.wait_for_label("More actions for Nightly sync");
+}
+
 const IMPORTED: &str = r#"{"document":{"dsl":"1.0.0","namespace":"default","name":"imported-flow","version":"2.0.0"},"do":[{"start":{"set":{"message":"hi"}}}]}"#;
 
 #[gpui_kit::test]

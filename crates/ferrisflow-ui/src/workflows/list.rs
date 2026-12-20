@@ -2,9 +2,9 @@
 
 use crate::{parts, status_bead::status_bead};
 use super::run_dialog::RunDialog;
-use ferrisflow_client::{Remote, format, runs, transfer};
+use ferrisflow_client::{Remote, format, groups, runs, transfer};
 use ferrisflow_client::{Backend, Execution, ListQuery, Page, Workflow, WorkflowDraft};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use gpui_kit::assets::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -40,6 +40,8 @@ pub struct WorkflowList {
     workflows: Remote<Page<Workflow>>,
     /// The most recent run of each workflow, by workflow id.
     last_runs: HashMap<i32, Execution>,
+    /// Plugin groups the user has collapsed. `None` is the group of workflows made in the workspace.
+    collapsed: HashSet<Option<String>>,
     _load: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -59,6 +61,7 @@ impl WorkflowList {
             page: 1,
             workflows: Remote::default(),
             last_runs: HashMap::new(),
+            collapsed: HashSet::new(),
             _load: None,
             _subscriptions: vec![on_search],
         };
@@ -345,8 +348,6 @@ impl WorkflowList {
         let run_target = workflow.clone();
         let muted = cx.theme().muted_foreground;
         let name = runs::display_name(&workflow.definition_json, &workflow.name);
-        // A plugin's workflows name their plugin; the ones made here say so.
-        let origin = runs::plugin_of(&workflow.definition_json).unwrap_or_else(|| "Made in this workspace".to_owned());
         let last = match self.last_runs.get(&id) {
             Some(run) => status_bead(&run.status, cx).into_any_element(),
             None => div().text_sm().text_color(muted).child("Never run").into_any_element(),
@@ -360,7 +361,6 @@ impl WorkflowList {
                             .label(name.clone())
                             .on_click(cx.listener(move |_, _, _, cx| cx.emit(Navigate(Route::WorkflowDetail(id))))),
                     )
-                    .child(div().text_sm().text_color(muted).child(origin))
                     .when_some(workflow.description.clone(), |column, description| {
                         column.child(div().text_sm().text_color(muted).child(description))
                     }),
@@ -421,7 +421,42 @@ impl WorkflowList {
         )
     }
 
+    fn toggle_group(&mut self, plugin: Option<String>, cx: &mut Context<Self>) {
+        if !self.collapsed.remove(&plugin) {
+            self.collapsed.insert(plugin);
+        }
+        cx.notify();
+    }
+
+    /// A plugin's header row. It names the plugin, counts its workflows on this page and folds them.
+    fn render_group_header(
+        &self, index: usize, plugin: &Option<String>, count: usize, open: bool, cx: &mut Context<Self>,
+    ) -> TableRow {
+        let name = plugin.clone().unwrap_or_else(|| "Made in this workspace".to_owned());
+        let noun = if count == 1 { "workflow" } else { "workflows" };
+        let key = plugin.clone();
+        TableRow::new().id(("workflow-group", index)).child(
+            TableCell::new().child(
+                Button::new(("toggle-group", index))
+                    .ghost()
+                    .small()
+                    .icon(if open { IconName::ChevronDown } else { IconName::ChevronRight })
+                    .label(format!("{name} · {count} {noun}"))
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_group(key.clone(), cx))),
+            ),
+        )
+    }
+
     fn render_table(&self, page: &Page<Workflow>, cx: &mut Context<Self>) -> impl IntoElement {
+        let grouped = groups::group_by_plugin(&page.items, |workflow| runs::plugin_of(&workflow.definition_json));
+        let mut rows = Vec::new();
+        for (index, (plugin, members)) in grouped.iter().enumerate() {
+            let open = !self.collapsed.contains(plugin);
+            rows.push(self.render_group_header(index, plugin, members.len(), open, cx));
+            if open {
+                rows.extend(members.iter().map(|workflow| self.render_row(workflow, cx)));
+            }
+        }
         Table::new()
             .child(
                 TableHeader::new().child(
@@ -433,7 +468,7 @@ impl WorkflowList {
                         .child(TableHead::new().w_56().flex_none().child("")),
                 ),
             )
-            .child(TableBody::new().children(page.items.iter().map(|workflow| self.render_row(workflow, cx))))
+            .child(TableBody::new().children(rows))
     }
 
     fn render_empty(&self, searching: bool, cx: &mut Context<Self>) -> impl IntoElement {

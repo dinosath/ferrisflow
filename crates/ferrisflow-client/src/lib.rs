@@ -6,6 +6,7 @@
 
 mod error;
 pub mod format;
+pub mod groups;
 pub mod meta;
 pub mod ows_canvas;
 pub mod page_document;
