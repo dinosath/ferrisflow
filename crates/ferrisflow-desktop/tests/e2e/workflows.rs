@@ -459,3 +459,21 @@ async fn a_workflow_page_says_which_tables_its_results_land_in(cx: &mut TestAppC
     ui.click("Save the notes");
     ui.wait_for_text("Lands in Notes entries");
 }
+
+const SWITCH_WITHOUT_CASES: &str = r#"{"document":{"dsl":"1.0.0","namespace":"default","name":"daily-report","version":"1.0.0"},"do":[{"choose":{"switch":[]}}]}"#;
+
+#[gpui_kit::test]
+async fn a_failed_check_marks_the_step_it_names_and_turns_run_off(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    create(&mut ui, "Daily report");
+    ui.wait_for_label("Edit start");
+    ui.click("JSON");
+    ui.click("Workflow definition");
+    ui.press("secondary-a");
+    ui.type_text(SWITCH_WITHOUT_CASES);
+    ui.click("More");
+    ui.click("Check definition");
+    ui.click("Canvas");
+    ui.wait_for_text("Problem in choose: switch must define at least one case");
+    assert!(ui.disabled("Run"), "an invalid definition cannot run");
+}

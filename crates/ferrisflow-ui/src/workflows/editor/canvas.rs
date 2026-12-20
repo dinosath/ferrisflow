@@ -491,6 +491,7 @@ impl WorkflowEditor {
                 }))
         });
 
+        let issue = self.node_issues.get(&name).cloned();
         let drag_name = name.clone();
         let chip_name = name.clone();
         // The card says what the node was last, and whether it is switched off.
@@ -514,13 +515,35 @@ impl WorkflowEditor {
             .p_2()
             .rounded_md()
             .border_1()
-            .border_color(if is_source { cx.theme().primary } else { cx.theme().border })
+            .border_color(if issue.is_some() {
+                cx.theme().danger
+            } else if is_source {
+                cx.theme().primary
+            } else {
+                cx.theme().border
+            })
             .bg(cx.theme().background)
             .on_drag(DraggedNode(drag_name), move |_, _, _, cx| {
                 cx.new(|_| NodeChip(chip_name.clone()))
             })
-            .child(div().text_sm().font_weight(gpui_kit::FontWeight::SEMIBOLD).overflow_hidden().child(name.clone()))
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .overflow_hidden()
+                    .child(ferrisflow_client::runs::humanize(&name)),
+            )
             .child(div().text_xs().text_color(muted).child(kind))
+            .when_some(issue, |card, issue| {
+                card.child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().danger)
+                        .overflow_hidden()
+                        .child(issue.clone())
+                        .test_text(format!("Problem in {name}: {issue}")),
+                )
+            })
             .child(actions)
             .into_any_element()
     }

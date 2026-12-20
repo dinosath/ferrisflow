@@ -35,7 +35,7 @@ use gpui_kit::{
         v_flex,
     },
 };
-use std::rc::Rc;
+use std::{collections::HashMap, rc::Rc};
 
 impl EventEmitter<Navigate> for WorkflowEditor {}
 
@@ -69,6 +69,8 @@ pub struct WorkflowEditor {
     running: bool,
     checking: bool,
     check: Option<Check>,
+    /// What the last failed check said about each step, by step name, for the canvas.
+    node_issues: HashMap<String, String>,
     last_run: Option<RunOutcome>,
     /// The logs drawer under the editor, which opens after a run, and its height in pixels.
     logs_open: bool,
@@ -129,6 +131,7 @@ impl WorkflowEditor {
             watch(cx, &description, window),
             cx.subscribe_in(&definition, window, |this, _, _: &InputEvent, _, cx| {
                 this.check = None;
+                this.node_issues.clear();
                 cx.notify();
             }),
         ];
@@ -148,6 +151,7 @@ impl WorkflowEditor {
             running: false,
             checking: false,
             check: None,
+            node_issues: HashMap::new(),
             last_run: None,
             logs_open: false,
             logs_height: LOGS_DEFAULT_HEIGHT,
@@ -315,15 +319,21 @@ impl WorkflowEditor {
         cx.notify();
         let backend = self.backend.clone();
         let definition = self.definition.read(cx).value().to_string();
+        let definition_for_issues = definition.clone();
         cx.spawn_in(window, async move |this, cx| {
             let result = backend.validate_workflow(&definition).await;
             this.update(cx, |this, cx| {
                 this.checking = false;
+                this.node_issues.clear();
                 this.check = Some(match result {
                     Ok(validation) if validation.valid => Check::Valid,
-                    Ok(validation) => Check::Invalid(
-                        validation.first_message().unwrap_or_else(|| "The definition is invalid.".into()).into(),
-                    ),
+                    Ok(validation) => {
+                        let message = validation.first_message().unwrap_or_else(|| "The definition is invalid.".into());
+                        if let Ok(doc) = ferrisflow_client::ows_canvas::parse(&definition_for_issues) {
+                            this.node_issues = ferrisflow_client::ows_canvas::issues_by_node(&message, &doc).into_iter().collect();
+                        }
+                        Check::Invalid(message.into())
+                    }
                     Err(error) => Check::Invalid(error.message().to_owned().into()),
                 });
                 cx.notify();

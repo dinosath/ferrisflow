@@ -27,6 +27,27 @@ pub struct Node {
     pub position: (f64, f64),
 }
 
+/// The problems of a failed check, matched to the node each names: validation messages start
+/// with the path of the thing at fault, such as `/do/save/then: …`, where the segment after
+/// `/do/` is a step's name (for a step nested in another, the outer one). Problems that name no
+/// step are left out; the editor shows them in its alert.
+pub fn issues_by_node(message: &str, doc: &Value) -> Vec<(String, String)> {
+    let steps: Vec<String> = doc["do"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|step| step.as_object()?.keys().next().cloned())
+        .collect();
+    message
+        .split("; ")
+        .filter_map(|issue| {
+            let (path, text) = issue.split_once(": ")?;
+            let name = path.strip_prefix("/do/")?.split('/').next()?;
+            steps.iter().any(|step| step == name).then(|| (name.to_owned(), text.to_owned()))
+        })
+        .collect()
+}
+
 /// Reads a definition, which must be an object with `document` metadata and a `do` task list.
 pub fn parse(raw: &str) -> Result<Value, String> {
     let value: Value = serde_json::from_str(raw).map_err(|error| error.to_string())?;
@@ -481,6 +502,20 @@ fn task_kind(task: &Value) -> &str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_problem_is_matched_to_the_step_its_path_names() {
+        let doc = serde_json::json!({ "document": {}, "do": [{ "first": { "set": {} } }, { "second": { "switch": [] } }] });
+        let issues = super::issues_by_node(
+            "/do/second/then: no such task; /document/name: is required; /do/ghost: gone; /do/second: needs a case",
+            &doc,
+        );
+        assert_eq!(
+            issues,
+            vec![("second".to_owned(), "no such task".to_owned()), ("second".to_owned(), "needs a case".to_owned())]
+        );
+        assert!(super::issues_by_node("not a path", &doc).is_empty());
+    }
+
     use super::*;
 
     fn blank() -> Value {
