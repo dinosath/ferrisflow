@@ -1,0 +1,39 @@
+# Sea glass: translucent cards over a soft colour field. Light is "Sea glass", dark is "Deep water".
+id: sea-glass
+name: Sea glass
+summary: Translucent cards floating over a soft colour field.
+radius: 6
+radius_lg: 8
+light:
+  backdrop: ["#7FC8B8", "#9ED6E0", "#F4B79A", "#CFEDE6"]
+  glass: "rgba(232, 248, 244, 0.58)"
+  glass_strong: "rgba(244, 253, 250, 0.82)"
+  edge: "rgba(255, 255, 255, 0.70)"
+  hair: "rgba(15, 42, 46, 0.11)"
+  ink: "#0F2A2E"
+  ink_2: "#3F5F63"
+  ink_3: "#7E9A9C"
+  accent: "#0E7C7B"
+  accent_ink: "#FFFFFF"
+  crab: "#E2683C"
+  fail: "#B8432F"
+  fail_glass: "rgba(255, 226, 214, 0.72)"
+  ok: "#1C7A4E"
+  # The plan gives #9A6A00, which reaches only 4.10:1 on the glass; this is the nearest step that passes AA.
+  warn: "#855A00"
+dark:
+  backdrop: ["#0F5C5A", "#1D3F6E", "#6A2E3A", "#08212A"]
+  glass: "rgba(10, 32, 40, 0.58)"
+  glass_strong: "rgba(18, 48, 58, 0.82)"
+  edge: "rgba(160, 230, 220, 0.16)"
+  hair: "rgba(200, 240, 235, 0.10)"
+  ink: "#E8F4F2"
+  ink_2: "#A3BDBC"
+  ink_3: "#6F8B8C"
+  accent: "#3CC2B4"
+  accent_ink: "#04201F"
+  crab: "#F07A4C"
+  fail: "#FF8A73"
+  fail_glass: "rgba(255, 138, 115, 0.14)"
+  ok: "#5ED3A0"
+  warn: "#F5C26B"

@@ -8,6 +8,7 @@ use crate::{
     settings::ai_providers::AiProviders,
     theme,
 };
+use ferrisflow_client::design::{self, DESIGN_PREFERENCE, Design};
 use ferrisflow_client::theme_palette::{THEME_PREFERENCE, ThemeChoice};
 use ferrisflow_client::{Backend, Principal};
 use gpui_kit::base::TestTextExt as _;
@@ -177,10 +178,11 @@ impl Render for General {
     }
 }
 
-/// Light, dark or system. The choice applies at once and is remembered for the next start.
+/// The design, and light, dark or system. Each choice applies at once and is remembered for the next start.
 pub struct Appearance {
     backend: Rc<dyn Backend>,
     choice: ThemeChoice,
+    design: &'static Design,
     _load: Option<Task<()>>,
 }
 
@@ -188,14 +190,29 @@ impl Appearance {
     fn new(backend: Rc<dyn Backend>, cx: &mut Context<Self>) -> Self {
         let for_load = backend.clone();
         let load = cx.spawn(async move |this, cx| {
-            let choice = theme::load(for_load).await;
+            let choice = theme::load(for_load.clone()).await;
+            let chosen = theme::load_design(for_load).await;
             this.update(cx, |this, cx| {
                 this.choice = choice;
+                this.design = chosen;
                 cx.notify();
             })
             .ok();
         });
-        Self { backend, choice: ThemeChoice::System, _load: Some(load) }
+        Self { backend, choice: ThemeChoice::System, design: theme::design(cx), _load: Some(load) }
+    }
+
+    fn choose_design(&mut self, chosen: &'static Design, cx: &mut Context<Self>) {
+        self.design = chosen;
+        theme::set_design(chosen, cx);
+        theme::apply(self.choice, cx);
+        let backend = self.backend.clone();
+        let id = chosen.id.clone();
+        cx.spawn(async move |_, _| {
+            backend.set_preference(DESIGN_PREFERENCE, &id).await.ok();
+        })
+        .detach();
+        cx.notify();
     }
 
     fn choose(&mut self, choice: ThemeChoice, cx: &mut Context<Self>) {
@@ -223,6 +240,16 @@ impl Render for Appearance {
         }
         // Recorded for the end-to-end tests, which read the chosen theme as text.
         let recorded = format!("Theme: {}", current.label());
+        let mut designs = v_flex().gap_2();
+        for chosen in design::all() {
+            let open = chosen.id == self.design.id;
+            let button = Button::new(SharedString::from(format!("design-{}", chosen.id)))
+                .label(chosen.name.clone())
+                .tooltip(chosen.summary.clone())
+                .on_click(cx.listener(move |this, _, _, cx| this.choose_design(chosen, cx)));
+            designs = designs.child(if open { button.primary() } else { button.outline() });
+        }
+        let recorded_design = format!("Design: {}", self.design.name);
         v_flex()
             .gap_3()
             .p_6()
@@ -230,6 +257,10 @@ impl Render for Appearance {
             .child(div().text_sm().text_color(muted).child("Light and dark follow your choice. System follows this computer."))
             .child(choices)
             .child(div().text_sm().child(recorded.clone()).test_text(recorded))
+            .child(div().font_weight(gpui_kit::FontWeight::SEMIBOLD).child("Design"))
+            .child(div().text_sm().text_color(muted).child("The same screens in a different look. Each design has a light and a dark mode."))
+            .child(designs)
+            .child(div().text_sm().child(recorded_design.clone()).test_text(recorded_design))
     }
 }
 

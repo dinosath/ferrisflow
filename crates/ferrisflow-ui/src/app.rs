@@ -61,8 +61,13 @@ impl FerrisflowApp {
         // The stored light, dark or system choice takes effect as soon as it is read.
         let for_theme = backend.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let choice = theme::load(for_theme).await;
-            this.update(cx, |_, cx| theme::apply(choice, cx)).ok();
+            let choice = theme::load(for_theme.clone()).await;
+            let chosen = theme::load_design(for_theme).await;
+            this.update(cx, |_, cx| {
+                theme::set_design(chosen, cx);
+                theme::apply(choice, cx);
+            })
+            .ok();
         })
         .detach();
         let mut app = Self { backend, phase: Phase::Checking, _subscription: None };
@@ -283,10 +288,9 @@ impl Workspace {
     /// One rail item: its icon above its label. The item that owns the open page is highlighted.
     fn render_rail_item(&self, destination: Destination, cx: &mut Context<Self>) -> impl IntoElement {
         let active = self.route.destination() == Some(destination);
-        let (accent, text, muted) = {
-            let theme = cx.theme();
-            (theme.accent, theme.foreground, theme.muted_foreground)
-        };
+        let (_, ink, active_fill) = theme::rail(cx);
+        let (text, muted) = if theme::current(cx).rail.is_some() { (ink, ink) } else { (cx.theme().foreground, ink) };
+        let accent = active_fill;
         div()
             .id(destination.label())
             .test_support()
@@ -295,7 +299,7 @@ impl Workspace {
             .aria_selected(active)
             .w(px(64.))
             .py_2()
-            .rounded(px(14.))
+            .rounded(cx.theme().radius_lg)
             .flex()
             .flex_col()
             .items_center()
@@ -319,7 +323,7 @@ impl Workspace {
             .items_center()
             .border_r_1()
             .border_color(cx.theme().border)
-            .bg(cx.theme().background);
+            .bg(theme::rail(cx).0);
         for destination in Destination::RAIL {
             rail = rail.child(self.render_rail_item(destination, cx));
         }
@@ -368,7 +372,7 @@ impl Workspace {
                     .gap_1()
                     .py_1()
                     .px_2()
-                    .rounded(px(14.))
+                    .rounded(cx.theme().radius_lg)
                     .cursor_pointer()
                     .when(active, |tab| tab.bg(cx.theme().accent))
                     .child(div().text_xs().child(label).test_text(label))

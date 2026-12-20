@@ -5,9 +5,10 @@
 //! shadow. Data surfaces use the more opaque glass, which the palette's contrast tests cover.
 
 use ferrisflow_client::Backend;
-use ferrisflow_client::theme_palette::{DEEP_WATER, Palette, Rgba, SEA_GLASS, THEME_PREFERENCE, ThemeChoice};
+use ferrisflow_client::design::{self, DESIGN_PREFERENCE, DEFAULT_DESIGN, Design};
+use ferrisflow_client::theme_palette::{Palette, Rgba, THEME_PREFERENCE, ThemeChoice};
 use gpui_kit::component::{Theme, ThemeColor, ThemeMode};
-use gpui_kit::{App, Background, Hsla, linear_color_stop, linear_gradient};
+use gpui_kit::{App, Background, Global, Hsla, linear_color_stop, linear_gradient, px};
 use std::borrow::Cow;
 use std::rc::Rc;
 
@@ -24,7 +25,24 @@ pub fn bundled_fonts() -> Vec<Cow<'static, [u8]>> {
     ]
 }
 
-/// Applies a choice of light, dark or system to the app. Call again whenever the choice changes.
+/// The design in use. Every colour, corner and rail comes from it, so changing it restyles the whole app.
+struct ActiveDesign(&'static Design);
+
+impl Global for ActiveDesign {}
+
+/// The design in use.
+pub fn design(cx: &App) -> &'static Design {
+    cx.try_global::<ActiveDesign>().map(|active| active.0).unwrap_or_else(|| {
+        design::find(DEFAULT_DESIGN).expect("the default design is bundled")
+    })
+}
+
+/// Switches the design. Call [`apply`] after it to put its colours on the theme.
+pub fn set_design(chosen: &'static Design, cx: &mut App) {
+    cx.set_global(ActiveDesign(chosen));
+}
+
+/// Applies a choice of light, dark or system to the app. Call again whenever the choice or the design changes.
 pub fn apply(choice: ThemeChoice, cx: &mut App) {
     match choice {
         ThemeChoice::System => Theme::sync_system_appearance(None, cx),
@@ -32,11 +50,14 @@ pub fn apply(choice: ThemeChoice, cx: &mut App) {
         ThemeChoice::Dark => Theme::change(ThemeMode::Dark, None, cx),
     }
     // Changing the mode loads that mode's registered colours, so the sea-glass colours go on afterwards.
-    let palette = palette_for(Theme::global(cx).mode.is_dark());
+    let chosen = design(cx);
+    let palette = chosen.palette(Theme::global(cx).mode.is_dark());
     Theme::update(cx, |theme| {
         let mut colors = theme.colors;
         tint(palette, &mut colors);
         theme.colors = colors;
+        theme.radius = px(chosen.radius);
+        theme.radius_lg = px(chosen.radius_lg);
         theme.font_family = UI_FONT.into();
         theme.mono_font_family = CODE_FONT.into();
     });
@@ -48,9 +69,27 @@ pub async fn load(backend: Rc<dyn Backend>) -> ThemeChoice {
     ThemeChoice::from_preference(stored.as_deref())
 }
 
-/// The palette for the mode the app is in.
+/// Reads the stored design. An unreachable backend keeps the default.
+pub async fn load_design(backend: Rc<dyn Backend>) -> &'static Design {
+    let stored = backend.preference(DESIGN_PREFERENCE).await.ok().flatten();
+    design::from_preference(stored.as_deref())
+}
+
+/// The palette for the design and mode the app is in.
 pub fn current(cx: &App) -> &'static Palette {
-    palette_for(Theme::global(cx).mode.is_dark())
+    design(cx).palette(Theme::global(cx).mode.is_dark())
+}
+
+/// What the side rail is painted with: its background, its text, and the highlight behind the open item.
+/// A design without its own rail uses the page surface.
+pub fn rail(cx: &App) -> (Hsla, Hsla, Hsla) {
+    match current(cx).rail {
+        Some(rail) => (hsla(rail.background), hsla(rail.ink), hsla(rail.active.over(rail.background))),
+        None => {
+            let theme = Theme::global(cx);
+            (theme.colors.background, theme.colors.muted_foreground, theme.colors.accent)
+        }
+    }
 }
 
 /// The fixed backdrop behind the whole app: a gradient across the palette's stops.
@@ -68,10 +107,6 @@ pub fn backdrop(cx: &App) -> Background {
 pub fn glass_card(cx: &App) -> (Hsla, Hsla) {
     let palette = current(cx);
     (hsla(palette.glass_strong), hsla(palette.hair))
-}
-
-fn palette_for(dark: bool) -> &'static Palette {
-    if dark { &DEEP_WATER } else { &SEA_GLASS }
 }
 
 /// Maps the palette onto gpui-kit's colour fields. Data surfaces are opaque (the glass composited
@@ -125,16 +160,21 @@ mod tests {
 
     #[test]
     fn the_light_and_dark_palettes_are_chosen_by_mode() {
-        assert_eq!(palette_for(false), &SEA_GLASS);
-        assert_eq!(palette_for(true), &DEEP_WATER);
+        let chosen = design::find("sea-glass").unwrap();
+        assert_eq!(chosen.palette(false), &chosen.light);
+        assert_eq!(chosen.palette(true), &chosen.dark);
     }
 
     #[test]
-    fn the_surface_is_opaque_so_text_on_it_is_readable() {
-        let mut colors = ThemeColor::default();
-        tint(&SEA_GLASS, &mut colors);
-        assert_eq!(colors.background.a, 1.0);
-        assert_eq!(colors.popover.a, 1.0);
+    fn the_surface_is_opaque_in_every_design_so_text_on_it_is_readable() {
+        for chosen in design::all() {
+            for dark in [false, true] {
+                let mut colors = ThemeColor::default();
+                tint(chosen.palette(dark), &mut colors);
+                assert_eq!(colors.background.a, 1.0, "{} background", chosen.name);
+                assert_eq!(colors.popover.a, 1.0, "{} popover", chosen.name);
+            }
+        }
     }
 
     #[test]

@@ -14,6 +14,7 @@ pub mod page_preview;
 pub mod plugin_contents;
 pub mod runs;
 pub mod tables;
+pub mod design;
 pub mod theme_palette;
 mod http;
 #[cfg(feature = "local")]

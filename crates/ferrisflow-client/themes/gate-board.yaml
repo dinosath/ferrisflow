@@ -1,0 +1,46 @@
+# Gate board: a departures-board look. Navy rail, square corners, navy buttons, amber for what needs a look.
+id: gate-board
+name: Gate board
+summary: A navy rail, square corners and amber marks, like a departures board.
+radius: 2
+radius_lg: 4
+light:
+  backdrop: ["#ECEFF2", "#ECEFF2", "#ECEFF2", "#ECEFF2"]
+  glass: "#FFFFFF"
+  glass_strong: "#FFFFFF"
+  edge: "#DDE2E8"
+  hair: "rgba(27, 37, 56, 0.12)"
+  ink: "#1B2538"
+  ink_2: "#4A5568"
+  ink_3: "#8A94A6"
+  accent: "#1B2538"
+  accent_ink: "#FFFFFF"
+  crab: "#F5A50B"
+  fail: "#B42318"
+  fail_glass: "#FDECEA"
+  ok: "#15803D"
+  warn: "#92400E"
+  rail:
+    background: "#1B2A41"
+    ink: "#E6EAF0"
+    active: "rgba(255, 255, 255, 0.14)"
+dark:
+  backdrop: ["#0E141C", "#0E141C", "#0E141C", "#0E141C"]
+  glass: "#16202C"
+  glass_strong: "#16202C"
+  edge: "rgba(255, 255, 255, 0.10)"
+  hair: "rgba(255, 255, 255, 0.10)"
+  ink: "#E8EDF3"
+  ink_2: "#A4B0C0"
+  ink_3: "#6B7A8E"
+  accent: "#F5A50B"
+  accent_ink: "#1B2538"
+  crab: "#F5A50B"
+  fail: "#FF8A73"
+  fail_glass: "rgba(255, 138, 115, 0.14)"
+  ok: "#5ED3A0"
+  warn: "#F5C26B"
+  rail:
+    background: "#0A0F16"
+    ink: "#E8EDF3"
+    active: "rgba(255, 255, 255, 0.10)"

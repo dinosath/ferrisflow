@@ -1,0 +1,38 @@
+# Canon: the plain flat design. One page colour, opaque white cards, a blue accent.
+id: canon
+name: Canon
+summary: Flat white cards on a light grey page, with a blue accent.
+radius: 6
+radius_lg: 8
+light:
+  backdrop: ["#F5F6F8", "#F5F6F8", "#F5F6F8", "#F5F6F8"]
+  glass: "#FFFFFF"
+  glass_strong: "#FFFFFF"
+  edge: "#E5E7EB"
+  hair: "rgba(17, 24, 39, 0.10)"
+  ink: "#111827"
+  ink_2: "#4B5563"
+  ink_3: "#9CA3AF"
+  accent: "#2563EB"
+  accent_ink: "#FFFFFF"
+  crab: "#E2683C"
+  fail: "#B91C1C"
+  fail_glass: "#FEE2E2"
+  ok: "#15803D"
+  warn: "#92400E"
+dark:
+  backdrop: ["#0F1115", "#0F1115", "#0F1115", "#0F1115"]
+  glass: "#171A21"
+  glass_strong: "#171A21"
+  edge: "rgba(255, 255, 255, 0.10)"
+  hair: "rgba(255, 255, 255, 0.10)"
+  ink: "#F3F4F6"
+  ink_2: "#A1A8B3"
+  ink_3: "#6B7280"
+  accent: "#60A5FA"
+  accent_ink: "#0B1220"
+  crab: "#F07A4C"
+  fail: "#F87171"
+  fail_glass: "rgba(248, 113, 113, 0.14)"
+  ok: "#4ADE80"
+  warn: "#FBBF24"

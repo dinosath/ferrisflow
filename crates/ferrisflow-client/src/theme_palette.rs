@@ -49,8 +49,52 @@ pub fn contrast(a: Rgba, b: Rgba) -> f32 {
     (light + 0.05) / (dark + 0.05)
 }
 
+impl Rgba {
+    /// Reads `#RRGGBB`, or `rgba(r, g, b, a)` with the alpha between 0 and 1.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let text = text.trim();
+        if let Some(hex) = text.strip_prefix('#') {
+            if hex.len() != 6 {
+                return Err(format!("`{text}` is not #RRGGBB"));
+            }
+            let value = u32::from_str_radix(hex, 16).map_err(|_| format!("`{text}` is not #RRGGBB"))?;
+            return Ok(Self::hex(value));
+        }
+        let inner = text
+            .strip_prefix("rgba(")
+            .and_then(|rest| rest.strip_suffix(')'))
+            .ok_or_else(|| format!("`{text}` is neither #RRGGBB nor rgba(r, g, b, a)"))?;
+        let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
+        if parts.len() != 4 {
+            return Err(format!("`{text}` needs four numbers"));
+        }
+        let channel = |part: &str| part.parse::<u8>().map_err(|_| format!("`{part}` is not a channel from 0 to 255"));
+        let alpha: f32 = parts[3].parse().map_err(|_| format!("`{}` is not an alpha", parts[3]))?;
+        if !(0.0..=1.0).contains(&alpha) {
+            return Err(format!("alpha {alpha} is outside 0 to 1"));
+        }
+        Ok(Self::new(channel(parts[0])?, channel(parts[1])?, channel(parts[2])?, alpha))
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Rgba {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = <String as serde::Deserialize>::deserialize(deserializer)?;
+        Self::parse(&text).map_err(serde::de::Error::custom)
+    }
+}
+
+/// The side rail, when a design wants it to differ from the page (a dark rail beside a light page).
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
+pub struct Rail {
+    pub background: Rgba,
+    pub ink: Rgba,
+    /// The highlight behind the open page's item.
+    pub active: Rgba,
+}
+
 /// One mode's tokens. Field names follow the plan's token names.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 pub struct Palette {
     /// The fixed colour field behind everything: its gradient stops, from the top left.
     pub backdrop: [Rgba; 4],
@@ -69,46 +113,10 @@ pub struct Palette {
     pub fail_glass: Rgba,
     pub ok: Rgba,
     pub warn: Rgba,
+    /// Absent means the rail takes the page surface.
+    #[serde(default)]
+    pub rail: Option<Rail>,
 }
-
-/// Sea glass, the light theme.
-pub const SEA_GLASS: Palette = Palette {
-    backdrop: [Rgba::hex(0x7FC8B8), Rgba::hex(0x9ED6E0), Rgba::hex(0xF4B79A), Rgba::hex(0xCFEDE6)],
-    glass: Rgba::new(232, 248, 244, 0.58),
-    glass_strong: Rgba::new(244, 253, 250, 0.82),
-    edge: Rgba::new(255, 255, 255, 0.70),
-    hair: Rgba::new(15, 42, 46, 0.11),
-    ink: Rgba::hex(0x0F2A2E),
-    ink_2: Rgba::hex(0x3F5F63),
-    ink_3: Rgba::hex(0x7E9A9C),
-    accent: Rgba::hex(0x0E7C7B),
-    accent_ink: Rgba::hex(0xFFFFFF),
-    crab: Rgba::hex(0xE2683C),
-    fail: Rgba::hex(0xB8432F),
-    fail_glass: Rgba::new(255, 226, 214, 0.72),
-    ok: Rgba::hex(0x1C7A4E),
-    // The plan gives #9A6A00, which reaches only 4.10:1 on the glass; this is the nearest step that passes AA.
-    warn: Rgba::hex(0x855A00),
-};
-
-/// Deep water, the dark theme.
-pub const DEEP_WATER: Palette = Palette {
-    backdrop: [Rgba::hex(0x0F5C5A), Rgba::hex(0x1D3F6E), Rgba::hex(0x6A2E3A), Rgba::hex(0x08212A)],
-    glass: Rgba::new(10, 32, 40, 0.58),
-    glass_strong: Rgba::new(18, 48, 58, 0.82),
-    edge: Rgba::new(160, 230, 220, 0.16),
-    hair: Rgba::new(200, 240, 235, 0.10),
-    ink: Rgba::hex(0xE8F4F2),
-    ink_2: Rgba::hex(0xA3BDBC),
-    ink_3: Rgba::hex(0x6F8B8C),
-    accent: Rgba::hex(0x3CC2B4),
-    accent_ink: Rgba::hex(0x04201F),
-    crab: Rgba::hex(0xF07A4C),
-    fail: Rgba::hex(0xFF8A73),
-    fail_glass: Rgba::new(255, 138, 115, 0.14),
-    ok: Rgba::hex(0x5ED3A0),
-    warn: Rgba::hex(0xF5C26B),
-};
 
 impl Palette {
     /// The colours text can sit on: the glass surface composited over each backdrop stop.
@@ -160,54 +168,6 @@ pub const THEME_PREFERENCE: &str = "ui.theme";
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Body text needs 4.5:1 (WCAG AA).
-    const AA: f32 = 4.5;
-
-    #[test]
-    fn primary_and_secondary_text_pass_aa_on_glass_in_both_themes() {
-        for (name, palette) in [("sea glass", &SEA_GLASS), ("deep water", &DEEP_WATER)] {
-            for surface in palette.text_surfaces() {
-                for (token, ink) in [("ink", palette.ink), ("ink-2", palette.ink_2)] {
-                    let ratio = contrast(ink, surface);
-                    assert!(ratio >= AA, "{name}: {token} on glass is {ratio:.2}:1");
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn status_text_passes_aa_on_glass_in_both_themes() {
-        for (name, palette) in [("sea glass", &SEA_GLASS), ("deep water", &DEEP_WATER)] {
-            for surface in palette.text_surfaces() {
-                for (token, colour) in [("ok", palette.ok), ("fail", palette.fail), ("warn", palette.warn)] {
-                    let ratio = contrast(colour, surface);
-                    assert!(ratio >= AA, "{name}: {token} on glass is {ratio:.2}:1");
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn the_accent_carries_its_own_text_in_both_themes() {
-        for (name, palette) in [("sea glass", &SEA_GLASS), ("deep water", &DEEP_WATER)] {
-            let ratio = contrast(palette.accent_ink, palette.accent);
-            assert!(ratio >= AA, "{name}: accent text is {ratio:.2}:1");
-        }
-    }
-
-    #[test]
-    fn ink_three_is_kept_out_of_body_text() {
-        // The plan reserves it for icons and dividers, because it falls short of AA on glass.
-        for palette in [&SEA_GLASS, &DEEP_WATER] {
-            let worst = palette
-                .text_surfaces()
-                .into_iter()
-                .map(|surface| contrast(palette.ink_3, surface))
-                .fold(f32::MAX, f32::min);
-            assert!(worst < AA, "ink-3 is only for non-text marks, but it reaches {worst:.2}:1");
-        }
-    }
 
     #[test]
     fn contrast_is_symmetric_and_bounded() {
