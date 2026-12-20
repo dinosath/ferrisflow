@@ -1,6 +1,7 @@
 //! Home: what ran today, failures first, and where a first workflow comes from.
 
 use crate::{
+    executions::{NextRun, PreviousRun},
     nav::{Navigate, Route, inspector_beside},
     parts,
     run_view::{failure_block, landing_block, timeline_block},
@@ -11,7 +12,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Context, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
+    AnyElement, Context, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
     StatefulInteractiveElement as _, Styled as _, Task, TestSupportExt as _, Window, div, px,
     component::{
         ActiveTheme as _,
@@ -42,13 +43,15 @@ pub struct Overview {
     selected: Option<i32>,
     _load: Option<Task<()>>,
     _acknowledge: Option<Task<()>>,
+    /// Holds focus while today's runs are in use, so `j` and `k` move through them.
+    list_focus: FocusHandle,
 }
 
 impl EventEmitter<Navigate> for Overview {}
 
 impl Overview {
     pub fn new(backend: Rc<dyn Backend>, _: &mut Window, cx: &mut Context<Self>) -> Self {
-        let mut this = Self { backend, snapshot: Remote::default(), selected: None, _load: None, _acknowledge: None };
+        let mut this = Self { backend, snapshot: Remote::default(), selected: None, _load: None, _acknowledge: None, list_focus: cx.focus_handle() };
         this.reload(cx);
         this
     }
@@ -90,6 +93,17 @@ impl Overview {
             .ok();
         }));
         cx.notify();
+    }
+
+    /// Moves the selection `delta` runs down today's list, as `j` and `k` do in Runs. The first
+    /// run counts as selected until another is picked, because that is the one shown.
+    fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let Some(snapshot) = self.snapshot.value() else { return };
+        let ids: Vec<i32> = runs::home_order(&snapshot.runs, &runs::today_utc()).iter().map(|run| run.id).collect();
+        let current = self.selected.and_then(|id| ids.iter().position(|&shown| shown == id)).or(Some(0));
+        if let Some(next) = runs::step_selection(ids.len(), current, delta) {
+            self.select(ids[next], cx);
+        }
     }
 
     /// Selects a run, and acknowledges it when it is a failure nobody has opened yet.
@@ -150,7 +164,10 @@ impl Overview {
             .p_3()
             .rounded(theme.radius)
             .when(selected, |row| row.bg(theme.secondary))
-            .on_click(cx.listener(move |this, _, _, cx| this.select(id, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                window.focus(&this.list_focus, cx);
+                this.select(id, cx)
+            }))
             .child(
                 h_flex()
                     .gap_3()
@@ -175,7 +192,7 @@ impl Overview {
             .when(!beside, |column| column.w_full())
             .gap_4()
             .overflow_y_scrollbar()
-            .child(div().text_lg().font_weight(gpui_kit::FontWeight::SEMIBOLD).child(name))
+            .child(div().text_lg().font_weight(gpui_kit::FontWeight::SEMIBOLD).child(name.clone()).test_text(format!("Selected run: {name}")))
             .child(
                 h_flex()
                     .gap_3()
@@ -281,6 +298,11 @@ impl Overview {
                     .items_start()
                     .child(
                         v_flex()
+                            .id("home-runs")
+                            .key_context("RunList")
+                            .track_focus(&self.list_focus)
+                            .on_action(cx.listener(|this, _: &NextRun, _, cx| this.step(1, cx)))
+                            .on_action(cx.listener(|this, _: &PreviousRun, _, cx| this.step(-1, cx)))
                             .flex_1()
                             .min_w_0()
                             .when(!beside, |column| column.w_full())

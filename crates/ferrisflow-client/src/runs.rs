@@ -263,6 +263,18 @@ pub fn steps_of(definition_json: &str) -> Vec<StepSummary> {
         .collect()
 }
 
+/// Where `j` and `k` land in a list of `count` rows: `delta` rows from `current`, stopping at the
+/// ends. With nothing selected, moving down picks the first row and moving up the last.
+/// `None` for an empty list.
+pub fn step_selection(count: usize, current: Option<usize>, delta: isize) -> Option<usize> {
+    let last = count.checked_sub(1)?;
+    Some(match current {
+        Some(index) => (index as isize + delta).clamp(0, last as isize) as usize,
+        None if delta > 0 => 0,
+        None => last,
+    })
+}
+
 /// The tables a workflow writes to, by their friendly names: every database step in the
 /// definition whose operation changes data (anything but a read). Each table is listed once,
 /// in the order its step appears.
@@ -315,6 +327,16 @@ pub fn civil_date(days: i64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn j_and_k_stop_at_the_ends_and_start_from_the_edge_when_nothing_is_selected() {
+        assert_eq!(super::step_selection(0, None, 1), None);
+        assert_eq!(super::step_selection(3, None, 1), Some(0));
+        assert_eq!(super::step_selection(3, None, -1), Some(2));
+        assert_eq!(super::step_selection(3, Some(1), 1), Some(2));
+        assert_eq!(super::step_selection(3, Some(2), 1), Some(2));
+        assert_eq!(super::step_selection(3, Some(0), -1), Some(0));
+    }
+
     #[test]
     fn a_workflow_lands_in_the_tables_it_changes_once_each() {
         let definition = serde_json::json!({

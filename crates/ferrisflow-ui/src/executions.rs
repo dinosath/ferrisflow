@@ -218,15 +218,8 @@ impl ExecutionList {
             Some(all) => self.visible(all, cx).iter().map(|execution| execution.id).collect(),
             None => return,
         };
-        if ids.is_empty() {
-            return;
-        }
-        let last = ids.len() as isize - 1;
-        let next = match self.selected.and_then(|id| ids.iter().position(|&shown| shown == id)) {
-            Some(index) => (index as isize + delta).clamp(0, last) as usize,
-            None if delta > 0 => 0,
-            None => last as usize,
-        };
+        let current = self.selected.and_then(|id| ids.iter().position(|&shown| shown == id));
+        let Some(next) = runs::step_selection(ids.len(), current, delta) else { return };
         self.select(ids[next], window, cx);
     }
 

@@ -94,3 +94,28 @@ async fn typing_j_and_k_in_the_search_box_is_not_navigation(cx: &mut TestAppCont
     ui.type_text("jk");
     assert_eq!(ui.value_of("Search runs").as_deref(), Some("jk"), "j and k belong in the search box");
 }
+
+/// The run Home's inspector shows, if it names one of the test runs.
+fn open_on_home(ui: &mut Ui) -> Option<&'static str> {
+    ["Daily report", "Weekly report"].into_iter().find(|name| ui.shows_text(&format!("Selected run: {name}")))
+}
+
+#[gpui_kit::test]
+async fn j_and_k_move_through_todays_runs_on_home(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    run_once(&mut ui, "Daily report");
+    run_once(&mut ui, "Weekly report");
+
+    ui.go("Home");
+    ui.wait_for_label("Daily report");
+    // Picking a row gives the list focus; two presses of k reach the top whatever was picked.
+    ui.click("Daily report");
+    ui.press("k");
+    ui.press("k");
+    let top = open_on_home(&mut ui).expect("a run should be open on Home");
+    ui.press("j");
+    let below = open_on_home(&mut ui).expect("j should keep a run open");
+    assert_ne!(top, below, "j should move to the run below");
+    ui.press("k");
+    assert_eq!(open_on_home(&mut ui), Some(top), "k should move back up");
+}
