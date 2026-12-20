@@ -397,3 +397,22 @@ async fn a_plain_wheel_over_the_canvas_does_not_zoom_it(cx: &mut TestAppContext)
     ui.wheel((at.0 + 110.0, at.1), false, false);
     assert!(ui.shows_text("100%"), "a plain scroll must leave the zoom alone");
 }
+
+#[gpui_kit::test]
+async fn a_workflow_opens_from_its_name_and_its_tabs_show_what_it_does(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    create(&mut ui, "Daily report");
+    ui.go("Workflows");
+    ui.wait_for_label("Daily report");
+    ui.click("Daily report");
+    ui.wait_for_label("Definition");
+
+    // A blank workflow runs only when someone starts it, and has not run yet.
+    ui.wait_for_text("Only when you run it.");
+    ui.click("Steps");
+    ui.wait_for_text("start");
+    ui.click("Runs");
+    ui.wait_for_text("This workflow has not run yet.");
+    ui.click("Definition");
+    ui.wait_for_label("Workflow definition");
+}

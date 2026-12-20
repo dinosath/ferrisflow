@@ -1,7 +1,7 @@
 //! The offline path: the same `Backend` the web app uses, backed by the embedded core.
 #![cfg(feature = "local")]
 
-use ferrisflow_client::{AiProviderDraft, Backend, ErrorKind, ListQuery, LocalBackend, UserDraft, WorkflowDraft};
+use ferrisflow_client::{AiProviderDraft, Backend, ErrorKind, ListQuery, LocalBackend, NextRuns, UserDraft, WorkflowDraft};
 use ferrisflow_core::{Core, OpenOptions};
 
 async fn backend() -> (LocalBackend, std::path::PathBuf) {
@@ -415,5 +415,22 @@ async fn runs_can_be_acknowledged_and_unknown_ones_are_not_found() {
     assert_eq!(backend.unacknowledged_failures().await.unwrap(), 0);
     let refused = backend.acknowledge_execution(9_999).await.unwrap_err();
     assert_eq!(refused.kind(), ErrorKind::NotFound, "{}", refused.message());
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_schedule_reports_its_next_runs() {
+    let (backend, path) = backend().await;
+    let mut draft = WorkflowDraft::blank("Hourly sync");
+    let mut document: serde_json::Value = serde_json::from_str(&draft.definition_json).unwrap();
+    document["schedule"] = serde_json::json!({ "every": { "minutes": 5 } });
+    draft.definition_json = document.to_string();
+    let scheduled = backend.create_workflow(&draft).await.unwrap();
+    let next = backend.next_runs(scheduled.id, 3).await.unwrap();
+    assert_eq!(next.trigger.as_deref(), Some("every"));
+    assert_eq!(next.at.len(), 3, "{next:?}");
+
+    let manual = backend.create_workflow(&WorkflowDraft::blank("Manual only")).await.unwrap();
+    assert_eq!(backend.next_runs(manual.id, 3).await.unwrap(), NextRuns::default());
     let _ = std::fs::remove_file(path);
 }

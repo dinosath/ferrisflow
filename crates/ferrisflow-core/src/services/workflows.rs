@@ -230,6 +230,14 @@ impl<'a> Workflows<'a> {
             .await?)
     }
 
+    /// The next `count` times a saved workflow's schedule fires.
+    pub async fn next_runs(&self, id: i32, count: usize) -> CoreResult<crate::workflow_schedules::NextRuns> {
+        let workflow = self.load(id).await?;
+        let definition: Value = serde_json::from_str(&normalize_ows_json(&workflow.definition_json)?)
+            .map_err(|error| CoreError::Invalid(format!("the stored definition is not JSON: {error}")))?;
+        crate::workflow_schedules::next_runs(&definition, chrono::Utc::now().timestamp(), count)
+    }
+
     /// Run a saved workflow by id.
     pub async fn run_saved(&self, id: i32, input: Option<Value>) -> CoreResult<Value> {
         let workflow = self.load(id).await?;

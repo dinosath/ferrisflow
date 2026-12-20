@@ -203,6 +203,66 @@ pub fn home_order<'a>(executions: &'a [Execution], day: &str) -> Vec<&'a Executi
     todays
 }
 
+/// How a workflow starts, in a few words for a list: "Hourly", "Every 5 minutes", "Cron: 0 0 * * *",
+/// "After each run", or "Run by hand" when it has no schedule.
+pub fn trigger_summary(definition_json: &str) -> String {
+    let Some(schedule) = serde_json::from_str::<Value>(definition_json).ok().and_then(|document| document.get("schedule").cloned())
+    else {
+        return "Run by hand".to_owned();
+    };
+    if let Some(cron) = schedule.get("cron").and_then(Value::as_str) {
+        return format!("Cron: {cron}");
+    }
+    if schedule.get("after").is_some() {
+        return "After each run".to_owned();
+    }
+    let Some(every) = schedule.get("every") else {
+        return "Run by hand".to_owned();
+    };
+    let amount = |key: &str| every.get(key).and_then(Value::as_i64).unwrap_or(0);
+    match (amount("days"), amount("hours"), amount("minutes"), amount("seconds")) {
+        (1, 0, 0, 0) => "Daily".to_owned(),
+        (0, 1, 0, 0) => "Hourly".to_owned(),
+        (0, 0, 1, 0) => "Every minute".to_owned(),
+        (0, 0, minutes, 0) if minutes > 1 => format!("Every {minutes} minutes"),
+        (0, hours, 0, 0) if hours > 1 => format!("Every {hours} hours"),
+        (0, 0, 0, seconds) if seconds > 0 => format!("Every {seconds} seconds"),
+        (days, _, _, _) if days > 1 => format!("Every {days} days"),
+        _ => "On a schedule".to_owned(),
+    }
+}
+
+/// One step of a workflow as its definition names it: the step's name and its task kind (the
+/// `call` target, or the step's first key such as `set` or `do`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StepSummary {
+    pub name: String,
+    pub kind: String,
+}
+
+/// The steps in a definition's `do` list, in order. A definition without a list has none.
+pub fn steps_of(definition_json: &str) -> Vec<StepSummary> {
+    let Some(steps) = serde_json::from_str::<Value>(definition_json)
+        .ok()
+        .and_then(|document| document.get("do").and_then(Value::as_array).cloned())
+    else {
+        return Vec::new();
+    };
+    steps
+        .iter()
+        .filter_map(|step| {
+            let (name, body) = step.as_object()?.iter().next()?;
+            let kind = body
+                .get("call")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .or_else(|| body.as_object().and_then(|fields| fields.keys().next().cloned()))
+                .unwrap_or_else(|| "step".to_owned());
+            Some(StepSummary { name: name.clone(), kind })
+        })
+        .collect()
+}
+
 /// The UTC calendar day as `YYYY-MM-DD`, the same clock the core stamps runs with.
 pub fn today_utc() -> String {
     let seconds = SystemTime::now().duration_since(UNIX_EPOCH).map(|duration| duration.as_secs()).unwrap_or(0);
@@ -371,6 +431,33 @@ mod tests {
             order,
             vec!["2026-12-18T09:00:00", "2026-12-18T08:00:00", "2026-12-18T11:00:00", "2026-12-18T10:00:00"]
         );
+    }
+
+    #[test]
+    fn a_workflow_list_names_how_each_workflow_starts() {
+        let summary = |schedule: &str| trigger_summary(&format!(r#"{{"schedule":{schedule}}}"#));
+        assert_eq!(summary(r#"{"every":{"hours":1}}"#), "Hourly");
+        assert_eq!(summary(r#"{"every":{"days":1}}"#), "Daily");
+        assert_eq!(summary(r#"{"every":{"minutes":5}}"#), "Every 5 minutes");
+        assert_eq!(summary(r#"{"every":{"minutes":1}}"#), "Every minute");
+        assert_eq!(summary(r#"{"cron":"0 0 * * *"}"#), "Cron: 0 0 * * *");
+        assert_eq!(summary(r#"{"after":{"seconds":5}}"#), "After each run");
+        assert_eq!(trigger_summary(r#"{"do":[]}"#), "Run by hand");
+        assert_eq!(trigger_summary("not json"), "Run by hand");
+    }
+
+    #[test]
+    fn steps_are_read_from_the_do_list_with_their_task_kind() {
+        let definition = r#"{"do":[
+            {"fetch":{"call":"http","with":{"url":"https://example.com"}}},
+            {"store":{"set":{"count":1}}},
+            {"loop":{"do":[]}}
+        ]}"#;
+        let steps = steps_of(definition);
+        let pairs: Vec<(&str, &str)> = steps.iter().map(|s| (s.name.as_str(), s.kind.as_str())).collect();
+        assert_eq!(pairs, vec![("fetch", "http"), ("store", "set"), ("loop", "do")]);
+        assert!(steps_of("not json").is_empty());
+        assert!(steps_of("{}").is_empty());
     }
 
     #[test]

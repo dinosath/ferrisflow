@@ -88,6 +88,20 @@ async fn list_executions(State(state): State<AppState>) -> Result<impl IntoRespo
     Ok(Json(state.workflows().executions().await.map_err(api_error)?))
 }
 
+#[derive(Debug, Deserialize)]
+struct NextRunsQuery {
+    #[serde(default)]
+    count: Option<usize>,
+}
+
+/// The next times a workflow's schedule fires. `count` defaults to 5 and is capped at 20.
+async fn next_runs(
+    State(state): State<AppState>, Path(id): Path<i32>, Query(query): Query<NextRunsQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    let count = query.count.unwrap_or(5).clamp(1, 20);
+    Ok(Json(state.workflows().next_runs(id, count).await.map_err(api_error)?))
+}
+
 async fn acknowledge_execution(
     State(state): State<AppState>, Path(id): Path<i32>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -207,6 +221,7 @@ pub fn routes() -> axum::Router<AppState> {
         .route("/api/executions/unacknowledged-failures", get(unacknowledged_failures))
         .route("/api/executions/{id}/acknowledge", put(acknowledge_execution))
         .route("/api/workflows/{id}", get(read_one).put(update).delete(remove))
+        .route("/api/workflows/{id}/next-runs", get(next_runs))
         // Custom workflow routes stay inside the API namespace so this catch-all
         // can coexist with the static web client fallback.
         .route("/api/{*path}", any(dispatch_rest_api))

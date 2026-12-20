@@ -4,7 +4,7 @@ use crate::{
     ContentView, MenuItem, Plugin,
     DatabaseTables, TableRecords,
     AiProvider, AiProviderDraft, AuthOptions, Backend, User, UserDraft, BackendError, BackendKind, BackendResult,
-    ChatReply, ChatTurn, Execution, ErrorKind, ListQuery, Page, Principal, RunOutcome, Validation,
+    ChatReply, ChatTurn, Execution, ErrorKind, ListQuery, NextRuns, Page, Principal, RunOutcome, Validation,
     Workflow, WorkflowDraft,
 };
 use async_trait::async_trait;
@@ -202,6 +202,10 @@ impl Backend for HttpBackend {
 
     async fn executions(&self) -> BackendResult<Vec<Execution>> {
         self.json(self.request(Method::GET, "/api/executions")).await
+    }
+
+    async fn next_runs(&self, id: i32, count: usize) -> BackendResult<NextRuns> {
+        self.json(self.request(Method::GET, &format!("/api/workflows/{id}/next-runs?count={count}"))).await
     }
 
     async fn acknowledge_execution(&self, id: i32) -> BackendResult<()> {

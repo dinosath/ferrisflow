@@ -4,7 +4,7 @@ use crate::{
     ContentView, MenuItem, Plugin,
     DatabaseTables, TableRecords,
     AiProvider, AiProviderDraft, AuthOptions, Backend, User, UserDraft, BackendError, BackendKind, BackendResult,
-    ChatReply, ChatTurn, ErrorKind, Execution, ListQuery, Page, Principal, RunOutcome, Validation,
+    ChatReply, ChatTurn, ErrorKind, Execution, ListQuery, NextRuns, Page, Principal, RunOutcome, Validation,
     Workflow, WorkflowDraft,
 };
 use async_trait::async_trait;
@@ -133,6 +133,10 @@ impl Backend for LocalBackend {
 
     async fn executions(&self) -> BackendResult<Vec<Execution>> {
         self.on_core(|core| async move { convert(core.workflows().executions().await?) }).await
+    }
+
+    async fn next_runs(&self, id: i32, count: usize) -> BackendResult<NextRuns> {
+        self.on_core(move |core| async move { convert(core.workflows().next_runs(id, count).await?) }).await
     }
 
     async fn acknowledge_execution(&self, id: i32) -> BackendResult<()> {

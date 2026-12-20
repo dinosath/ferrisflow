@@ -8,7 +8,7 @@ use ferrisflow_client::{
 };
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::{
-    App, AnyElement, IntoElement, ParentElement as _, Styled as _, div, relative,
+    App, AnyElement, Hsla, IntoElement, ParentElement as _, Styled as _, div, relative,
     component::{ActiveTheme as _, h_flex, v_flex},
     prelude::FluentBuilder as _,
 };
@@ -41,14 +41,21 @@ pub fn timeline_block(steps: &[ExecutionStep], cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn step_row(bar: &TimelineBar, cx: &App) -> impl IntoElement {
+/// The colour of a run's state, used by its bars. The state is also named in text, so colour is
+/// never the only cue.
+pub fn bead_colour(status: &str, cx: &App) -> Hsla {
     let theme = cx.theme();
-    let colour = match bead(&bar.status) {
+    match bead(status) {
         Bead::Done => theme.success,
         Bead::Failed => theme.danger,
         Bead::Running => theme.accent,
         _ => theme.muted_foreground,
-    };
+    }
+}
+
+fn step_row(bar: &TimelineBar, cx: &App) -> impl IntoElement {
+    let theme = cx.theme();
+    let colour = bead_colour(&bar.status, cx);
     let duration = bar.duration_ms.map(format::duration).unwrap_or_default();
     v_flex()
         .gap_1()

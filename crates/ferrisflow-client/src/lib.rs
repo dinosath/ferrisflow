@@ -26,7 +26,7 @@ pub use remote::Remote;
 pub use local::LocalBackend;
 pub use types::{
     AiProvider, AiProviderDraft, AuthOptions, ChatReply, ChatTurn, ContentView, DatabaseTables, Execution,
-    ExecutionStep, ListQuery, MenuItem, Page, Plugin, Principal, RunOutcome, TableRecords, User, UserDraft, Validation, Workflow, WorkflowDraft,
+    ExecutionStep, ListQuery, MenuItem, NextRuns, Page, Plugin, Principal, RunOutcome, TableRecords, User, UserDraft, Validation, Workflow, WorkflowDraft,
 };
 
 use async_trait::async_trait;
@@ -69,6 +69,8 @@ pub trait Backend {
     async fn run_workflow(&self, id: i32, input: Option<Value>) -> BackendResult<RunOutcome>;
 
     async fn executions(&self) -> BackendResult<Vec<Execution>>;
+    /// The next `count` times a workflow's schedule fires.
+    async fn next_runs(&self, id: i32, count: usize) -> BackendResult<NextRuns>;
     /// Marks a run as opened, so a failed one stops being pinned on Home.
     async fn acknowledge_execution(&self, id: i32) -> BackendResult<()>;
     /// How many failed runs nobody has opened yet.
