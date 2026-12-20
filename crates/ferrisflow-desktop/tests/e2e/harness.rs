@@ -1,0 +1,274 @@
+//! A headless window running the real app on a fresh offline database.
+
+use ferrisflow_local::LocalStore;
+use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext as _, Bounds, Modifiers, MouseButton, PinchEvent, PlatformInput, Role, ScrollDelta, ScrollEvent, ScrollSource, TestAppContext, TouchPhase, Window, WindowBounds,
+    WindowOptions, point, px, size,
+};
+use std::time::{Duration, Instant};
+
+const TIMEOUT: Duration = Duration::from_secs(10);
+
+pub struct Ui<'a> {
+    pub cx: &'a mut TestAppContext,
+    handle: AnyWindowHandle,
+    _store: LocalStore,
+    _dir: tempfile::TempDir,
+}
+
+impl<'a> Ui<'a> {
+    /// Open the app and wait until the sidebar is there.
+    pub async fn start(cx: &'a mut TestAppContext) -> Ui<'a> {
+        cx.executor().allow_parking();
+        cx.update(ferrisflow_ui::init);
+        let dir = tempfile::tempdir().unwrap();
+        let store = LocalStore::open(dir.path()).unwrap();
+        let backend = store.backend();
+        let (handle, _) = cx
+            .update(|cx| {
+                gpui_kit::open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                            Default::default(),
+                            size(px(1300.), px(800.)),
+                        ))),
+                        ..Default::default()
+                    },
+                    cx,
+                    move |window, cx| cx.new(|cx| ferrisflow_ui::FerrisflowApp::new(backend, window, cx)),
+                )
+            })
+            .await
+            .expect("open the window");
+        let mut ui = Ui { cx, handle, _store: store, _dir: dir };
+        ui.wait_for_label("Data tables");
+        ui
+    }
+
+    pub fn with<R>(&mut self, run: impl FnOnce(&mut Window, &mut App) -> R) -> R {
+        self.cx.update_window(self.handle, |_, window, cx| run(window, cx)).unwrap()
+    }
+
+    /// Let queued work and the database's replies reach the views.
+    pub fn settle(&mut self) {
+        for _ in 0..3 {
+            self.cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        self.cx.run_until_parked();
+        self.with(|window, cx| window.render_frame(cx));
+    }
+
+    /// Every label on screen, for failure messages.
+    pub fn labels(&mut self) -> Vec<String> {
+        self.with(|window, _| {
+            let mut labels: Vec<String> = window
+                .elements()
+                .into_iter()
+                .filter(|element| element.visible())
+                .filter_map(|element| element.label().map(str::to_owned))
+                .collect();
+            labels.dedup();
+            labels
+        })
+    }
+
+    pub fn has(&mut self, label: &str) -> bool {
+        self.settle();
+        self.with(|window, _| window.find_all_by_label(label).iter().any(|element| element.visible()))
+    }
+
+    /// How many visible elements have a label starting with `prefix`.
+    pub fn count_prefixed(&mut self, prefix: &str) -> usize {
+        self.settle();
+        self.labels().iter().filter(|label| label.starts_with(prefix)).count()
+    }
+
+    pub fn wait_until(&mut self, what: &str, mut done: impl FnMut(&mut Ui<'a>) -> bool) {
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            if done(self) {
+                return;
+            }
+            if Instant::now() > deadline {
+                panic!("timed out waiting for {what}; on screen: {:?}", self.labels());
+            }
+        }
+    }
+
+
+    /// Whether a visible text element shows exactly this text. Labels only cover controls, so
+    /// plain copy such as an empty state is read from the text the screen paints.
+    pub fn shows_text(&mut self, text: &str) -> bool {
+        self.settle();
+        self.with(|window, _| {
+            gpui_kit::base::test_support::texts(window).iter().any(|shown| shown.visible() && shown.text() == text)
+        })
+    }
+
+    pub fn wait_for_text(&mut self, text: &str) {
+        self.wait_until(&format!("the text {text:?}"), |ui| ui.shows_text(text));
+    }
+    pub fn wait_for_label(&mut self, label: &str) {
+        self.wait_until(&format!("“{label}”"), |ui| ui.has(label));
+    }
+
+    pub fn wait_until_gone(&mut self, label: &str) {
+        self.wait_until(&format!("“{label}” to go away"), |ui| !ui.has(label));
+    }
+
+    /// Click the last visible element with this label (a dialog draws after the page).
+    pub fn click(&mut self, label: &str) {
+        self.click_matching(label, None)
+    }
+
+    pub fn click_role(&mut self, role: Role, label: &str) {
+        self.click_matching(label, Some(role))
+    }
+
+    fn click_matching(&mut self, label: &str, role: Option<Role>) {
+        self.wait_until(&format!("“{label}” to click"), |ui| {
+            ui.has(label)
+        });
+        let found = self.with(|window, _| {
+            window
+                .find_all_by_label(label)
+                .into_iter()
+                .filter(|element| element.visible() && role.is_none_or(|role| element.role() == Some(role)))
+                .map(|element| element.bounds().center())
+                .next_back()
+        });
+        let Some(at) = found else { panic!("no visible “{label}”; on screen: {:?}", self.labels()) };
+        self.with(|window, cx| {
+            window.pointer_move(at, None, cx);
+            window.pointer_down(at, MouseButton::Left, cx);
+            window.pointer_up(at, MouseButton::Left, cx);
+        });
+        self.settle();
+    }
+
+    pub fn type_text(&mut self, text: &str) {
+        self.with(|window, cx| window.input(text, cx));
+        self.settle();
+    }
+
+    pub fn press(&mut self, key: &str) {
+        self.with(|window, cx| window.press(key, cx));
+        self.settle();
+    }
+
+    /// Click a field by its label, then type into it.
+    pub fn fill(&mut self, label: &str, text: &str) {
+        self.click(label);
+        self.type_text(text);
+    }
+
+    /// Open a sidebar destination.
+    pub fn go(&mut self, destination: &str) {
+        self.click_role(Role::TreeItem, destination);
+    }
+
+    pub fn value_of(&mut self, label: &str) -> Option<String> {
+        self.settle();
+        self.with(|window, _| window.try_find_by_label(label).and_then(|element| element.value().map(str::to_owned)))
+    }
+
+    /// Width of the first visible element with this label and role.
+    pub fn width_of(&mut self, role: Role, label: &str) -> f32 {
+        self.settle();
+        self.with(|window, _| {
+            let element = window
+                .find_all_by_label(label)
+                .into_iter()
+                .find(|element| element.role() == Some(role) && element.visible())
+                .expect("element to measure");
+            element.bounds().size.width.into()
+        })
+    }
+
+    pub fn disabled(&mut self, label: &str) -> bool {
+        self.settle();
+        self.with(|window, _| window.find_by_label(label).disabled() == Some(true))
+    }
+
+    /// Drag the element labelled `from` onto the element labelled `to`, from centre to centre.
+    pub fn drag_label_onto(&mut self, from: &str, to: &str) {
+        self.wait_for_label(from);
+        self.wait_for_label(to);
+        let start = self.center_of(from);
+        let end = self.center_of(to);
+        self.drag(start, end);
+    }
+
+    /// The centre of the first visible element with this label, in window pixels.
+    pub fn center_of(&mut self, label: &str) -> (f32, f32) {
+        self.settle();
+        self.with(|window, _| {
+            let bounds = window.find_all_by_label(label).into_iter().find(|element| element.visible()).map(|element| element.bounds());
+            let Some(bounds) = bounds else { panic!("no visible element labelled {label:?}") };
+            let center = bounds.center();
+            (center.x.into(), center.y.into())
+        })
+    }
+
+
+    /// A scroll with Ctrl held at a point, as the canvas zoom gesture sends it. `up` zooms in.
+    pub fn ctrl_scroll(&mut self, at: (f32, f32), up: bool) {
+        self.wheel(at, up, true);
+    }
+
+    /// A wheel scroll at a point, with or without Ctrl held.
+    pub fn wheel(&mut self, at: (f32, f32), up: bool, control: bool) {
+        let lines = if up { 40.0 } else { -40.0 };
+        self.with(|window, cx| {
+            window.pointer_move(point(px(at.0), px(at.1)), None, cx);
+        });
+        // The hit test that routes scroll and pinch events is computed when a frame is drawn.
+        self.settle();
+        self.with(|window, cx| {
+            window.dispatch_event(
+                PlatformInput::Scroll(ScrollEvent {
+                    position: point(px(at.0), px(at.1)),
+                    delta: ScrollDelta::Pixels(point(px(0.), px(lines))),
+                    modifiers: Modifiers { control, ..Default::default() },
+                    touch_phase: TouchPhase::Moved,
+                    source: ScrollSource::Pointer,
+                }),
+                cx,
+            );
+        });
+        self.settle();
+    }
+
+    /// A pinch gesture at a point. A positive `change` zooms in by that fraction.
+    pub fn pinch(&mut self, at: (f32, f32), change: f32) {
+        self.with(|window, cx| {
+            window.pointer_move(point(px(at.0), px(at.1)), None, cx);
+        });
+        // The hit test that routes scroll and pinch events is computed when a frame is drawn.
+        self.settle();
+        self.with(|window, cx| {
+            window.dispatch_event(
+                PlatformInput::Pinch(PinchEvent {
+                    position: point(px(at.0), px(at.1)),
+                    delta: change,
+                    modifiers: Modifiers::default(),
+                    phase: TouchPhase::Moved,
+                }),
+                cx,
+            );
+        });
+        self.settle();
+    }
+    pub fn drag(&mut self, from: (f32, f32), to: (f32, f32)) {
+        self.with(|window, cx| window.drag(point(px(from.0), px(from.1)), point(px(to.0), px(to.1)), cx));
+        self.settle();
+    }
+
+    /// Fail when any screen shows a load error.
+    pub fn assert_no_load_error(&mut self, screen: &str) {
+        self.settle();
+        assert!(!self.has("Try again"), "{screen} failed to load; on screen: {:?}", self.labels());
+    }
+}

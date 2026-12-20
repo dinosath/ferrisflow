@@ -127,16 +127,23 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
             echo "$HOME/.cargo/bin" >> $GITHUB_PATH
           fi
+      - name: "Install the libraries the GPUI app builds against"
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config \
+            libfontconfig1-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libxcb1-dev libasound2-dev libvulkan-dev
       - name: "Install Rust web target"
         uses: "dtolnay/rust-toolchain@stable"
         with:
           "targets": "wasm32-unknown-unknown"
-      - name: "Install Dioxus CLI"
+      - name: "Install trunk"
         uses: "taiki-e/install-action@v2"
         with:
-          "tool": "dioxus-cli@0.7.10"
-      - name: "Build Dioxus fullstack server and frontend assets"
-        run: "dx build --platform web --fullstack true --profile web-release --no-default-features --features web,fullstack"
+          "tool": "trunk"
+      - name: "Build the web app"
+        working-directory: "crates/ferrisflow-web"
+        run: "trunk build --release"
       - uses: swatinem/rust-cache@v2
         with:
           key: ${{ join(matrix.targets, '-') }}
@@ -158,16 +165,6 @@ jobs:
           # Actually do builds and make zips and whatnot
           dist build ${{ needs.plan.outputs.tag-flag }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
           echo "dist ran successfully"
-
-      - name: Patch release CLI with Dioxus fullstack binary
-        if: contains(matrix.targets, 'x86_64-unknown-linux-gnu')
-        run: cargo run --manifest-path e2e/Cargo.toml --bin replace_release_binary -- target/distrib/ferrisflow-x86_64-unknown-linux-gnu.tar.xz target/dx/ferrisflow/release/web/server dist-manifest.json
-
-      - name: Verify release CLI stylesheet assets
-        if: contains(matrix.targets, 'x86_64-unknown-linux-gnu')
-        env:
-          FERRISFLOW_RELEASE_ARCHIVE: ${{ github.workspace }}/target/distrib/ferrisflow-x86_64-unknown-linux-gnu.tar.xz
-        run: cargo test --manifest-path e2e/Cargo.toml --test release_styles
 
       - id: cargo-dist
         name: Post-build
