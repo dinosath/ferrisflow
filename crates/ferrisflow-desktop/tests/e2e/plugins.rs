@@ -207,7 +207,7 @@ async fn a_workflow_list_view_lists_only_the_workflows_it_names(cx: &mut TestApp
 
 /// A plugin with three menu entries: one to a screen of the app, one to a web address, and one to a
 /// path the app has no screen for.
-const MENU_PLUGIN: &str = r#"{"plugin":{"id":"acme.menu","name":"Menu plugin","version":"1.0.0"},"menuItems":[{"label":"Menu board","path":"/plugins/acme.menu"},{"label":"Menu docs","path":"https://example.com/docs"},{"label":"Menu nowhere","path":"/no/such/screen"}]}"#;
+pub const MENU_PLUGIN: &str = r#"{"plugin":{"id":"acme.menu","name":"Menu plugin","version":"1.0.0"},"menuItems":[{"label":"Menu board","path":"/plugins/acme.menu"},{"label":"Menu docs","path":"https://example.com/docs"},{"label":"Menu nowhere","path":"/no/such/screen"}]}"#;
 
 #[gpui_kit::test]
 async fn a_plugins_menu_entries_join_the_navigation_and_leave_with_it(cx: &mut TestAppContext) {

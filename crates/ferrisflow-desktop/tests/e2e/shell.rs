@@ -86,3 +86,28 @@ async fn a_narrow_window_swaps_the_rail_for_labelled_bottom_tabs(cx: &mut TestAp
     ui.press("enter");
     ui.wait_for_label("Import plugin…");
 }
+
+#[gpui_kit::test]
+async fn a_narrow_window_lists_a_plugins_menu_entries_after_the_fixed_tabs(cx: &mut TestAppContext) {
+    let mut ui = Ui::start_with_width(cx, 600.).await;
+    ui.press(if cfg!(target_os = "macos") { "cmd-k" } else { "ctrl-k" });
+    ui.wait_for_label("Command palette");
+    ui.type_text("Plugins");
+    ui.press("enter");
+    ui.wait_for_label("Import plugin…");
+    ui.click("Import plugin…");
+    ui.fill("Plugin package JSON", crate::plugins::MENU_PLUGIN);
+    ui.click("Import");
+    crate::plugins::confirm_install(&mut ui);
+
+    // The entry that leads somewhere is a tab; the one with no screen is left out.
+    ui.wait_for_label("Menu board");
+    assert!(!ui.has("Menu nowhere"), "{:?}", ui.labels());
+
+    // It opens its screen from the tab bar: go to another plugin's screen first, then come back.
+    ui.click("Content types");
+    ui.wait_for_label("Create…");
+    assert!(!ui.has("Export"), "now on the Content types screen: {:?}", ui.labels());
+    ui.click("Menu board");
+    ui.wait_for_label("Export");
+}

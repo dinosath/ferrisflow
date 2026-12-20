@@ -385,20 +385,25 @@ impl Workspace {
     /// The bottom tabs on a narrow window. "More" opens the settings hub.
     fn render_tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self.route.destination();
+        // The tabs scroll sideways, so a plugin's entries can follow the fixed ones on a narrow window.
         let mut bar = h_flex()
+            .id("tab-bar")
             .w_full()
             .flex_none()
             .justify_around()
+            .overflow_x_scroll()
             .py_2()
             .border_t_1()
             .border_color(cx.theme().border)
             .bg(cx.theme().background);
+        let on_plugin_entry = self.plugin_menu.iter().any(|item| self.leads_here(item));
         for (label, route) in BOTTOM_TABS {
-            let active = route.destination() == current;
+            let active = route.destination() == current && !(label == "Pages" && on_plugin_entry);
             let target = route.clone();
             bar = bar.child(
                 div()
                     .id(label)
+                    .flex_none()
                     .flex()
                     .flex_col()
                     .items_center()
@@ -410,6 +415,35 @@ impl Workspace {
                     .when(active, |tab| tab.bg(cx.theme().accent))
                     .child(div().text_xs().child(label).test_text(label))
                     .on_click(cx.listener(move |this, _, window, cx| this.go(target.clone(), window, cx))),
+            );
+        }
+        for item in self.plugin_menu.clone() {
+            let target = plugin_menu::target(&item);
+            let label = SharedString::from(item.label.clone());
+            let open = cx.listener(move |this, _, window, cx| match target.clone() {
+                Some(plugin_menu::Target::Page(route)) => this.go(route, window, cx),
+                Some(plugin_menu::Target::Link(url)) => cx.open_url(&url),
+                None => {}
+            });
+            bar = bar.child(
+                div()
+                    .id(SharedString::from(format!("plugin-tab-{}-{}", item.plugin_uid, item.label)))
+                    .test_support()
+                    .role(Role::TreeItem)
+                    .aria_label(label.clone())
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_1()
+                    .py_1()
+                    .px_2()
+                    .rounded(cx.theme().radius_lg)
+                    .cursor_pointer()
+                    .when(self.leads_here(&item), |tab| tab.bg(cx.theme().accent))
+                    .child(Icon::new(plugin_menu::icon(item.icon.as_deref())))
+                    .child(div().text_xs().child(label.clone()).test_text(label))
+                    .on_click(open),
             );
         }
         bar
