@@ -42,7 +42,7 @@ impl<'a> Ui<'a> {
             .await
             .expect("open the window");
         let mut ui = Ui { cx, handle, _store: store, _dir: dir };
-        ui.wait_for_label("Data tables");
+        ui.wait_for_label("Home");
         ui
     }
 
@@ -77,6 +77,17 @@ impl<'a> Ui<'a> {
     pub fn has(&mut self, label: &str) -> bool {
         self.settle();
         self.with(|window, _| window.find_all_by_label(label).iter().any(|element| element.visible()))
+    }
+
+    /// Whether a visible element with this role and label is on screen.
+    pub fn has_role(&mut self, role: Role, label: &str) -> bool {
+        self.settle();
+        self.with(|window, _| {
+            window
+                .find_all_by_label(label)
+                .iter()
+                .any(|element| element.visible() && element.role() == Some(role))
+        })
     }
 
     /// How many visible elements have a label starting with `prefix`.
@@ -172,19 +183,6 @@ impl<'a> Ui<'a> {
     pub fn value_of(&mut self, label: &str) -> Option<String> {
         self.settle();
         self.with(|window, _| window.try_find_by_label(label).and_then(|element| element.value().map(str::to_owned)))
-    }
-
-    /// Width of the first visible element with this label and role.
-    pub fn width_of(&mut self, role: Role, label: &str) -> f32 {
-        self.settle();
-        self.with(|window, _| {
-            let element = window
-                .find_all_by_label(label)
-                .into_iter()
-                .find(|element| element.role() == Some(role) && element.visible())
-                .expect("element to measure");
-            element.bounds().size.width.into()
-        })
     }
 
     pub fn disabled(&mut self, label: &str) -> bool {

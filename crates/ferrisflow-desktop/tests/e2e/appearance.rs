@@ -9,7 +9,8 @@ fn is_dark(ui: &mut Ui) -> bool {
 #[gpui_kit::test]
 async fn the_chosen_theme_applies_and_is_remembered(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx).await;
-    ui.click("This device");
+    ui.go("Settings");
+    ui.click("Appearance");
     ui.wait_for_text("Theme: System");
 
     ui.click("Dark");
@@ -17,8 +18,9 @@ async fn the_chosen_theme_applies_and_is_remembered(cx: &mut TestAppContext) {
     assert!(is_dark(&mut ui), "choosing Dark should switch the app to the dark mode");
 
     // The choice is stored, so it still applies after leaving and returning to the page.
-    ui.go("Overview");
-    ui.click("This device");
+    ui.go("Home");
+    ui.go("Settings");
+    ui.click("Appearance");
     ui.wait_for_text("Theme: Dark");
 
     ui.click("Light");

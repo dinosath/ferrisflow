@@ -4,7 +4,8 @@ use gpui_kit::TestAppContext;
 #[gpui_kit::test]
 async fn account_shows_identity_and_refuses_bad_user_input(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx).await;
-    ui.click("This device");
+    ui.go("Settings");
+    ui.click("Account");
     ui.wait_for_label("New user…");
     ui.assert_no_load_error("Account");
 
@@ -26,7 +27,8 @@ async fn account_shows_identity_and_refuses_bad_user_input(cx: &mut TestAppConte
 #[gpui_kit::test]
 async fn a_user_can_be_created_edited_and_deleted(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx).await;
-    ui.click("This device");
+    ui.go("Settings");
+    ui.click("Account");
     ui.wait_for_label("New user…");
 
     ui.click("New user…");
@@ -61,7 +63,8 @@ async fn a_user_can_be_created_edited_and_deleted(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn duplicate_usernames_are_refused(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx).await;
-    ui.click("This device");
+    ui.go("Settings");
+    ui.click("Account");
     ui.wait_for_label("New user…");
 
     ui.click("New user…");

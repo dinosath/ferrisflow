@@ -5,13 +5,13 @@
 
 use crate::nav::{Navigate, Route};
 use crate::parts;
-use ferrisflow_client::{Backend, ContentView, Remote};
+use ferrisflow_client::{Backend, ContentView, MenuItem, Remote};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Disableable as _, WindowExt as _, button::ButtonVariants as _, notification::NotificationType};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _,
-    Task, Window, div,
+    SharedString, Task, Window, div,
     component::{
         ActiveTheme as _,
         button::Button,
@@ -30,6 +30,8 @@ const PAGE_TYPE: &str = "core.page";
 pub struct Pages {
     backend: Rc<dyn Backend>,
     views: Remote<Vec<ContentView>>,
+    /// Pages that enabled plugins add, listed above the pages the app has.
+    plugin_pages: Vec<MenuItem>,
     _load: Option<Task<()>>,
 }
 
@@ -46,7 +48,7 @@ fn kind_label(view_type: &str) -> String {
 
 impl Pages {
     pub fn new(backend: Rc<dyn Backend>, cx: &mut Context<Self>) -> Self {
-        let mut this = Self { backend, views: Remote::default(), _load: None };
+        let mut this = Self { backend, views: Remote::default(), plugin_pages: Vec::new(), _load: None };
         this.reload(cx);
         this
     }
@@ -56,7 +58,11 @@ impl Pages {
         let backend = self.backend.clone();
         self._load = Some(cx.spawn(async move |this, cx| {
             let result = backend.content_views().await;
+            // A failed read keeps the plugin pages as they were: they are a convenience, not the list.
+            let mut plugin_pages = backend.plugin_menu_items().await.unwrap_or_default();
+            plugin_pages.sort_by_key(|item| item.position);
             this.update(cx, |this, cx| {
+                this.plugin_pages = plugin_pages;
                 this.views.finish(revision, result);
                 cx.notify();
             })
@@ -189,6 +195,25 @@ impl Render for Pages {
             )
             .into_any_element()
         };
+        let mut plugin_row = h_flex().gap_2().flex_wrap();
+        for item in &self.plugin_pages {
+            let Some(route) = Route::from_path(&item.path) else { continue };
+            let id = SharedString::from(format!("plugin-page-{}-{}", item.plugin_uid, item.path));
+            plugin_row = plugin_row.child(
+                Button::new(id)
+                    .outline()
+                    .icon(IconName::Plug)
+                    .label(item.label.clone())
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(Navigate(route.clone())))),
+            );
+        }
+        let plugin_section = (!self.plugin_pages.is_empty()).then(|| {
+            v_flex()
+                .gap_2()
+                .pb_4()
+                .child(div().font_weight(gpui_kit::FontWeight::SEMIBOLD).child("Your pages"))
+                .child(plugin_row)
+        });
         v_flex()
             .size_full()
             .child(parts::page_header(
@@ -211,7 +236,16 @@ impl Render for Pages {
                     ),
                 cx,
             ))
-            .child(v_flex().id("pages-body").flex_1().min_h_0().p_6().overflow_y_scrollbar().child(body))
+            .child(
+                v_flex()
+                    .id("pages-body")
+                    .flex_1()
+                    .min_h_0()
+                    .p_6()
+                    .overflow_y_scrollbar()
+                    .children(plugin_section)
+                    .child(body),
+            )
     }
 }
 

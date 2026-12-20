@@ -8,6 +8,7 @@ mod app;
 mod data_tables;
 mod assets;
 mod executions;
+mod hubs;
 mod images;
 mod nav;
 mod overview;

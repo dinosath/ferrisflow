@@ -4,7 +4,7 @@ use gpui_kit::TestAppContext;
 #[gpui_kit::test]
 async fn a_search_can_be_saved_and_applied_again(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx).await;
-    ui.go("Data tables");
+    ui.go("Data");
     ui.fill("Search records", "nightly");
 
     ui.click("+ Custom view");
@@ -24,7 +24,7 @@ async fn a_search_can_be_saved_and_applied_again(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn a_saved_search_needs_a_name(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx).await;
-    ui.go("Data tables");
+    ui.go("Data");
     ui.click("+ Custom view");
     ui.click("Save");
     assert!(ui.has("View name"), "a blank name must keep the dialog open");
@@ -42,7 +42,7 @@ async fn only_enabled_plugins_add_tables_to_the_sidebar(cx: &mut TestAppContext)
     ui.click("Import");
     ui.wait_for_label("Remove Rows plugin");
 
-    ui.go("Data tables");
+    ui.go("Data");
     ui.wait_for_label("Acme rows");
 
     ui.go("Plugins");
@@ -52,7 +52,7 @@ async fn only_enabled_plugins_add_tables_to_the_sidebar(cx: &mut TestAppContext)
     ui.click("Disable");
     ui.wait_for_label("Enable");
 
-    ui.go("Data tables");
+    ui.go("Data");
     ui.wait_for_label("Search records");
     assert!(!ui.has("Acme rows"), "a disabled plugin must not add a table: {:?}", ui.labels());
 }
@@ -64,7 +64,7 @@ fn open_workflows_table(ui: &mut Ui, name: &str) {
     ui.fill("Workflow name", name);
     ui.click("Create");
     ui.wait_for_label("Check definition");
-    ui.go("Data tables");
+    ui.go("Data");
     ui.wait_for_label("Board");
 }
 
@@ -118,7 +118,7 @@ async fn the_form_edits_a_record_and_refuses_a_bad_version(cx: &mut TestAppConte
 #[gpui_kit::test]
 async fn an_applied_custom_view_is_the_selected_tab_until_a_layout_is_picked(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx).await;
-    ui.go("Data tables");
+    ui.go("Data");
     ui.fill("Search records", "nightly");
     ui.click("+ Custom view");
     ui.fill("View name", "Nightly jobs");

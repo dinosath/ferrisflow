@@ -1,9 +1,7 @@
 //! Who is signed in, what they may do, and workspace user accounts.
 
-use crate::{parts, theme};
-use ferrisflow_client::theme_palette::{THEME_PREFERENCE, ThemeChoice};
+use crate::parts;
 use ferrisflow_client::{Backend, BackendKind, Principal, Remote, User, UserDraft, format};
-use gpui_kit::base::TestTextExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -41,9 +39,7 @@ pub struct Account {
     principal: Principal,
     access: UserAdminAccess,
     users: Remote<Vec<User>>,
-    appearance: ThemeChoice,
     _load: Option<Task<()>>,
-    _appearance: Option<Task<()>>,
 }
 
 impl Account {
@@ -57,76 +53,13 @@ impl Account {
         } else {
             UserAdminAccess::Checking
         };
-        let mut this = Self {
-            backend,
-            principal,
-            access,
-            users: Remote::default(),
-            appearance: ThemeChoice::System,
-            _load: None,
-            _appearance: None,
-        };
+        let mut this = Self { backend, principal, access, users: Remote::default(), _load: None };
         match access {
             UserAdminAccess::Available => this.reload_users(cx),
             UserAdminAccess::Checking => this.check_access(window, cx),
             UserAdminAccess::ManagedExternally | UserAdminAccess::Restricted => {}
         }
-        this.load_appearance(cx);
         this
-    }
-
-    /// Shows the stored choice. The theme itself was applied when the app started.
-    fn load_appearance(&mut self, cx: &mut Context<Self>) {
-        let backend = self.backend.clone();
-        self._appearance = Some(cx.spawn(async move |this, cx| {
-            let choice = theme::load(backend).await;
-            this.update(cx, |this, cx| {
-                this.appearance = choice;
-                cx.notify();
-            })
-            .ok();
-        }));
-    }
-
-    /// Applies a light, dark or system theme now, and remembers it for the next start.
-    fn choose_appearance(&mut self, choice: ThemeChoice, cx: &mut Context<Self>) {
-        self.appearance = choice;
-        theme::apply(choice, cx);
-        let backend = self.backend.clone();
-        cx.spawn(async move |_, _| {
-            backend.set_preference(THEME_PREFERENCE, choice.as_preference()).await.ok();
-        })
-        .detach();
-        cx.notify();
-    }
-
-    fn render_appearance(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let muted = cx.theme().muted_foreground;
-        let current = self.appearance;
-        let mut choices = h_flex().gap_2();
-        for choice in [ThemeChoice::Light, ThemeChoice::Dark, ThemeChoice::System] {
-            let button = Button::new(SharedString::from(format!("appearance-{}", choice.as_preference())))
-                .label(choice.label())
-                .on_click(cx.listener(move |this, _, _, cx| this.choose_appearance(choice, cx)));
-            choices = choices.child(if choice == current { button.primary() } else { button.outline() });
-        }
-        // Recorded for the end-to-end tests, which read the chosen theme as text.
-        let recorded = format!("Theme: {}", current.label());
-        v_flex()
-            .gap_3()
-            .p_4()
-            .rounded(cx.theme().radius)
-            .border_1()
-            .border_color(cx.theme().border)
-            .child(div().font_weight(gpui_kit::FontWeight::SEMIBOLD).child("Appearance"))
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(muted)
-                    .child("Light and dark follow your choice. System follows this computer."),
-            )
-            .child(choices)
-            .child(div().text_sm().child(recorded.clone()).test_text(recorded))
     }
 
     fn check_access(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -424,7 +357,6 @@ impl Render for Account {
                     .p_6()
                     .gap_6()
                     .child(self.render_profile(cx))
-                    .child(self.render_appearance(cx))
                     .children(self.render_users_section(cx)),
             )
     }
