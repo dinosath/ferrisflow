@@ -7,6 +7,7 @@
 pub mod ai;
 pub mod content_views;
 pub mod credential_kinds;
+pub mod credential_scope;
 pub mod plugin_packages;
 pub mod plugins;
 pub mod preferences;

@@ -150,6 +150,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_credential_can_be_limited_to_a_group_over_rest() {
+        let app = app().await;
+        let body = json!({ "name": "crm", "kind": "bearer", "fields": { "token": "t" }, "scope": "group", "scope_target": "sales" });
+        let (status, made) = call(&app, "POST", "/api/credentials", Some(body)).await;
+        assert_eq!(status, StatusCode::CREATED, "{made}");
+        assert_eq!((made["data"]["scope"].as_str(), made["data"]["scope_target"].as_str()), (Some("group"), Some("sales")));
+        let bad = json!({ "name": "x", "kind": "bearer", "fields": { "token": "t" }, "scope": "workflow", "scope_target": "nope" });
+        let (status, _) = call(&app, "POST", "/api/credentials", Some(bad)).await;
+        assert!(status.is_client_error());
+    }
+
+    #[tokio::test]
     async fn the_key_status_is_served_and_a_key_in_a_file_can_be_rotated() {
         let app = app().await;
         let (status, body) = call(&app, "GET", "/api/encryption", None).await;

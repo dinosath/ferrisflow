@@ -4,7 +4,8 @@
 use crate::parts::{self, Choice, ChoiceState};
 use super::encryption::EncryptionBar;
 use ferrisflow_client::{
-    Backend, Credential, CredentialField, CredentialFieldType, CredentialKind, Remote, secrets,
+    Backend, Credential, CredentialField, CredentialFieldType, CredentialKind, ListQuery, Remote,
+    secrets::{self, ScopeTargets},
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestTextExt as _;
@@ -33,6 +34,8 @@ use std::{collections::BTreeMap, rc::Rc};
 struct Loaded {
     kinds: Vec<CredentialKind>,
     credentials: Vec<Credential>,
+    /// The plugins, groups and workflows a credential can be limited to.
+    targets: ScopeTargets,
 }
 
 pub struct Credentials {
@@ -55,7 +58,18 @@ impl Credentials {
         let backend = self.backend.clone();
         self._load = Some(cx.spawn(async move |this, cx| {
             let result = async {
-                Ok(Loaded { kinds: backend.credential_kinds().await?, credentials: backend.credentials().await? })
+                // The lists a scope can point at are a convenience: without them the screen still works.
+                let plugins = backend.plugins().await.unwrap_or_default();
+                let workflows = backend
+                    .list_workflows(&ListQuery { page_size: 500, ..ListQuery::default() })
+                    .await
+                    .map(|page| page.items)
+                    .unwrap_or_default();
+                Ok(Loaded {
+                    kinds: backend.credential_kinds().await?,
+                    credentials: backend.credentials().await?,
+                    targets: ScopeTargets::of(&plugins, &workflows),
+                })
             }
             .await;
             this.update(cx, |this, cx| {
@@ -68,11 +82,13 @@ impl Credentials {
     }
 
     fn edit(&mut self, credential: Option<Credential>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(kinds) = self.loaded.value().map(|loaded| loaded.kinds.clone()) else {
+        let Some((kinds, targets)) =
+            self.loaded.value().map(|loaded| (loaded.kinds.clone(), loaded.targets.clone()))
+        else {
             return;
         };
         let backend = self.backend.clone();
-        let form = cx.new(|cx| CredentialForm::new(backend, kinds, credential.clone(), window, cx));
+        let form = cx.new(|cx| CredentialForm::new(backend, kinds, targets, credential.clone(), window, cx));
         cx.subscribe_in(&form, window, |this, _, event: &FormEvent, window, cx| {
             window.close_sheet(cx);
             if matches!(event, FormEvent::Saved) {
@@ -142,6 +158,7 @@ impl Credentials {
                     TableRow::new()
                         .child(TableHead::new().w_56().child("Name"))
                         .child(TableHead::new().w_40().child("Kind"))
+                        .child(TableHead::new().w_48().child("Used by"))
                         .child(TableHead::new().child("Details"))
                         .child(TableHead::new().w_56().child("")),
                 ),
@@ -163,6 +180,10 @@ impl Credentials {
                             .child(div().child(credential.name.clone()).test_text(credential.name.clone())),
                     )
                     .child(TableCell::new().w_40().child(div().child(label.clone()).test_text(label)))
+                    .child(TableCell::new().w_48().text_color(cx.theme().muted_foreground).child({
+                        let used_by = secrets::scope_label(&credential.scope, credential.scope_target.as_deref());
+                        div().child(used_by.clone()).test_text(used_by)
+                    }))
                     .child(
                         TableCell::new()
                             .text_color(cx.theme().muted_foreground)
@@ -292,6 +313,12 @@ struct CredentialForm {
     name: Entity<InputState>,
     description: Entity<InputState>,
     kind: Entity<SelectState<Vec<Choice>>>,
+    targets: ScopeTargets,
+    scope: ChoiceState,
+    /// What the scope points at. Rebuilt whenever the scope changes.
+    target: ChoiceState,
+    /// The scope whose targets are listed.
+    scope_now: String,
     /// The kind whose fields are shown.
     current: String,
     fields: Vec<FieldInput>,
@@ -304,9 +331,22 @@ impl EventEmitter<FormEvent> for CredentialForm {}
 
 impl CredentialForm {
     fn new(
-        backend: Rc<dyn Backend>, kinds: Vec<CredentialKind>, existing: Option<Credential>, window: &mut Window,
-        cx: &mut Context<Self>,
+        backend: Rc<dyn Backend>, kinds: Vec<CredentialKind>, targets: ScopeTargets, existing: Option<Credential>,
+        window: &mut Window, cx: &mut Context<Self>,
     ) -> Self {
+        let scope_now = existing.as_ref().map_or("workspace", |c| c.scope.as_str()).to_owned();
+        let saved_target = existing.as_ref().and_then(|c| c.scope_target.clone());
+        let scope = parts::choice_state(&secrets::SCOPES, &scope_now, window, cx);
+        let target = Self::target_state(&targets, &scope_now, saved_target.as_deref(), window, cx);
+        let rescope = cx.subscribe_in(&scope, window, |this, _, event: &SelectEvent<Vec<Choice>>, window, cx| {
+            if let SelectEvent::Confirm(Some(id)) = event
+                && this.scope_now != id.as_ref()
+            {
+                this.scope_now = id.to_string();
+                this.target = Self::target_state(&this.targets, &this.scope_now, None, window, cx);
+                cx.notify();
+            }
+        });
         let current = existing
             .as_ref()
             .map(|credential| credential.kind.clone())
@@ -346,14 +386,27 @@ impl CredentialForm {
             name,
             description,
             kind,
+            targets,
+            scope,
+            target,
+            scope_now,
             current,
             fields: Vec::new(),
             saving: false,
             error: None,
-            _subscriptions: vec![switch],
+            _subscriptions: vec![switch, rescope],
         };
         this.fields = this.build_fields(window, cx);
         this
+    }
+
+    /// The drop-down of what a scope can point at, with `keep` selected when it is offered.
+    fn target_state(
+        targets: &ScopeTargets, scope: &str, keep: Option<&str>, window: &mut Window, cx: &mut Context<Self>,
+    ) -> ChoiceState {
+        let choices = targets.choices(scope, keep);
+        let items = choices.iter().map(|(value, label)| (value.as_str(), label.as_str())).collect::<Vec<_>>();
+        parts::choice_state(&items, keep.unwrap_or_default(), window, cx)
     }
 
     fn spec(&self) -> Option<&CredentialKind> {
@@ -418,6 +471,13 @@ impl CredentialForm {
             &self.current,
             self.description.read(cx).value().as_ref(),
             &typed,
+            &self.scope_now,
+            &self
+                .target
+                .read(cx)
+                .selected_value()
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
         );
         self.saving = true;
         self.error = None;
@@ -457,6 +517,27 @@ impl Render for CredentialForm {
                     Select::new(&self.kind).into_any_element()
                 }),
             );
+        form = form.child(
+            Field::new()
+                .label("Used by")
+                .description("Limit this credential to one plugin, workflow group or workflow. Workflows elsewhere cannot read it.")
+                .child(Select::new(&self.scope)),
+        );
+        if self.scope_now != "workspace" {
+            let what = match self.scope_now.as_str() {
+                "plugin" => "Plugin",
+                "group" => "Workflow group",
+                _ => "Workflow",
+            };
+            let none = self.targets.choices(&self.scope_now, None).is_empty()
+                && self.existing.as_ref().is_none_or(|c| c.scope != self.scope_now);
+            form = form.child(Field::new().label(what).child(if none {
+                let message = format!("There is no {} to choose yet.", what.to_lowercase());
+                div().text_sm().text_color(cx.theme().muted_foreground).child(message.clone()).test_text(message).into_any_element()
+            } else {
+                Select::new(&self.target).into_any_element()
+            }));
+        }
         for input in &self.fields {
             let label = if input.spec.required { format!("{} *", input.spec.label) } else { input.spec.label.clone() };
             let control = match &input.control {

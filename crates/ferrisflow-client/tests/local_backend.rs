@@ -455,6 +455,8 @@ async fn credentials_and_variables_round_trip_offline_without_returning_secrets(
             .into_iter()
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
             .collect(),
+        scope: None,
+        scope_target: None,
     };
     let created = backend.create_credential(&draft).await.unwrap();
     assert_eq!(created.fields["host"], "smtp.example.com");
@@ -477,6 +479,21 @@ async fn credentials_and_variables_round_trip_offline_without_returning_secrets(
         .await
         .unwrap();
     assert_eq!(plain.value.as_deref(), Some("eu"));
+
+    // A credential can be limited to a group of workflows, and the limit comes back.
+    let limited = CredentialDraft {
+        scope: Some("group".into()),
+        scope_target: Some("sales".into()),
+        fields: Default::default(),
+        ..draft.clone()
+    };
+    let saved = backend.update_credential(created.id, &limited).await.unwrap();
+    assert_eq!((saved.scope.as_str(), saved.scope_target.as_deref()), ("group", Some("sales")));
+    assert_eq!(saved.secrets_set, ["password"], "limiting it keeps its secrets");
+    let wrong = CredentialDraft { scope: Some("plugin".into()), scope_target: None, ..limited.clone() };
+    assert!(backend.update_credential(created.id, &wrong).await.is_err(), "a plugin scope needs a plugin");
+    let widened = CredentialDraft { scope: None, scope_target: None, fields: Default::default(), ..draft.clone() };
+    assert_eq!(backend.update_credential(created.id, &widened).await.unwrap().scope, "workspace");
 
     // The key in use is reported, and replacing it keeps everything readable.
     let before = backend.encryption_status().await.unwrap();

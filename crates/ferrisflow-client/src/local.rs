@@ -409,6 +409,8 @@ fn credential_input(draft: &CredentialDraft) -> CredentialInput {
         kind: draft.kind.clone(),
         description: draft.description.clone(),
         fields: draft.fields.clone(),
+        scope: draft.scope.clone(),
+        scope_target: draft.scope_target.clone(),
     }
 }
 

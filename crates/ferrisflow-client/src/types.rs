@@ -390,6 +390,16 @@ pub struct Credential {
     pub fields: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     pub secrets_set: Vec<String>,
+    /// Where it may be used: `workspace`, `plugin`, `group` or `workflow`.
+    #[serde(default = "workspace_scope")]
+    pub scope: String,
+    /// The plugin id, namespace, or `namespace/name` the scope names.
+    #[serde(default)]
+    pub scope_target: Option<String>,
+}
+
+fn workspace_scope() -> String {
+    "workspace".to_owned()
 }
 
 /// What a person enters for a credential. A secret field left empty keeps its stored value.
@@ -399,6 +409,9 @@ pub struct CredentialDraft {
     pub kind: String,
     pub description: Option<String>,
     pub fields: std::collections::BTreeMap<String, String>,
+    /// `workspace` when empty.
+    pub scope: Option<String>,
+    pub scope_target: Option<String>,
 }
 
 /// A workspace variable. A secret variable's value is never returned.

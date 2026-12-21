@@ -255,7 +255,10 @@ A workflow reads a secret by declaring it under `use.secrets` and writing
 `${ $secrets.name }`. A name resolves to a variable, or to a credential: the bare
 name gives its main field (a token, a password, a database URL) and
 `name_field` gives any other field, such as `name_host` or `name_authorization`.
-OAuth 2 access tokens are renewed before they expire. Only declared names are
+OAuth 2 access tokens are renewed before they expire. A credential is usable by the
+whole workspace unless its "Used by" setting limits it to one plugin, one workflow
+group (an OWS namespace) or one workflow (`namespace/name`); other workflows are
+refused with a message naming where it is allowed. Only declared names are
 opened, a name nothing defines fails the run with a message that names it, and
 every secret value is replaced with `***` in the run's output, error and step log.
 

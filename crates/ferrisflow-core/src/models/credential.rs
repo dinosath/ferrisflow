@@ -14,6 +14,10 @@ pub struct Model {
     pub description: Option<String>,
     pub public_json: String,
     pub secret: String,
+    /// `workspace`, `plugin`, `group` or `workflow`.
+    pub scope: String,
+    /// The plugin, namespace or `namespace/name` the scope names. Empty for the workspace.
+    pub scope_target: Option<String>,
     pub created_at: DateTime,
     pub updated_at: DateTime,
 }

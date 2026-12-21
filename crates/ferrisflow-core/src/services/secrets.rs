@@ -7,6 +7,7 @@
 //! blanked out of the run's output, error and step log before they are stored or returned.
 
 use super::credential_kinds::{self, FieldType, KindSpec};
+use super::credential_scope::{Context, Scope};
 use crate::{
     Core, CoreError, CoreResult,
     models::{credential, variable},
@@ -69,6 +70,12 @@ pub struct CredentialInput {
     pub description: Option<String>,
     #[serde(default)]
     pub fields: BTreeMap<String, String>,
+    /// `workspace` (the default), `plugin`, `group` or `workflow`.
+    #[serde(default)]
+    pub scope: Option<String>,
+    /// The plugin id, namespace, or `namespace/name` the scope names.
+    #[serde(default)]
+    pub scope_target: Option<String>,
 }
 
 /// A credential as clients see it: the readable fields, and which secret fields are set.
@@ -80,6 +87,8 @@ pub struct CredentialResponse {
     pub description: Option<String>,
     pub fields: BTreeMap<String, String>,
     pub secrets_set: Vec<String>,
+    pub scope: String,
+    pub scope_target: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -138,6 +147,13 @@ pub struct Rotation {
     pub resealed: u64,
 }
 
+/// The secret names a workflow declares, and what that workflow is.
+#[derive(Clone, Debug, Default)]
+pub struct Declared {
+    pub context: Context,
+    pub names: Vec<String>,
+}
+
 /// What a workflow's declared names resolved to.
 #[derive(Clone, Debug, Default)]
 pub struct Resolved {
@@ -179,6 +195,7 @@ impl<'a> Secrets<'a> {
         self.ensure_free(&name, Own::None).await?;
         let spec = kind_of(&input.kind)?;
         let (public, secret) = split_fields(&spec, &input.fields, &Map::new(), &Map::new())?;
+        let scope = self.checked_scope(&input).await?;
         let now = Utc::now().naive_utc();
         // The seal is bound to the row id, which exists only once the row does, so both writes
         // happen together.
@@ -190,6 +207,8 @@ impl<'a> Secrets<'a> {
             description: Set(clean_description(input.description)),
             public_json: Set(Value::Object(public).to_string()),
             secret: Set(String::new()),
+            scope: Set(scope.parts().0.to_owned()),
+            scope_target: Set(scope.parts().1.map(str::to_owned)),
             created_at: Set(now),
             updated_at: Set(now),
         }
@@ -216,13 +235,27 @@ impl<'a> Secrets<'a> {
         let spec = kind_of(&row.kind)?;
         let (old_public, old_secret) = self.stored_fields(&row)?;
         let (public, secret) = split_fields(&spec, &input.fields, &old_public, &old_secret)?;
+        let scope = self.checked_scope(&input).await?;
         let mut active = row.into_active_model();
         active.name = Set(name);
+        active.scope = Set(scope.parts().0.to_owned());
+        active.scope_target = Set(scope.parts().1.map(str::to_owned));
         active.description = Set(clean_description(input.description));
         active.public_json = Set(Value::Object(public).to_string());
         active.secret = Set(vault.seal_str(&Value::Object(secret).to_string(), &bound(CREDENTIAL_COLUMN, id)));
         active.updated_at = Set(Utc::now().naive_utc());
         self.credential_response(active.update(&self.core.db).await?)
+    }
+
+    /// The scope a person chose, if it makes sense: a plugin has to be installed.
+    async fn checked_scope(&self, input: &CredentialInput) -> CoreResult<Scope> {
+        let scope = Scope::parse(input.scope.as_deref(), input.scope_target.as_deref())?;
+        if let Scope::Plugin(uid) = &scope
+            && crate::models::plugin::Entity::find_by_id(uid.clone()).one(&self.core.db).await?.is_none()
+        {
+            return Err(CoreError::Invalid(format!("The plugin `{uid}` is not installed.")));
+        }
+        Ok(scope)
     }
 
     pub async fn delete_credential(&self, id: i32) -> CoreResult<()> {
@@ -302,10 +335,19 @@ impl<'a> Secrets<'a> {
 
     // ---- reading them from a workflow --------------------------------------------------------
 
-    /// The values for the secret names a workflow declares. A name nothing defines is an error
-    /// that says so, rather than a silent `null` in an expression. OAuth 2 tokens that are about
+    /// The values for names read outside any workflow: only what the whole workspace may read.
+    pub async fn resolve(&self, names: &[String]) -> CoreResult<Resolved> {
+        self.resolve_for(&[Declared { context: Context::default(), names: names.to_vec() }]).await
+    }
+
+    /// The values for the secret names workflows declare. A name nothing defines is an error
+    /// that says so, rather than a silent `null` in an expression. A credential limited to a
+    /// plugin, group or workflow is read only by workflows in it. OAuth 2 tokens that are about
     /// to run out are renewed first.
-    pub async fn resolve(&self, declared: &[String]) -> CoreResult<Resolved> {
+    pub async fn resolve_for(&self, declarations: &[Declared]) -> CoreResult<Resolved> {
+        let mut declared = declarations.iter().flat_map(|d| d.names.clone()).collect::<Vec<_>>();
+        declared.sort();
+        declared.dedup();
         let mut found = HashMap::new();
         let mut sensitive: Vec<String> = Vec::new();
         if declared.is_empty() {
@@ -330,10 +372,23 @@ impl<'a> Secrets<'a> {
         let wanted = |name: &str| {
             declared.iter().any(|declared| declared == name || declared.starts_with(&format!("{name}_")))
         };
+        let mut limited: Vec<(String, Scope)> = Vec::new();
         let credentials = credential::Entity::find().all(&self.core.db).await?;
         for row in credentials.into_iter().filter(|row| wanted(&row.name)) {
+            let scope = Scope::parse(Some(&row.scope), row.scope_target.as_deref())?;
+            // A field is readable when a workflow that declares it may read this credential.
+            let readable = |name: &str| {
+                declarations.iter().any(|d| scope.allows(&d.context) && d.names.iter().any(|n| n == name))
+            };
+            if !declared.iter().any(|name| readable(name) && (name == &row.name || name.starts_with(&format!("{}_", row.name)))) {
+                limited.push((row.name.clone(), scope));
+                continue;
+            }
             let row = self.renewed(row).await?;
             for (name, value, hidden) in self.flatten(&row)? {
+                if !readable(&name) {
+                    continue;
+                }
                 if hidden {
                     sensitive.push(value.clone());
                 }
@@ -341,6 +396,15 @@ impl<'a> Secrets<'a> {
             }
         }
         let missing = declared.iter().filter(|name| !found.contains_key(*name)).cloned().collect::<Vec<_>>();
+        if let Some((name, scope)) = limited
+            .iter()
+            .find(|(name, _)| missing.iter().any(|m| m == name || m.starts_with(&format!("{name}_"))))
+        {
+            return Err(CoreError::Invalid(format!(
+                "`{name}` can only be used by {}, not by this workflow. Change its scope under Settings, in Credentials.",
+                scope.describe()
+            )));
+        }
         if !missing.is_empty() {
             return Err(CoreError::Invalid(format!(
                 "The workflow uses {} that {} not defined. Add {} under Settings, in Credentials or Variables.",
@@ -611,6 +675,8 @@ impl<'a> Secrets<'a> {
                 .filter_map(|(name, value)| value.as_str().map(|text| (name, text.to_owned())))
                 .collect(),
             secrets_set,
+            scope: row.scope,
+            scope_target: row.scope_target,
             created_at: row.created_at.to_string(),
             updated_at: row.updated_at.to_string(),
         })
@@ -984,6 +1050,14 @@ pub fn redact_text(text: &str, secrets: &[String]) -> Option<String> {
         }
     }
     found.then_some(out)
+}
+
+/// What each definition declares, with what it is, for [`Secrets::resolve_for`].
+pub fn declarations(definitions: &[Value]) -> Vec<Declared> {
+    definitions
+        .iter()
+        .map(|definition| Declared { context: Context::of(definition), names: declared_secrets(definition) })
+        .collect()
 }
 
 /// The secret names a workflow definition declares in `use.secrets`.

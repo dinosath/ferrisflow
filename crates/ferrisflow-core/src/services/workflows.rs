@@ -362,8 +362,8 @@ impl<'a> Workflows<'a> {
                 database.clone(),
                 serde_json::from_str(&normalize_ows_json(&request.definition_json)?)
                     .map_err(|error| error.to_string())?,
-                async |names| {
-                    self.core.secrets().resolve(&names).await.map_err(|error| error.to_string())
+                async |declared| {
+                    self.core.secrets().resolve_for(&declared).await.map_err(|error| error.to_string())
                 },
             )
             .await?;

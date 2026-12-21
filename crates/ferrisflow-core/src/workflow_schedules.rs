@@ -31,8 +31,8 @@ async fn watch(state: AppState, refresh: Duration) {
             for definition in
                 definitions.into_iter().filter(|definition| definition.get("schedule").is_some())
             {
-                let (runtime, _) = primitives::runtime_with_secrets(db.clone(), definition, async |names| {
-                    state.secrets().resolve(&names).await.map_err(|error| error.to_string())
+                let (runtime, _) = primitives::runtime_with_secrets(db.clone(), definition, async |declared| {
+                    state.secrets().resolve_for(&declared).await.map_err(|error| error.to_string())
                 })
                 .await?;
                 let schedules =
@@ -52,17 +52,16 @@ async fn watch(state: AppState, refresh: Duration) {
 /// A digest of the secret values the scheduled workflows declare. Empty when they use none.
 async fn secrets_fingerprint(state: &AppState, definitions: &[Value]) -> String {
     use sha2::{Digest, Sha256};
-    let mut names = definitions
+    let scheduled = definitions
         .iter()
         .filter(|definition| definition.get("schedule").is_some())
-        .flat_map(crate::services::secrets::declared_secrets)
+        .cloned()
         .collect::<Vec<_>>();
-    names.sort();
-    names.dedup();
-    if names.is_empty() {
+    let declared = crate::services::secrets::declarations(&scheduled);
+    if declared.iter().all(|declared| declared.names.is_empty()) {
         return String::new();
     }
-    let values = match state.secrets().resolve(&names).await {
+    let values = match state.secrets().resolve_for(&declared).await {
         Ok(values) => values,
         Err(error) => {
             tracing::warn!(%error, "a scheduled workflow uses a secret that cannot be read");

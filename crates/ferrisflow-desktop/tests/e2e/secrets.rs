@@ -104,6 +104,7 @@ async fn a_credential_is_saved_with_its_secret_hidden_and_kept_when_edited(cx: &
     ui.wait_for_text("API key");
     assert!(ui.shows_text("X-API-Key · header · key saved"), "the row names the saved secret, not its value");
     assert!(!ui.shows_text("ghp_supersecret"));
+    assert!(ui.shows_text("Whole workspace"), "a new credential is usable everywhere until it is limited");
 
     // Editing: the saved key is not shown, and leaving it empty keeps it.
     ui.click("Edit…");

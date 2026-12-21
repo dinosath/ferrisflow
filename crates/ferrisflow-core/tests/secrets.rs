@@ -40,7 +40,25 @@ fn fields(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 }
 
 fn credential_input(name: &str, kind: &str, pairs: &[(&str, &str)]) -> CredentialInput {
-    CredentialInput { name: name.into(), kind: kind.into(), description: None, fields: fields(pairs) }
+    CredentialInput { name: name.into(), kind: kind.into(), description: None, fields: fields(pairs), scope: None, scope_target: None }
+}
+
+fn scoped(name: &str, scope: &str, target: &str) -> CredentialInput {
+    CredentialInput {
+        scope: Some(scope.into()),
+        scope_target: Some(target.into()),
+        ..credential_input(name, "bearer", &[("token", &format!("{name}-secret"))])
+    }
+}
+
+fn named(namespace: &str, name: &str, secret_names: &[&str]) -> ExecuteRequest {
+    let mut request = echo(secret_names, "${ $secrets.%s }");
+    let mut definition: serde_json::Value = serde_json::from_str(&request.definition_json).unwrap();
+    definition["document"]["namespace"] = json!(namespace);
+    definition["document"]["name"] = json!(name);
+    definition["do"] = json!([{ "reveal": { "set": { "value": "${ 1 }" } } }]);
+    request.definition_json = definition.to_string();
+    request
 }
 
 fn variable_input(name: &str, value: &str, secret: bool) -> VariableInput {
@@ -606,4 +624,126 @@ async fn a_key_that_is_not_a_file_cannot_be_rotated_from_the_app() {
     assert!(!status.can_rotate && status.key_id.is_some(), "{status:?}");
     let error = core.secrets().rotate_master_key().await.unwrap_err();
     assert!(matches!(error, CoreError::Invalid(_)), "{error}");
+}
+
+#[tokio::test]
+async fn a_credential_limited_to_a_group_or_workflow_is_read_only_there() {
+    let core = open().await;
+    core.secrets().create_credential(scoped("crm", "group", "sales")).await.unwrap();
+    core.secrets().create_credential(scoped("one", "workflow", "sales/sync")).await.unwrap();
+    core.secrets().create_credential(credential_input("everywhere", "bearer", &[("token", "w")])).await.unwrap();
+
+    let reads = |namespace: &str, name: &str, names: &[&str]| {
+        let context = ferrisflow_core::services::credential_scope::Context::of(&json!({
+            "document": { "namespace": namespace, "name": name }
+        }));
+        let declared = ferrisflow_core::services::secrets::Declared {
+            context,
+            names: names.iter().map(|name| (*name).to_owned()).collect(),
+        };
+        let secrets = core.secrets();
+        async move { secrets.resolve_for(&[declared]).await }
+    };
+    // The group reaches `crm`, a workflow in it reaches its own, and everyone reaches the workspace one.
+    assert_eq!(reads("sales", "report", &["crm"]).await.unwrap().values["crm"], "crm-secret");
+    assert_eq!(reads("sales", "sync", &["one", "everywhere"]).await.unwrap().values["one"], "one-secret");
+    assert!(reads("ops", "any", &["everywhere"]).await.is_ok());
+
+    // Outside its scope the credential is refused, and the error says where it is allowed.
+    let error = reads("ops", "report", &["crm"]).await.unwrap_err().to_string();
+    assert!(error.contains("the group sales") && error.contains("`crm`"), "{error}");
+    let error = reads("sales", "report", &["one"]).await.unwrap_err().to_string();
+    assert!(error.contains("the workflow sales/sync"), "{error}");
+    // The refusal never carries the secret.
+    assert!(!error.contains("one-secret"));
+
+    // Through a real run, with the secret declared.
+    let mut ok = named("sales", "sync", &["one"]);
+    ok.workflow_name = Some("ok".into());
+    assert_eq!(core.workflows().run(ok).await.unwrap()["success"], true);
+    let outside = core.workflows().run(named("ops", "sync", &["one"])).await.unwrap();
+    assert_eq!(outside["success"], false);
+    assert!(outside["error"].as_str().unwrap().contains("the workflow sales/sync"), "{outside}");
+}
+
+#[tokio::test]
+async fn a_called_workflow_may_read_what_its_own_scope_allows() {
+    let core = open().await;
+    core.secrets().create_credential(scoped("inner", "workflow", "lib/send")).await.unwrap();
+    let context = |namespace: &str, name: &str| {
+        ferrisflow_core::services::credential_scope::Context::of(&json!({
+            "document": { "namespace": namespace, "name": name }
+        }))
+    };
+    let declared = |namespace: &str, name: &str, names: &[&str]| ferrisflow_core::services::secrets::Declared {
+        context: context(namespace, name),
+        names: names.iter().map(|name| (*name).to_owned()).collect(),
+    };
+    // The caller declares nothing, the callee declares `inner` and is the workflow it is limited to.
+    let both = [declared("app", "main", &[]), declared("lib", "send", &["inner"])];
+    assert_eq!(core.secrets().resolve_for(&both).await.unwrap().values["inner"], "inner-secret");
+    // A caller that declares it too, without being the workflow it is limited to, does not get it
+    // through the callee.
+    let both = [declared("app", "main", &["inner"]), declared("lib", "send", &["inner"])];
+    assert_eq!(core.secrets().resolve_for(&both).await.unwrap().values["inner"], "inner-secret");
+    let only_caller = [declared("app", "main", &["inner"])];
+    assert!(core.secrets().resolve_for(&only_caller).await.is_err());
+}
+
+#[tokio::test]
+async fn a_credential_scope_is_saved_changed_and_checked() {
+    use ferrisflow_core::models::plugin;
+    let core = open().await;
+    let made = core.secrets().create_credential(scoped("crm", "group", "sales")).await.unwrap();
+    assert_eq!((made.scope.as_str(), made.scope_target.as_deref()), ("group", Some("sales")));
+    let plain = core.secrets().create_credential(credential_input("plain", "bearer", &[("token", "t")])).await.unwrap();
+    assert_eq!((plain.scope.as_str(), plain.scope_target), ("workspace", None));
+
+    // A scope can be changed later without retyping the secret.
+    let mut edit = scoped("crm", "workflow", "sales/sync");
+    edit.fields.clear();
+    let edited = core.secrets().update_credential(made.id, edit).await.unwrap();
+    assert_eq!(edited.scope, "workflow");
+    assert_eq!(edited.secrets_set, ["token"]);
+    let mut back = credential_input("crm", "bearer", &[]);
+    back.scope = Some("workspace".into());
+    back.scope_target = Some("left over".into());
+    let back = core.secrets().update_credential(made.id, back).await.unwrap();
+    assert_eq!((back.scope.as_str(), back.scope_target), ("workspace", None));
+
+    // Bad choices are refused with something a person can act on.
+    for (kind, target) in [("group", ""), ("workflow", "no-slash"), ("team", "x")] {
+        let error = core.secrets().create_credential(scoped("bad", kind, target)).await.unwrap_err();
+        assert!(matches!(error, CoreError::Invalid(_)), "{kind} {target}: {error}");
+    }
+    let error = core.secrets().create_credential(scoped("bad", "plugin", "nobody.here")).await.unwrap_err();
+    assert!(error.to_string().contains("not installed"), "{error}");
+
+    // A plugin that is installed can be chosen.
+    let now = chrono::Utc::now().naive_utc();
+    plugin::ActiveModel {
+        uid: Set("acme.crm".into()),
+        name: Set("CRM".into()),
+        version: Set("1.0.0".into()),
+        description: Set(None),
+        manifest_json: Set("{}".into()),
+        files_json: Set("{}".into()),
+        source_url: Set(None),
+        enabled: Set(true),
+        created_at: Set(now),
+        updated_at: Set(now),
+    }
+    .insert(&core.db)
+    .await
+    .unwrap();
+    let in_plugin = core.secrets().create_credential(scoped("pluginonly", "plugin", "acme.crm")).await.unwrap();
+    assert_eq!(in_plugin.scope, "plugin");
+    let by_plugin = ferrisflow_core::services::secrets::Declared {
+        context: ferrisflow_core::services::credential_scope::Context::of(&json!({
+            "document": { "namespace": "x", "name": "y", "metadata": { "ferrisflow": { "plugin": "acme.crm" } } }
+        })),
+        names: vec!["pluginonly".into()],
+    };
+    assert!(core.secrets().resolve_for(&[by_plugin]).await.is_ok());
+    assert!(core.secrets().resolve(&["pluginonly".into()]).await.is_err(), "outside any plugin");
 }

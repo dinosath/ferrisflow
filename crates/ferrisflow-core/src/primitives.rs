@@ -492,7 +492,7 @@ pub async fn runtime<C: ConnectionTrait + TransactionTrait + Send + Sync + 'stat
 /// back too, so the caller can blank them out of whatever the run records.
 pub async fn runtime_with_secrets<C: ConnectionTrait + TransactionTrait + Send + Sync + 'static>(
     db: Arc<C>, definition: Value,
-    load: impl AsyncFnOnce(Vec<String>) -> Result<crate::services::secrets::Resolved, String>,
+    load: impl AsyncFnOnce(Vec<crate::services::secrets::Declared>) -> Result<crate::services::secrets::Resolved, String>,
 ) -> Result<(ows::Runtime, Vec<String>), String> {
     let available = definitions(&*db).await?;
     if let Some(owner) =
@@ -510,13 +510,7 @@ pub async fn runtime_with_secrets<C: ConnectionTrait + TransactionTrait + Send +
         .iter()
         .flat_map(|definition| crate::services::workflows::workflow_endpoint_hosts(&definition.to_string()))
         .collect();
-    let mut declared = definitions
-        .iter()
-        .flat_map(crate::services::secrets::declared_secrets)
-        .collect::<Vec<_>>();
-    declared.sort();
-    declared.dedup();
-    let secrets = load(declared).await?;
+    let secrets = load(crate::services::secrets::declarations(&definitions)).await?;
     let runtime = ows::Runtime::builder()
         .with_secrets(secrets.values)
         .with_policy(ows_core::RuntimePolicy {
