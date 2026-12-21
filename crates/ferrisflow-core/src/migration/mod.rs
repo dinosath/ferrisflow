@@ -11,6 +11,7 @@ mod m20261104_000008_standalone_pages;
 mod m20261117_000009_app_settings;
 mod m20261117_000010_users;
 mod m20261118_000011_user_passwords;
+mod m20261219_000012_execution_acknowledgements;
 
 pub struct Migrator;
 
@@ -29,6 +30,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261117_000009_app_settings::Migration),
             Box::new(m20261117_000010_users::Migration),
             Box::new(m20261118_000011_user_passwords::Migration),
+            Box::new(m20261219_000012_execution_acknowledgements::Migration),
         ]
     }
 }

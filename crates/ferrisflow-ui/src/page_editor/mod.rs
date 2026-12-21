@@ -75,6 +75,8 @@ pub struct PageEditor {
     content_types: Vec<Value>,
     workflows: Vec<WorkflowChoice>,
     mode: Mode,
+    /// Whether the canvas shows its grid outline while building. Kept for the editing session.
+    show_grid: bool,
     /// `page`, `content`, or the id of the selected component.
     selected: String,
     saving: bool,
@@ -180,6 +182,7 @@ impl PageEditor {
             content_types: Vec::new(),
             workflows: Vec::new(),
             mode: Mode::Build,
+            show_grid: false,
             selected: PAGE.to_owned(),
             saving: false,
             json,
@@ -246,6 +249,11 @@ impl PageEditor {
 
     fn close(&mut self, cx: &mut Context<Self>) {
         cx.emit(Navigate(Route::Pages));
+    }
+
+    fn toggle_grid(&mut self, cx: &mut Context<Self>) {
+        self.show_grid = !self.show_grid;
+        cx.notify();
     }
 
     fn set_mode(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {

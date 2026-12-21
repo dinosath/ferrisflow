@@ -20,6 +20,11 @@ pub struct Ui<'a> {
 impl<'a> Ui<'a> {
     /// Open the app and wait until the sidebar is there.
     pub async fn start(cx: &'a mut TestAppContext) -> Ui<'a> {
+        Self::start_with_width(cx, 1300.).await
+    }
+
+    /// Open the app in a window `width` pixels wide, such as a phone or a narrow window.
+    pub async fn start_with_width(cx: &'a mut TestAppContext, width: f32) -> Ui<'a> {
         cx.executor().allow_parking();
         cx.update(ferrisflow_ui::init);
         let dir = tempfile::tempdir().unwrap();
@@ -31,7 +36,7 @@ impl<'a> Ui<'a> {
                     WindowOptions {
                         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                             Default::default(),
-                            size(px(1300.), px(800.)),
+                            size(px(width), px(800.)),
                         ))),
                         ..Default::default()
                     },
@@ -42,7 +47,8 @@ impl<'a> Ui<'a> {
             .await
             .expect("open the window");
         let mut ui = Ui { cx, handle, _store: store, _dir: dir };
-        ui.wait_for_label("Data tables");
+        // The rail labels Home as a control; the bottom tabs of a narrow window draw it as text.
+        ui.wait_until("the app", |ui| ui.has("Home") || ui.shows_text("Home"));
         ui
     }
 
@@ -77,6 +83,17 @@ impl<'a> Ui<'a> {
     pub fn has(&mut self, label: &str) -> bool {
         self.settle();
         self.with(|window, _| window.find_all_by_label(label).iter().any(|element| element.visible()))
+    }
+
+    /// Whether a visible element with this role and label is on screen.
+    pub fn has_role(&mut self, role: Role, label: &str) -> bool {
+        self.settle();
+        self.with(|window, _| {
+            window
+                .find_all_by_label(label)
+                .iter()
+                .any(|element| element.visible() && element.role() == Some(role))
+        })
     }
 
     /// How many visible elements have a label starting with `prefix`.
@@ -172,19 +189,6 @@ impl<'a> Ui<'a> {
     pub fn value_of(&mut self, label: &str) -> Option<String> {
         self.settle();
         self.with(|window, _| window.try_find_by_label(label).and_then(|element| element.value().map(str::to_owned)))
-    }
-
-    /// Width of the first visible element with this label and role.
-    pub fn width_of(&mut self, role: Role, label: &str) -> f32 {
-        self.settle();
-        self.with(|window, _| {
-            let element = window
-                .find_all_by_label(label)
-                .into_iter()
-                .find(|element| element.role() == Some(role) && element.visible())
-                .expect("element to measure");
-            element.bounds().size.width.into()
-        })
     }
 
     pub fn disabled(&mut self, label: &str) -> bool {

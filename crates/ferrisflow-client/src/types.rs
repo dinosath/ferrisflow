@@ -156,6 +156,19 @@ pub struct Execution {
     pub error: Option<String>,
     #[serde(default)]
     pub logs: Vec<ExecutionStep>,
+    /// When someone opened this run. A failed run stays pinned on Home until then.
+    #[serde(default)]
+    pub acknowledged_at: Option<String>,
+}
+
+/// When a workflow's schedule fires next. `at` is RFC 3339 in UTC, soonest first.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct NextRuns {
+    /// `every`, `after` or `cron`; `None` when the workflow has no schedule.
+    #[serde(default)]
+    pub trigger: Option<String>,
+    #[serde(default)]
+    pub at: Vec<String>,
 }
 
 /// A configured AI provider. The API key is never returned, only whether one is set.

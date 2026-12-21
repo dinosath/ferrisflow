@@ -18,6 +18,7 @@ pub struct Model {
     pub error: Option<String>,
     pub definition_json: String,
     pub logs_json: String,
+    pub acknowledged_at: Option<DateTime>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

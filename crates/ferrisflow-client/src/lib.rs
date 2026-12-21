@@ -6,9 +6,16 @@
 
 mod error;
 pub mod format;
+pub mod groups;
 pub mod meta;
 pub mod ows_canvas;
 pub mod page_document;
+pub mod page_preview;
+pub mod plugin_contents;
+pub mod runs;
+pub mod tables;
+pub mod design;
+pub mod theme_palette;
 mod http;
 #[cfg(feature = "local")]
 mod local;
@@ -16,14 +23,14 @@ mod remote;
 pub mod transfer;
 mod types;
 
-pub use error::{BackendError, ErrorKind};
+pub use error::{BackendError, ErrorKind, plain_message};
 pub use http::HttpBackend;
 pub use remote::Remote;
 #[cfg(feature = "local")]
 pub use local::LocalBackend;
 pub use types::{
     AiProvider, AiProviderDraft, AuthOptions, ChatReply, ChatTurn, ContentView, DatabaseTables, Execution,
-    ExecutionStep, ListQuery, MenuItem, Page, Plugin, Principal, RunOutcome, TableRecords, User, UserDraft, Validation, Workflow, WorkflowDraft,
+    ExecutionStep, ListQuery, MenuItem, NextRuns, Page, Plugin, Principal, RunOutcome, TableRecords, User, UserDraft, Validation, Workflow, WorkflowDraft,
 };
 
 use async_trait::async_trait;
@@ -66,6 +73,12 @@ pub trait Backend {
     async fn run_workflow(&self, id: i32, input: Option<Value>) -> BackendResult<RunOutcome>;
 
     async fn executions(&self) -> BackendResult<Vec<Execution>>;
+    /// The next `count` times a workflow's schedule fires.
+    async fn next_runs(&self, id: i32, count: usize) -> BackendResult<NextRuns>;
+    /// Marks a run as opened, so a failed one stops being pinned on Home.
+    async fn acknowledge_execution(&self, id: i32) -> BackendResult<()>;
+    /// How many failed runs nobody has opened yet.
+    async fn unacknowledged_failures(&self) -> BackendResult<u64>;
 
     async fn content_views(&self) -> BackendResult<Vec<ContentView>>;
     /// The full stored document of one view, as the editor works on it.

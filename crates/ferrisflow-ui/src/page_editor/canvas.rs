@@ -28,6 +28,7 @@ impl PageEditor {
         let order = pd::canvas_order(&self.doc);
         let mut column = v_flex().w_full().gap_3();
         if editable {
+            let grid_label = if self.show_grid { "Hide grid" } else { "Show grid" };
             column = column.child(
                 h_flex()
                     .justify_between()
@@ -40,13 +41,27 @@ impl PageEditor {
                             })),
                     )
                     .child(
-                        Button::new("page-add-element")
-                            .primary()
-                            .icon(IconName::Plus)
-                            .label("Add…")
-                            .on_click(cx.listener(|this, _, window, cx| this.open_add_dialog(window, cx))),
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                Button::new("page-toggle-grid")
+                                    .outline()
+                                    .label(grid_label)
+                                    .on_click(cx.listener(|this, _, _, cx| this.toggle_grid(cx))),
+                            )
+                            .child(
+                                Button::new("page-add-element")
+                                    .primary()
+                                    .icon(IconName::Plus)
+                                    .label("Add…")
+                                    .on_click(cx.listener(|this, _, window, cx| this.open_add_dialog(window, cx))),
+                            ),
                     ),
             );
+        }
+        if editable && self.show_grid {
+            // The grid is an outline of the canvas's column, so the page's bounds show while building.
+            column = column.p_2().border_1().border_dashed().border_color(cx.theme().border).rounded_md();
         }
         if order.is_empty() {
             return column.child(

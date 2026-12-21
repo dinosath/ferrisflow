@@ -1,9 +1,10 @@
 //! The workflow list: search, create, import, run, export and delete.
 
-use crate::parts;
+use crate::{parts, status_bead::status_bead};
 use super::run_dialog::RunDialog;
-use ferrisflow_client::{Remote, format, transfer};
-use ferrisflow_client::{Backend, ListQuery, Page, Workflow, WorkflowDraft};
+use ferrisflow_client::{Remote, format, groups, runs, transfer};
+use ferrisflow_client::{Backend, Execution, ListQuery, Page, Workflow, WorkflowDraft};
+use std::collections::{HashMap, HashSet};
 use gpui_kit::assets::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -37,6 +38,10 @@ pub struct WorkflowList {
     search: Entity<InputState>,
     page: u64,
     workflows: Remote<Page<Workflow>>,
+    /// The most recent run of each workflow, by workflow id.
+    last_runs: HashMap<i32, Execution>,
+    /// Plugin groups the user has collapsed. `None` is the group of workflows made in the workspace.
+    collapsed: HashSet<Option<String>>,
     _load: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -55,6 +60,8 @@ impl WorkflowList {
             search,
             page: 1,
             workflows: Remote::default(),
+            last_runs: HashMap::new(),
+            collapsed: HashSet::new(),
             _load: None,
             _subscriptions: vec![on_search],
         };
@@ -76,7 +83,15 @@ impl WorkflowList {
         let backend = self.backend.clone();
         self._load = Some(cx.spawn(async move |this, cx| {
             let result = backend.list_workflows(&query).await;
+            // Runs come newest first, so the first run seen for a workflow is its last.
+            let mut last_runs = HashMap::new();
+            for run in backend.executions().await.unwrap_or_default() {
+                if let Some(workflow) = run.workflow_id {
+                    last_runs.entry(workflow).or_insert(run);
+                }
+            }
             this.update(cx, |this, cx| {
+                this.last_runs = last_runs;
                 this.workflows.finish(revision, result);
                 cx.notify();
             })
@@ -330,21 +345,40 @@ impl WorkflowList {
         let id = workflow.id;
         let view = cx.entity();
         let target = workflow.clone();
+        let run_target = workflow.clone();
+        let muted = cx.theme().muted_foreground;
+        let name = runs::display_name(&workflow.definition_json, &workflow.name);
+        let last = match self.last_runs.get(&id) {
+            Some(run) => status_bead(&run.status, cx).into_any_element(),
+            None => div().text_sm().text_color(muted).child("Never run").into_any_element(),
+        };
         TableRow::new().id(("workflow", id as usize)).child(
             TableCell::new().child(
                 v_flex()
-                    .child(workflow.name.clone())
+                    .child(
+                        Button::new(("name-workflow", id as usize))
+                            .link()
+                            .label(name.clone())
+                            .on_click(cx.listener(move |_, _, _, cx| cx.emit(Navigate(Route::WorkflowDetail(id))))),
+                    )
                     .when_some(workflow.description.clone(), |column, description| {
-                        column.child(div().text_sm().text_color(cx.theme().muted_foreground).child(description))
+                        column.child(div().text_sm().text_color(muted).child(description))
                     }),
             ),
         )
-        .child(TableCell::new().w_24().flex_none().child(if workflow.active { "Active" } else { "Inactive" }))
+        .child(
+            TableCell::new()
+                .w_40()
+                .flex_none()
+                .text_sm()
+                .child(runs::trigger_summary(&workflow.definition_json)),
+        )
+        .child(TableCell::new().w_40().flex_none().child(last))
         .child(
             TableCell::new()
                 .w_48()
                 .flex_none()
-                .text_color(cx.theme().muted_foreground)
+                .text_color(muted)
                 .child(format::timestamp(&workflow.last_updated)),
         )
         .child(
@@ -353,10 +387,11 @@ impl WorkflowList {
                     .gap_2()
                     .justify_end()
                     .child(
-                        Button::new(("open-workflow", id as usize))
+                        Button::new(("run-workflow", id as usize))
                             .small()
-                            .label("Open")
-                            .on_click(cx.listener(move |_, _, _, cx| cx.emit(Navigate(Route::WorkflowDetail(id))))),
+                            .primary()
+                            .label("Run")
+                            .on_click(cx.listener(move |this, _, window, cx| this.open_run(&run_target, window, cx))),
                     )
                     .child(
                         Button::new(("workflow-actions", id as usize))
@@ -386,18 +421,54 @@ impl WorkflowList {
         )
     }
 
+    fn toggle_group(&mut self, plugin: Option<String>, cx: &mut Context<Self>) {
+        if !self.collapsed.remove(&plugin) {
+            self.collapsed.insert(plugin);
+        }
+        cx.notify();
+    }
+
+    /// A plugin's header row. It names the plugin, counts its workflows on this page and folds them.
+    fn render_group_header(
+        &self, index: usize, plugin: &Option<String>, count: usize, open: bool, cx: &mut Context<Self>,
+    ) -> TableRow {
+        let name = plugin.clone().unwrap_or_else(|| "Made in this workspace".to_owned());
+        let noun = if count == 1 { "workflow" } else { "workflows" };
+        let key = plugin.clone();
+        TableRow::new().id(("workflow-group", index)).child(
+            TableCell::new().child(
+                Button::new(("toggle-group", index))
+                    .ghost()
+                    .small()
+                    .icon(if open { IconName::ChevronDown } else { IconName::ChevronRight })
+                    .label(format!("{name} · {count} {noun}"))
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_group(key.clone(), cx))),
+            ),
+        )
+    }
+
     fn render_table(&self, page: &Page<Workflow>, cx: &mut Context<Self>) -> impl IntoElement {
+        let grouped = groups::group_by_plugin(&page.items, |workflow| runs::plugin_of(&workflow.definition_json));
+        let mut rows = Vec::new();
+        for (index, (plugin, members)) in grouped.iter().enumerate() {
+            let open = !self.collapsed.contains(plugin);
+            rows.push(self.render_group_header(index, plugin, members.len(), open, cx));
+            if open {
+                rows.extend(members.iter().map(|workflow| self.render_row(workflow, cx)));
+            }
+        }
         Table::new()
             .child(
                 TableHeader::new().child(
                     TableRow::new()
                         .child(TableHead::new().child("Name"))
-                        .child(TableHead::new().w_24().flex_none().child("Status"))
+                        .child(TableHead::new().w_40().flex_none().child("Trigger"))
+                        .child(TableHead::new().w_40().flex_none().child("Last run"))
                         .child(TableHead::new().w_48().flex_none().child("Updated"))
                         .child(TableHead::new().w_56().flex_none().child("")),
                 ),
             )
-            .child(TableBody::new().children(page.items.iter().map(|workflow| self.render_row(workflow, cx))))
+            .child(TableBody::new().children(rows))
     }
 
     fn render_empty(&self, searching: bool, cx: &mut Context<Self>) -> impl IntoElement {

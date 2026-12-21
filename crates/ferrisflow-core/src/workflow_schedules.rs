@@ -1,5 +1,7 @@
-//! Keep native OWS schedules in sync with enabled, saved workflows.
-use crate::{primitives, store::Core as AppState};
+//! Keep native OWS schedules in sync with enabled, saved workflows, and say when they next fire.
+use crate::{CoreError, CoreResult, primitives, store::Core as AppState};
+use serde::Serialize;
+use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 
 pub fn spawn(state: AppState) {
@@ -38,5 +40,133 @@ async fn watch(state: AppState, refresh: Duration) {
         if let Err(error) = result {
             tracing::warn!(%error, "Could not reconcile workflow schedules");
         }
+    }
+}
+
+/// When a workflow's schedule fires next.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NextRuns {
+    /// `every`, `after` or `cron`; `None` when the workflow has no schedule.
+    pub trigger: Option<&'static str>,
+    /// Soonest first. Empty for `after`, which waits for each run to finish before it starts the
+    /// next one, so no time can be known in advance.
+    pub at: Vec<chrono::DateTime<chrono::Utc>>,
+}
+
+/// The next `count` times a workflow definition's schedule fires after `from` (epoch seconds).
+///
+/// `every` fires one interval after `from`, then once per interval, as the runtime does. A cron
+/// expression is read by the same parser the runtime uses.
+pub fn next_runs(definition: &Value, from: i64, count: usize) -> CoreResult<NextRuns> {
+    let Some(schedule) = definition.get("schedule") else {
+        return Ok(NextRuns { trigger: None, at: Vec::new() });
+    };
+    if let Some(every) = schedule.get("every") {
+        let step_ms = duration_ms(every)?;
+        let at = (1..=count as i64)
+            .filter_map(|k| chrono::DateTime::from_timestamp_millis(from * 1000 + k * step_ms))
+            .collect();
+        return Ok(NextRuns { trigger: Some("every"), at });
+    }
+    if let Some(after) = schedule.get("after") {
+        duration_ms(after)?;
+        return Ok(NextRuns { trigger: Some("after"), at: Vec::new() });
+    }
+    if let Some(cron) = schedule.get("cron").and_then(Value::as_str) {
+        let parsed = ows_scheduler::CronSchedule::parse(cron)
+            .map_err(|error| CoreError::Invalid(format!("the cron schedule is not valid: {error}")))?;
+        let at = parsed
+            .next_after_epoch_n(from, count)
+            .into_iter()
+            .filter_map(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
+            .collect();
+        return Ok(NextRuns { trigger: Some("cron"), at });
+    }
+    Err(CoreError::Invalid("the schedule needs one of every, after or cron".to_owned()))
+}
+
+/// A duration written as `{ "days": 1, "hours": 2, "minutes": 3, "seconds": 4, "milliseconds": 5 }`.
+/// It must be positive.
+fn duration_ms(value: &Value) -> CoreResult<i64> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| CoreError::Invalid("a schedule duration is an object such as { \"minutes\": 5 }".to_owned()))?;
+    let mut total: i64 = 0;
+    for (unit, factor) in [
+        ("days", 86_400_000_i64),
+        ("hours", 3_600_000),
+        ("minutes", 60_000),
+        ("seconds", 1_000),
+        ("milliseconds", 1),
+    ] {
+        if let Some(amount) = object.get(unit) {
+            let amount = amount
+                .as_i64()
+                .filter(|amount| *amount >= 0)
+                .ok_or_else(|| CoreError::Invalid(format!("{unit} in a schedule must be a whole number")))?;
+            total += amount * factor;
+        }
+    }
+    if total <= 0 {
+        return Err(CoreError::Invalid("a schedule duration must be longer than zero".to_owned()));
+    }
+    Ok(total)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn every_fires_one_interval_after_now_and_then_each_interval() {
+        let definition = json!({ "schedule": { "every": { "minutes": 1 } } });
+        let next = next_runs(&definition, 1_000_000, 3).unwrap();
+        assert_eq!(next.trigger, Some("every"));
+        let seconds: Vec<i64> = next.at.iter().map(|at| at.timestamp()).collect();
+        assert_eq!(seconds, vec![1_000_060, 1_000_120, 1_000_180]);
+    }
+
+    #[test]
+    fn every_adds_up_mixed_units() {
+        let definition = json!({ "schedule": { "every": { "hours": 1, "seconds": 30 } } });
+        let next = next_runs(&definition, 0, 1).unwrap();
+        assert_eq!(next.at[0].timestamp(), 3_630);
+    }
+
+    #[test]
+    fn cron_uses_the_same_parser_as_the_runtime() {
+        // Six fields: seconds, minutes, hours, day, month, weekday. Midnight every day.
+        let definition = json!({ "schedule": { "cron": "0 0 0 * * *" } });
+        let next = next_runs(&definition, 0, 2).unwrap();
+        assert_eq!(next.trigger, Some("cron"));
+        let seconds: Vec<i64> = next.at.iter().map(|at| at.timestamp()).collect();
+        assert_eq!(seconds, vec![86_400, 172_800]);
+    }
+
+    #[test]
+    fn after_has_no_fixed_times() {
+        let definition = json!({ "schedule": { "after": { "seconds": 5 } } });
+        let next = next_runs(&definition, 0, 5).unwrap();
+        assert_eq!(next.trigger, Some("after"));
+        assert!(next.at.is_empty());
+    }
+
+    #[test]
+    fn a_workflow_without_a_schedule_has_no_runs() {
+        let next = next_runs(&json!({ "do": [] }), 0, 5).unwrap();
+        assert_eq!(next, NextRuns { trigger: None, at: Vec::new() });
+    }
+
+    #[test]
+    fn bad_schedules_are_refused_with_a_reason() {
+        let bad_cron = next_runs(&json!({ "schedule": { "cron": "not a cron" } }), 0, 1).unwrap_err();
+        assert!(bad_cron.to_string().contains("cron"), "{bad_cron}");
+        let zero = next_runs(&json!({ "schedule": { "every": { "seconds": 0 } } }), 0, 1).unwrap_err();
+        assert!(zero.to_string().contains("longer than zero"), "{zero}");
+        let text = next_runs(&json!({ "schedule": { "every": "5 minutes" } }), 0, 1).unwrap_err();
+        assert!(text.to_string().contains("object"), "{text}");
+        let empty = next_runs(&json!({ "schedule": {} }), 0, 1).unwrap_err();
+        assert!(empty.to_string().contains("every, after or cron"), "{empty}");
     }
 }

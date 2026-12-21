@@ -2,10 +2,11 @@
 
 use crate::{
     nav::{Navigate, Route},
-    parts,
+    parts, plugin_menu,
 };
-use ferrisflow_client::{Backend, Plugin, Remote, transfer};
+use ferrisflow_client::{Backend, ListQuery, Plugin, Remote, plugin_contents, transfer};
 use gpui_kit::assets::IconName;
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, ClipboardItem, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
@@ -28,10 +29,11 @@ use serde_json::{Value, json};
 use std::rc::Rc;
 
 /// The parts of a manifest that the screen counts and lists, with their labels.
-const KINDS: [(&str, &str); 5] = [
+const KINDS: [(&str, &str); 6] = [
     ("Database schemas", "databases"),
     ("Workflows", "workflows"),
     ("Pages", "pages"),
+    ("Themes", "themes"),
     ("Menu items", "menuItems"),
     ("Views", "views"),
 ];
@@ -41,6 +43,8 @@ pub struct PluginDetail {
     uid: String,
     plugin: Remote<Plugin>,
     manifest: Entity<TextareaState>,
+    /// The workflows this plugin installed, named as the screen lists them.
+    installed: Vec<Value>,
     /// A change is in flight; the actions wait for it.
     busy: bool,
 }
@@ -50,7 +54,7 @@ impl EventEmitter<Navigate> for PluginDetail {}
 impl PluginDetail {
     pub fn new(backend: Rc<dyn Backend>, uid: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let manifest = cx.new(|cx| TextareaState::new(window, cx).rows(20));
-        let mut this = Self { backend, uid, plugin: Remote::default(), manifest, busy: false };
+        let mut this = Self { backend, uid, plugin: Remote::default(), manifest, installed: Vec::new(), busy: false };
         this.load(window, cx);
         this
     }
@@ -60,10 +64,17 @@ impl PluginDetail {
         let (backend, uid) = (self.backend.clone(), self.uid.clone());
         cx.spawn_in(window, async move |this, cx| {
             let result = backend.plugin(&uid).await;
+            // The workflows a plugin installs are not in its manifest; they are found among the installed ones.
+            let workflows = backend
+                .list_workflows(&ListQuery { page_size: 500, ..ListQuery::default() })
+                .await
+                .map(|page| page.items)
+                .unwrap_or_default();
             this.update_in(cx, |this, window, cx| {
                 if let Ok(plugin) = &result {
                     let text = serde_json::to_string_pretty(&plugin.manifest).unwrap_or_default();
                     this.manifest.update(cx, |state, cx| state.set_value(text, window, cx));
+                    this.installed = plugin_contents::workflows_of(&this.uid, &workflows);
                 }
                 this.plugin.finish(revision, result);
                 cx.notify();
@@ -87,7 +98,10 @@ impl PluginDetail {
             this.update_in(cx, |this, window, cx| {
                 this.busy = false;
                 match result {
-                    Ok(_) => this.load(window, cx),
+                    Ok(_) => {
+                        plugin_menu::changed(this.backend.clone(), cx);
+                        this.load(window, cx)
+                    }
                     Err(error) => window.push_notification(
                         (NotificationType::Error, format!("Couldn’t update. {}", error.message())),
                         cx,
@@ -168,6 +182,7 @@ impl PluginDetail {
                 this.busy = false;
                 match result {
                     Ok(plugin) => {
+                        plugin_menu::changed(this.backend.clone(), cx);
                         window.push_notification((NotificationType::Success, format!("Updated to v{}.", plugin.version)), cx);
                         this.load(window, cx);
                     }
@@ -217,7 +232,10 @@ impl PluginDetail {
             this.update_in(cx, |this, window, cx| {
                 this.busy = false;
                 match result {
-                    Ok(()) => cx.emit(Navigate(Route::Plugins)),
+                    Ok(()) => {
+                        plugin_menu::changed(this.backend.clone(), cx);
+                        cx.emit(Navigate(Route::Plugins))
+                    }
                     Err(error) => window.push_notification(
                         (NotificationType::Error, format!("Couldn’t remove. {}", error.message())),
                         cx,
@@ -235,11 +253,14 @@ impl PluginDetail {
         let border = cx.theme().border;
         let radius = cx.theme().radius;
         let row = |label: &'static str, value: String| {
+            // Recorded for the end-to-end tests, which read each count as text such as "Workflows: 5".
+            let recorded = format!("{label}: {value}");
             h_flex()
                 .justify_between()
                 .gap_4()
                 .child(div().text_color(muted).child(label))
                 .child(value)
+                .test_text(recorded)
         };
         let status = match (plugin.enabled, plugin.is_builtin()) {
             (true, true) => "Enabled · built in",
@@ -250,14 +271,18 @@ impl PluginDetail {
 
         let mut provides = v_flex().flex_1().min_w_0().gap_2().p_4().rounded(radius).border_1().border_color(border);
         provides = provides.child(div().font_weight(gpui_kit::FontWeight::SEMIBOLD).child("Provides"));
+        let mut counts = Vec::new();
         for (label, kind) in KINDS {
-            let items = resources(&plugin.manifest, kind);
+            let items = if kind == "workflows" { self.installed.clone() } else { resources(&plugin.manifest, kind) };
+            counts.push((items.len(), label));
             let mut section = v_flex().gap_1().child(row(label, items.len().to_string()));
             for item in &items {
                 section = section.child(div().text_sm().text_color(muted).child(resource_label(item)));
             }
             provides = provides.child(section);
         }
+        let adds = adds_sentence(&counts);
+        let header = div().text_color(muted).child(adds.clone()).test_text(adds);
 
         let warnings = warnings(&plugin.manifest);
         let dependencies = dependencies(&plugin.manifest);
@@ -265,6 +290,7 @@ impl PluginDetail {
 
         v_flex()
             .gap_6()
+            .child(header)
             .when_some(plugin.description.clone().filter(|text| !text.is_empty()), |column, text| {
                 column.child(div().text_color(muted).child(text))
             })
@@ -389,17 +415,36 @@ impl Render for PluginDetail {
 }
 
 /// The package as exported and as a new version: the manifest and its bundle files.
+/// The plugin's contents in one sentence: "This plugin adds 53 workflows, 2 tables and 1 page."
+/// Groups with nothing in them are left out.
+fn adds_sentence(counts: &[(usize, &str)]) -> String {
+    let parts: Vec<String> = counts
+        .iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, label)| {
+            let word = label.to_lowercase();
+            let word = if *count == 1 { word.strip_suffix('s').unwrap_or(&word).to_owned() } else { word };
+            format!("{count} {word}")
+        })
+        .collect();
+    match parts.as_slice() {
+        [] => "This plugin adds nothing yet.".to_owned(),
+        [only] => format!("This plugin adds {only}."),
+        [init @ .., last] => format!("This plugin adds {} and {last}.", init.join(", ")),
+    }
+}
+
 fn package(plugin: &Plugin, manifest: Value) -> Value {
     let files = if plugin.files.is_null() { json!({}) } else { plugin.files.clone() };
     json!({ "manifest": manifest, "files": files })
 }
 
-/// The entries a manifest declares under `kind`. Content types live under `database`.
+/// The entries a manifest declares under `kind`. Content types are found by `plugin_contents`.
 fn resources(manifest: &Value, kind: &str) -> Vec<Value> {
+    if kind == "databases" {
+        return plugin_contents::database_schemas(manifest);
+    }
     let list = match kind {
-        "databases" => manifest
-            .get("database")
-            .and_then(|database| database.get("contentTypes").or_else(|| database.get("content_types"))),
         "menuItems" => manifest.get("menuItems").or_else(|| manifest.get("menu_items")),
         _ => manifest.get(kind),
     };
@@ -514,6 +559,17 @@ mod tests {
     fn dependencies_read_bare_ids_and_versioned_objects() {
         let manifest = json!({ "requires": ["core.forms", { "id": "core.pages", "version": "1.0.0" }] });
         assert_eq!(dependencies(&manifest), vec!["core.forms", "core.pages (1.0.0)"]);
+    }
+
+    #[test]
+    fn the_summary_names_only_the_groups_a_plugin_has() {
+        use super::adds_sentence;
+        assert_eq!(
+            adds_sentence(&[(53, "Workflows"), (2, "Database schemas"), (1, "Pages"), (0, "Menu items")]),
+            "This plugin adds 53 workflows, 2 database schemas and 1 page."
+        );
+        assert_eq!(adds_sentence(&[(1, "Menu items")]), "This plugin adds 1 menu item.");
+        assert_eq!(adds_sentence(&[(0, "Pages")]), "This plugin adds nothing yet.");
     }
 
     #[test]

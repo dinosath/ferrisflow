@@ -27,6 +27,15 @@ async fn a_page_built_from_the_add_menu_is_saved_and_listed(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+async fn a_page_card_names_its_kind_and_its_content_type(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    create_page(&mut ui, "Team home", "Welcome");
+    // A standalone page reads as a grid of "Page" content, not as the raw `core.page` id.
+    ui.wait_for_text("Grid · Page");
+    assert!(!ui.shows_text("Grid · core.page"), "the raw content type id should not be shown");
+}
+
+#[gpui_kit::test]
 async fn a_page_needs_a_name_before_it_is_saved(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx).await;
     ui.go("Pages");
@@ -127,6 +136,21 @@ async fn an_element_dragged_onto_another_takes_its_place(cx: &mut TestAppContext
     // Dropped onto the heading, the paragraph now comes first and stays selected.
     ui.wait_until_gone("Move up");
     assert!(ui.has("Move down"), "the dragged paragraph should now sit first on the canvas");
+}
+
+#[gpui_kit::test]
+async fn the_grid_outline_can_be_shown_and_hidden_while_building(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    ui.go("Pages");
+    ui.click("New page");
+    ui.wait_for_label("Add…");
+    ui.click("Show grid");
+    ui.wait_for_label("Hide grid");
+    ui.click("Hide grid");
+    ui.wait_for_label("Show grid");
+    // The grid is a build-time aid, so it is not offered in the preview.
+    ui.click("Preview");
+    ui.wait_until_gone("Show grid");
 }
 
 #[gpui_kit::test]

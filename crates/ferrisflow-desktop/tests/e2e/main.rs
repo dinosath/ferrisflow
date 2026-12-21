@@ -4,9 +4,11 @@
 //! kind of flow to the real binary (see agents.md).
 
 mod account;
+mod appearance;
 mod data_tables;
 mod harness;
 mod pages;
 mod plugins;
+mod runs;
 mod shell;
 mod workflows;

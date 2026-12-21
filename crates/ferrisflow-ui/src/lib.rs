@@ -8,16 +8,22 @@ mod app;
 mod data_tables;
 mod assets;
 mod executions;
+mod hubs;
 mod images;
 mod nav;
 mod overview;
+mod palette;
 mod page_editor;
 mod pages;
+mod plugin_menu;
 mod plugins;
 mod resources;
 mod parts;
+mod run_view;
 mod settings;
 mod sign_in;
+mod status_bead;
+mod theme;
 mod workflow_records;
 mod workflows;
 
@@ -30,9 +36,14 @@ use gpui_kit::{App, AppContext as _, TaskExt as _, WindowOptions};
 use gpui_kit::{Bounds, SharedString, Size, TitlebarOptions, WindowBounds, px, size};
 use std::rc::Rc;
 
-/// Initialise the component library. Call once, first, inside `Application::run`.
+/// Initialise the component library and the theme. Call once, first, inside `Application::run`.
 pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
+    cx.text_system().add_fonts(theme::bundled_fonts()).expect("the bundled fonts are valid");
+    // Until the stored choice is read, the theme follows the system.
+    theme::apply(ferrisflow_client::theme_palette::ThemeChoice::System, cx);
+    palette::bind_keys(cx);
+    executions::bind_keys(cx);
 }
 
 /// Open the main window showing the whole app, backed by `backend`.

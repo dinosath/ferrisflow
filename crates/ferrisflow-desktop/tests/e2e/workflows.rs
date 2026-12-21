@@ -7,7 +7,7 @@ pub(crate) fn create(ui: &mut Ui, name: &str) {
     ui.click("New workflow…");
     ui.fill("Workflow name", name);
     ui.click("Create");
-    ui.wait_for_label("Check definition");
+    ui.wait_for_label("More");
 }
 
 #[gpui_kit::test]
@@ -17,7 +17,7 @@ async fn a_workflow_needs_a_name(cx: &mut TestAppContext) {
     ui.click("New workflow…");
     ui.click("Create");
     assert!(ui.has("Workflow name"), "a blank name must keep the dialog open");
-    assert!(!ui.has("Check definition"), "no editor should open without a name");
+    assert!(!ui.has("More"), "no editor should open without a name");
 }
 
 #[gpui_kit::test]
@@ -52,6 +52,18 @@ async fn a_created_workflow_appears_in_the_list(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx).await;
     create(&mut ui, "Nightly sync");
     ui.click("Workflows");
+    ui.wait_for_label("More actions for Nightly sync");
+}
+
+#[gpui_kit::test]
+async fn workflows_are_grouped_under_a_header_that_folds_them(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    create(&mut ui, "Nightly sync");
+    ui.click("Workflows");
+    ui.wait_for_label("Made in this workspace · 1 workflow");
+    ui.click("Made in this workspace · 1 workflow");
+    ui.wait_until_gone("More actions for Nightly sync");
+    ui.click("Made in this workspace · 1 workflow");
     ui.wait_for_label("More actions for Nightly sync");
 }
 
@@ -396,4 +408,88 @@ async fn a_plain_wheel_over_the_canvas_does_not_zoom_it(cx: &mut TestAppContext)
     let at = ui.center_of("Edit start");
     ui.wheel((at.0 + 110.0, at.1), false, false);
     assert!(ui.shows_text("100%"), "a plain scroll must leave the zoom alone");
+}
+
+#[gpui_kit::test]
+async fn a_workflow_opens_from_its_name_and_its_tabs_show_what_it_does(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    create(&mut ui, "Daily report");
+    ui.go("Workflows");
+    ui.wait_for_label("Daily report");
+    ui.click("Daily report");
+    ui.wait_for_label("Definition");
+
+    // A blank workflow runs only when someone starts it, and has not run yet.
+    ui.wait_for_text("Only when you run it.");
+    ui.click("Steps");
+    ui.wait_for_text("start");
+    ui.click("Runs");
+    ui.wait_for_text("This workflow has not run yet.");
+    ui.click("Definition");
+    ui.wait_for_label("Workflow definition");
+}
+
+#[gpui_kit::test]
+async fn the_rarer_editor_actions_sit_in_more_and_run_stays_on_a_valid_definition(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    create(&mut ui, "Daily report");
+    ui.wait_for_label("More");
+    ui.click("More");
+    ui.click("Check definition");
+    ui.wait_for_text("The definition is valid.");
+    assert!(!ui.disabled("Run"), "a saved, valid definition can run");
+}
+
+const SAVES_NOTES: &str = r#"{"document":{"dsl":"1.0.0","namespace":"default","name":"save-notes","title":"Save the notes","version":"1.0.0"},"do":[{"save":{"call":"database","with":{"table":"notes_entries","operation":"upsert"}}}]}"#;
+
+#[gpui_kit::test]
+async fn a_workflow_page_says_which_tables_its_results_land_in(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    create(&mut ui, "Blank one");
+    ui.go("Workflows");
+    ui.click("Blank one");
+    ui.wait_for_text("Each run keeps its output. Open a run in Runs to read it.");
+
+    ui.go("Workflows");
+    ui.click("Import…");
+    ui.fill("OWS document", SAVES_NOTES);
+    ui.click("Import");
+    ui.wait_until_gone("OWS document");
+    ui.wait_for_label("More actions for save-notes");
+    ui.click("Save the notes");
+    ui.wait_for_text("Lands in Notes entries");
+}
+
+const SWITCH_WITHOUT_CASES: &str = r#"{"document":{"dsl":"1.0.0","namespace":"default","name":"daily-report","version":"1.0.0"},"do":[{"choose":{"switch":[]}}]}"#;
+
+#[gpui_kit::test]
+async fn a_failed_check_marks_the_step_it_names_and_turns_run_off(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    create(&mut ui, "Daily report");
+    ui.wait_for_label("Edit start");
+    ui.click("JSON");
+    ui.click("Workflow definition");
+    ui.press("secondary-a");
+    ui.type_text(SWITCH_WITHOUT_CASES);
+    ui.click("More");
+    ui.click("Check definition");
+    ui.click("Canvas");
+    ui.wait_for_text("Problem in choose: switch must define at least one case");
+    assert!(ui.disabled("Run"), "an invalid definition cannot run");
+}
+
+#[gpui_kit::test]
+async fn a_narrow_editor_lists_the_steps_to_edit_instead_of_a_canvas(cx: &mut TestAppContext) {
+    let mut ui = Ui::start_with_width(cx, 600.).await;
+    ui.press(if cfg!(target_os = "macos") { "cmd-k" } else { "ctrl-k" });
+    ui.wait_for_label("Command palette");
+    ui.type_text("New workflow");
+    ui.press("enter");
+    ui.fill("Workflow name", "Phone flow");
+    ui.click("Create");
+    ui.wait_for_text("Steps. Open a wider window to arrange them on the canvas.");
+    ui.wait_for_label("Edit start");
+    assert!(!ui.has("Drag start"), "the canvas is not drawn on a narrow window");
+    ui.click("Delete start");
+    ui.wait_until_gone("Edit start");
 }

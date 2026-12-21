@@ -103,7 +103,7 @@ fn validate_manifest(manifest: &Value, files: &BTreeMap<String, Value>) -> CoreR
         return Err(bad_request("Plugin name is required"));
     }
     for key in
-        ["workflows", "menuItems", "menu_items", "views", "pages", "resources", "resourceTypes"]
+        ["workflows", "menuItems", "menu_items", "views", "pages", "themes", "resources", "resourceTypes"]
     {
         if manifest.get(key).is_some_and(|v| !v.is_array()) {
             return Err(bad_request(format!("'{key}' must be an array")));
@@ -174,6 +174,7 @@ fn validate_manifest(manifest: &Value, files: &BTreeMap<String, Value>) -> CoreR
         ("menuItems", manifest.get("menuItems").or_else(|| manifest.get("menu_items"))),
         ("views", manifest.get("views")),
         ("pages", manifest.get("pages")),
+        ("themes", manifest.get("themes")),
         (
             "database.contentTypes",
             manifest
@@ -376,7 +377,7 @@ fn expand_package_resources(
         .as_object_mut()
         .ok_or_else(|| bad_request("Plugin manifest must be an object"))?;
     for key in
-        ["workflows", "menuItems", "menu_items", "views", "pages", "resources", "resourceTypes"]
+        ["workflows", "menuItems", "menu_items", "views", "pages", "themes", "resources", "resourceTypes"]
     {
         if let Some(items) = root.get(key).and_then(Value::as_array).cloned() {
             root.insert(key.to_owned(), Value::Array(expand_file_references(items, files)?));
@@ -419,6 +420,7 @@ fn merge_plugin_resources(target: &mut Value, source: &Value) {
     append_items(target, "workflows", source.get("workflows"));
     append_items(target, "views", source.get("views"));
     append_items(target, "pages", source.get("pages"));
+    append_items(target, "themes", source.get("themes"));
     append_items(target, "menuItems", source.get("menuItems").or_else(|| source.get("menu_items")));
     if let Some(source_db) = source.get("database") {
         if !target.get("database").is_some_and(Value::is_object) {
@@ -580,5 +582,37 @@ mod tests {
         value["views"] = json!([{ "$file": "views/home.json" }]);
         let error = package_from_value(value).unwrap_err();
         assert!(matches!(error, CoreError::Invalid(message) if message.contains("missing")));
+    }
+
+    #[test]
+    fn themes_must_be_a_list_of_objects_and_bundle_files_must_exist() {
+        let mut value = manifest("acme.sample");
+        value["themes"] = json!({ "id": "x" });
+        assert!(matches!(package_from_value(value), Err(CoreError::Invalid(message)) if message.contains("themes")));
+
+        let mut value = manifest("acme.sample");
+        value["themes"] = json!(["not an object"]);
+        assert!(matches!(package_from_value(value), Err(CoreError::Invalid(_))));
+
+        let mut value = manifest("acme.sample");
+        value["themes"] = json!([{ "$file": "themes/harbour.json" }]);
+        assert!(matches!(package_from_value(value), Err(CoreError::Invalid(message)) if message.contains("missing")));
+
+        let mut value = manifest("acme.sample");
+        value["themes"] = json!([{ "id": "harbour", "name": "Harbour" }]);
+        assert!(package_from_value(value).is_ok());
+    }
+
+    #[test]
+    fn a_theme_file_in_the_bundle_is_inlined_into_the_manifest() {
+        let mut value = json!({
+            "manifest": manifest("acme.sample"),
+            "files": { "themes/harbour.json": { "id": "harbour", "name": "Harbour" } },
+        });
+        value["manifest"]["themes"] = json!([{ "$file": "themes/harbour.json" }]);
+        let package = package_from_value(value).unwrap();
+        let mut expanded = package.manifest.clone();
+        expand_package_resources(&mut expanded, &package.files).unwrap();
+        assert_eq!(expanded["themes"][0]["name"], "Harbour");
     }
 }

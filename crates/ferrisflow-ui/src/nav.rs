@@ -1,4 +1,5 @@
-//! Where the app can go: sidebar destinations and the pages inside them.
+//! Where the app can go: the rail's destinations, the bottom tabs on a narrow window, and the
+//! pages inside them.
 
 use gpui_kit::assets::IconName;
 
@@ -18,9 +19,12 @@ pub enum Route {
     NewWorkflow,
     WorkflowDetail(i32),
     WorkflowEdit(i32),
+    /// Runs: every execution.
     Executions,
-    Credentials,
-    Variables,
+    /// Runs with one execution selected, from `/workflows/{id}/executions/{execution}`.
+    Run(String),
+    /// Credentials and variables, as two tabs of one destination.
+    Keys(KeysTab),
     Plugins,
     /// One installed plugin, by uid.
     PluginDetail(String),
@@ -32,7 +36,23 @@ pub enum Route {
     ContentType(String),
     /// One novel, by id.
     Novel(String),
-    AiSettings,
+    /// The settings hub, on one of its tabs.
+    Settings(SettingsTab),
+}
+
+/// A tab of Keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum KeysTab {
+    Credentials,
+    Variables,
+}
+
+/// A tab of the settings hub.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SettingsTab {
+    General,
+    Appearance,
+    AiProviders,
     Account,
 }
 
@@ -40,24 +60,22 @@ pub enum Route {
 pub struct Navigate(pub Route);
 
 impl Route {
-    /// The sidebar item that stays highlighted while this page is open. Pages a plugin adds belong
-    /// to the plugin's own menu entry instead.
+    /// The rail item that stays highlighted while this page is open.
     pub fn destination(&self) -> Option<Destination> {
         Some(match self {
             Self::Overview => Destination::Overview,
-            Self::DataTables => Destination::DataTables,
-            Self::Pages | Self::PageNew | Self::PageEdit(_) => Destination::Pages,
+            Self::DataTables | Self::ContentType(_) => Destination::DataTables,
+            Self::Pages | Self::PageNew | Self::PageEdit(_) | Self::PluginPage(..) | Self::PluginView(..) => {
+                Destination::Pages
+            }
+            Self::Novel(_) => Destination::Pages,
             Self::Workflows | Self::NewWorkflow | Self::WorkflowDetail(_) | Self::WorkflowEdit(_) => {
                 Destination::Workflows
             }
-            Self::Executions => Destination::Executions,
-            Self::Credentials => Destination::Credentials,
-            Self::Variables => Destination::Variables,
+            Self::Executions | Self::Run(_) => Destination::Executions,
+            Self::Keys(_) => Destination::Keys,
             Self::Plugins | Self::PluginDetail(_) => Destination::Plugins,
-            Self::AiSettings => Destination::AiSettings,
-            Self::Account => Destination::Account,
-            Self::ContentType(_) => Destination::DataTables,
-            Self::PluginPage(..) | Self::PluginView(..) | Self::Novel(_) => return None,
+            Self::Settings(_) => Destination::Settings,
         })
     }
 
@@ -69,7 +87,16 @@ impl Route {
         match parts.as_slice() {
             [""] => Some(Self::Overview),
             ["workflows"] => Some(Self::Workflows),
+            ["workflows", _, "executions", execution] => Some(Self::Run((*execution).to_owned())),
+            // Older links point at Executions, Credentials, Variables, AI settings and Account.
             ["executions"] => Some(Self::Executions),
+            ["credentials"] => Some(Self::Keys(KeysTab::Credentials)),
+            ["variables"] => Some(Self::Keys(KeysTab::Variables)),
+            ["keys"] => Some(Self::Keys(KeysTab::Credentials)),
+            ["settings"] => Some(Self::Settings(SettingsTab::General)),
+            ["settings", "appearance"] => Some(Self::Settings(SettingsTab::Appearance)),
+            ["settings", "ai"] => Some(Self::Settings(SettingsTab::AiProviders)),
+            ["settings", "account"] | ["account"] => Some(Self::Settings(SettingsTab::Account)),
             ["plugins"] => Some(Self::Plugins),
             ["plugins", uid] => Some(Self::PluginDetail((*uid).to_owned())),
             ["plugins", uid, "pages", page] => Some(Self::PluginPage((*uid).to_owned(), (*page).to_owned())),
@@ -81,8 +108,117 @@ impl Route {
     }
 }
 
+/// How the shell arranges itself. A narrow window cannot fit the rail beside a page, so it
+/// gets the bottom tabs instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layout {
+    Rail,
+    Tabs,
+}
+
+/// Windows narrower than this many pixels get the bottom tabs.
+pub const TABS_BELOW_WIDTH: f32 = 760.0;
+
+impl Layout {
+    pub fn for_width(width: f32) -> Self {
+        if width < TABS_BELOW_WIDTH { Self::Tabs } else { Self::Rail }
+    }
+}
+
+/// A page with an inspector shows it beside the list from this many pixels; narrower, it goes
+/// below the list at full width so neither is squeezed.
+pub const INSPECTOR_BESIDE_FROM_WIDTH: f32 = 1100.0;
+
+/// Whether the inspector sits beside the list at this window width.
+pub fn inspector_beside(width: f32) -> bool {
+    width >= INSPECTOR_BESIDE_FROM_WIDTH
+}
+
+/// The bottom tabs on a narrow window, with their labels and the page each one opens.
+pub const BOTTOM_TABS: [(&str, Route); 5] = [
+    ("Home", Route::Overview),
+    ("Runs", Route::Executions),
+    ("Build", Route::Workflows),
+    ("Plugins", Route::Plugins),
+    ("More", Route::Settings(SettingsTab::General)),
+];
+
+/// An item in the rail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Destination {
+    Overview,
+    Executions,
+    Workflows,
+    DataTables,
+    Pages,
+    Plugins,
+    Keys,
+    Settings,
+}
+
+impl Destination {
+    /// The rail's order, top to bottom.
+    pub const RAIL: [Destination; 8] = [
+        Self::Overview,
+        Self::Executions,
+        Self::Workflows,
+        Self::DataTables,
+        Self::Pages,
+        Self::Plugins,
+        Self::Keys,
+        Self::Settings,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Overview => "Home",
+            Self::Executions => "Runs",
+            Self::Workflows => "Workflows",
+            Self::DataTables => "Data",
+            Self::Pages => "Pages",
+            Self::Plugins => "Plugins",
+            Self::Keys => "Keys",
+            Self::Settings => "Settings",
+        }
+    }
+
+    pub fn icon(self) -> IconName {
+        match self {
+            Self::Overview => IconName::LayoutDashboard,
+            Self::Executions => IconName::Clock,
+            Self::Workflows => IconName::Workflow,
+            Self::DataTables => IconName::Table,
+            Self::Pages => IconName::SquarePen,
+            Self::Plugins => IconName::Plug,
+            Self::Keys => IconName::Key,
+            Self::Settings => IconName::Settings,
+        }
+    }
+
+    pub fn route(self) -> Route {
+        match self {
+            Self::Overview => Route::Overview,
+            Self::Executions => Route::Executions,
+            Self::Workflows => Route::Workflows,
+            Self::DataTables => Route::DataTables,
+            Self::Pages => Route::Pages,
+            Self::Plugins => Route::Plugins,
+            Self::Keys => Route::Keys(KeysTab::Credentials),
+            Self::Settings => Route::Settings(SettingsTab::General),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_inspector_moves_below_the_list_on_a_narrow_window() {
+        assert!(super::inspector_beside(1440.0));
+        assert!(super::inspector_beside(1100.0));
+        assert!(!super::inspector_beside(1099.0));
+        assert!(!super::inspector_beside(390.0));
+    }
+
     use super::*;
 
     #[test]
@@ -103,71 +239,52 @@ mod tests {
     }
 
     #[test]
-    fn plugin_pages_have_no_sidebar_destination() {
-        assert_eq!(Route::PluginPage("a".into(), "b".into()).destination(), None);
+    fn plugin_pages_belong_to_the_pages_destination() {
+        assert_eq!(Route::PluginPage("a".into(), "b".into()).destination(), Some(Destination::Pages));
         assert_eq!(Route::PluginDetail("a".into()).destination(), Some(Destination::Plugins));
     }
-}
 
-/// An item in the sidebar.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Destination {
-    Overview,
-    DataTables,
-    Pages,
-    Workflows,
-    Executions,
-    Credentials,
-    Variables,
-    Plugins,
-    AiSettings,
-    Account,
-}
+    #[test]
+    fn the_old_links_still_resolve_to_their_new_homes() {
+        assert_eq!(Route::from_path("/executions"), Some(Route::Executions));
+        assert_eq!(Route::from_path("/credentials"), Some(Route::Keys(KeysTab::Credentials)));
+        assert_eq!(Route::from_path("/variables"), Some(Route::Keys(KeysTab::Variables)));
+        assert_eq!(Route::from_path("/settings/ai"), Some(Route::Settings(SettingsTab::AiProviders)));
+        assert_eq!(Route::from_path("/account"), Some(Route::Settings(SettingsTab::Account)));
+    }
 
-impl Destination {
-    /// Destinations are nouns, and the sidebar group already names the section.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Overview => "Overview",
-            Self::DataTables => "Data tables",
-            Self::Pages => "Pages",
-            Self::Workflows => "Workflows",
-            Self::Executions => "Executions",
-            Self::Credentials => "Credentials",
-            Self::Variables => "Variables",
-            Self::Plugins => "Plugins",
-            Self::AiSettings => "AI integration",
-            Self::Account => "Account",
+    #[test]
+    fn a_run_link_opens_runs_with_that_run_selected() {
+        let route = Route::from_path("/workflows/3/executions/17").expect("a run link");
+        assert_eq!(route, Route::Run("17".into()));
+        assert_eq!(route.destination(), Some(Destination::Executions));
+        assert_eq!(Route::from_path("/workflows/3/executions"), None);
+    }
+
+    #[test]
+    fn keys_and_settings_are_one_destination_each() {
+        assert_eq!(Route::Keys(KeysTab::Variables).destination(), Some(Destination::Keys));
+        assert_eq!(Route::Settings(SettingsTab::Appearance).destination(), Some(Destination::Settings));
+    }
+
+    #[test]
+    fn every_rail_destination_opens_a_page_that_highlights_it() {
+        for destination in Destination::RAIL {
+            assert_eq!(destination.route().destination(), Some(destination), "{}", destination.label());
         }
     }
 
-    pub fn icon(self) -> IconName {
-        match self {
-            Self::Overview => IconName::LayoutDashboard,
-            Self::DataTables => IconName::Table,
-            Self::Pages => IconName::LayoutDashboard,
-            Self::Workflows => IconName::Workflow,
-            Self::Executions => IconName::Clock,
-            Self::Credentials => IconName::Key,
-            Self::Variables => IconName::Variable,
-            Self::Plugins => IconName::Plug,
-            Self::AiSettings => IconName::Sparkles,
-            Self::Account => IconName::User,
-        }
+    #[test]
+    fn a_narrow_window_gets_the_bottom_tabs() {
+        assert_eq!(Layout::for_width(1300.0), Layout::Rail);
+        assert_eq!(Layout::for_width(760.0), Layout::Rail);
+        assert_eq!(Layout::for_width(759.9), Layout::Tabs);
+        assert_eq!(Layout::for_width(390.0), Layout::Tabs);
     }
 
-    pub fn route(self) -> Route {
-        match self {
-            Self::Overview => Route::Overview,
-            Self::DataTables => Route::DataTables,
-            Self::Pages => Route::Pages,
-            Self::Workflows => Route::Workflows,
-            Self::Executions => Route::Executions,
-            Self::Credentials => Route::Credentials,
-            Self::Variables => Route::Variables,
-            Self::Plugins => Route::Plugins,
-            Self::AiSettings => Route::AiSettings,
-            Self::Account => Route::Account,
-        }
+    #[test]
+    fn the_bottom_tabs_are_five_labelled_destinations() {
+        let labels: Vec<&str> = BOTTOM_TABS.iter().map(|(label, _)| *label).collect();
+        assert_eq!(labels, ["Home", "Runs", "Build", "Plugins", "More"]);
     }
 }

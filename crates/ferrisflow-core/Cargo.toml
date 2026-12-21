@@ -16,6 +16,7 @@ ows = { git = "https://github.com/dinosath/ows-rs", rev = "3e62718bb250fe4b34f94
 ows-core = { git = "https://github.com/dinosath/ows-rs", rev = "3e62718bb250fe4b34f944f6337f385daf74bc5c" }
 ows-dsl = { git = "https://github.com/dinosath/ows-rs", rev = "3e62718bb250fe4b34f944f6337f385daf74bc5c" }
 ows-expressions = { git = "https://github.com/dinosath/ows-rs", rev = "3e62718bb250fe4b34f944f6337f385daf74bc5c" }
+ows-scheduler = { git = "https://github.com/dinosath/ows-rs", rev = "3e62718bb250fe4b34f944f6337f385daf74bc5c" }
 rand = "0.9"
 sea-orm.workspace = true
 sea-orm-migration.workspace = true
