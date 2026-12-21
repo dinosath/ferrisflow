@@ -3,7 +3,7 @@
 use crate::{
     ContentView, MenuItem, Plugin,
     DatabaseTables, TableRecords,
-    AiProvider, AiProviderDraft, AuthOptions, Backend, User, UserDraft, BackendError, BackendKind, BackendResult,
+    AiProvider, AiProviderDraft, AuthOptions, Backend, Credential, CredentialDraft, CredentialKind, EncryptionStatus, KeyRotation, Variable, VariableDraft, User, UserDraft, BackendError, BackendKind, BackendResult,
     ChatReply, ChatTurn, ErrorKind, Execution, ListQuery, NextRuns, Page, Principal, RunOutcome, Validation,
     Workflow, WorkflowDraft,
 };
@@ -14,6 +14,7 @@ use ferrisflow_core::{
     services::{
         self,
         ai::{ProviderInput, WorkflowChatRequest},
+        secrets::{CredentialInput, VariableInput},
     },
 };
 use serde::{Serialize, de::DeserializeOwned};
@@ -334,6 +335,59 @@ impl Backend for LocalBackend {
         };
         self.on_core(move |core| async move { convert(core.ai().workflow_chat(request).await?) }).await
     }
+
+    async fn credential_kinds(&self) -> BackendResult<Vec<CredentialKind>> {
+        self.on_core(|core| async move { convert(core.secrets().kinds()) }).await
+    }
+
+    async fn credentials(&self) -> BackendResult<Vec<Credential>> {
+        self.on_core(|core| async move { convert(core.secrets().credentials().await?) }).await
+    }
+
+    async fn create_credential(&self, draft: &CredentialDraft) -> BackendResult<Credential> {
+        let input = credential_input(draft);
+        self.on_core(move |core| async move { convert(core.secrets().create_credential(input).await?) }).await
+    }
+
+    async fn update_credential(&self, id: i32, draft: &CredentialDraft) -> BackendResult<Credential> {
+        let input = credential_input(draft);
+        self.on_core(move |core| async move { convert(core.secrets().update_credential(id, input).await?) })
+            .await
+    }
+
+    async fn delete_credential(&self, id: i32) -> BackendResult<()> {
+        self.on_core(move |core| async move { core.secrets().delete_credential(id).await }).await
+    }
+
+    async fn refresh_credential(&self, id: i32) -> BackendResult<Credential> {
+        self.on_core(move |core| async move { convert(core.secrets().refresh_credential(id).await?) }).await
+    }
+
+    async fn encryption_status(&self) -> BackendResult<EncryptionStatus> {
+        self.on_core(|core| async move { convert(core.secrets().encryption_status()) }).await
+    }
+
+    async fn rotate_encryption_key(&self) -> BackendResult<KeyRotation> {
+        self.on_core(|core| async move { convert(core.secrets().rotate_master_key().await?) }).await
+    }
+
+    async fn variables(&self) -> BackendResult<Vec<Variable>> {
+        self.on_core(|core| async move { convert(core.secrets().variables().await?) }).await
+    }
+
+    async fn create_variable(&self, draft: &VariableDraft) -> BackendResult<Variable> {
+        let input = variable_input(draft);
+        self.on_core(move |core| async move { convert(core.secrets().create_variable(input).await?) }).await
+    }
+
+    async fn update_variable(&self, id: i32, draft: &VariableDraft) -> BackendResult<Variable> {
+        let input = variable_input(draft);
+        self.on_core(move |core| async move { convert(core.secrets().update_variable(id, input).await?) }).await
+    }
+
+    async fn delete_variable(&self, id: i32) -> BackendResult<()> {
+        self.on_core(move |core| async move { core.secrets().delete_variable(id).await }).await
+    }
 }
 
 fn workflow_input<T: DeserializeOwned>(draft: &WorkflowDraft) -> Result<T, CoreError> {
@@ -346,6 +400,26 @@ fn user_input(draft: &UserDraft) -> ferrisflow_core::services::users::UserInput 
         email: draft.email.clone(),
         display_name: draft.display_name.clone(),
         password: draft.password.clone(),
+    }
+}
+
+fn credential_input(draft: &CredentialDraft) -> CredentialInput {
+    CredentialInput {
+        name: draft.name.clone(),
+        kind: draft.kind.clone(),
+        description: draft.description.clone(),
+        fields: draft.fields.clone(),
+        scope: draft.scope.clone(),
+        scope_target: draft.scope_target.clone(),
+    }
+}
+
+fn variable_input(draft: &VariableDraft) -> VariableInput {
+    VariableInput {
+        name: draft.name.clone(),
+        value: draft.value.clone(),
+        secret: draft.secret,
+        description: draft.description.clone(),
     }
 }
 

@@ -11,7 +11,10 @@ use crate::{
     },
     ows::{normalize_ows_json, parse_ows_document},
     primitives,
-    services::{ListQuery, MAX_PAGE_SIZE, Page},
+    services::{
+        ListQuery, MAX_PAGE_SIZE, Page,
+        secrets::{RUN_ERROR, RUN_INPUT, RUN_LOGS, RUN_OUTPUT, redact_text, redact_value},
+    },
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter,
@@ -65,6 +68,23 @@ pub struct ExecutionResponse {
     pub logs: Vec<ExecutionStepResponse>,
     /// When someone opened this run. Failed runs stay pinned on Home until then.
     pub acknowledged_at: Option<chrono::NaiveDateTime>,
+}
+
+impl ExecutionResponse {
+    /// A stored run, with its sealed text opened.
+    fn open(core: &Core, model: ExecutionModel) -> Self {
+        let secrets = core.secrets();
+        let id = model.id;
+        let open = |column: &str, stored: String| secrets.open_run_text(column, id, stored);
+        let model = ExecutionModel {
+            input_json: open(RUN_INPUT, model.input_json),
+            output_json: model.output_json.map(|stored| open(RUN_OUTPUT, stored)),
+            error: model.error.map(|stored| open(RUN_ERROR, stored)),
+            logs_json: open(RUN_LOGS, model.logs_json),
+            ..model
+        };
+        Self::from(model)
+    }
 }
 
 impl From<ExecutionModel> for ExecutionResponse {
@@ -203,7 +223,7 @@ impl<'a> Workflows<'a> {
             .limit(EXECUTION_HISTORY_LIMIT)
             .all(&self.core.db)
             .await?;
-        Ok(models.into_iter().map(Into::into).collect())
+        Ok(models.into_iter().map(|model| ExecutionResponse::open(self.core, model)).collect())
     }
 
     /// Marks a run as seen, so a failed one stops being pinned on Home. Repeated calls keep the
@@ -214,11 +234,11 @@ impl<'a> Workflows<'a> {
             .await?
             .ok_or_else(|| CoreError::NotFound("execution not found".to_owned()))?;
         if model.acknowledged_at.is_some() {
-            return Ok(model.into());
+            return Ok(ExecutionResponse::open(self.core, model));
         }
         let mut active = model.into_active_model();
         active.acknowledged_at = Set(Some(chrono::Utc::now().naive_utc()));
-        Ok(active.update(&self.core.db).await?.into())
+        Ok(ExecutionResponse::open(self.core, active.update(&self.core.db).await?))
     }
 
     /// How many failed runs nobody has opened yet.
@@ -325,16 +345,26 @@ impl<'a> Workflows<'a> {
         }
         .insert(db)
         .await?;
+        // The seal is bound to the run's id, so the input is sealed now that there is one.
+        let sealed_input = self.core.secrets().seal_run_text(RUN_INPUT, execution.id, input_json.clone());
+        if sealed_input != input_json {
+            let mut active = execution.clone().into_active_model();
+            active.input_json = Set(sealed_input);
+            active.update(db).await?;
+        }
         let clock = std::time::Instant::now();
 
         // The runtime's database primitive holds only a weak reference, so this handle must outlive the run.
         let database = Arc::new(db.clone());
         let result = async {
             let definition = parse_ows_document(&request.definition_json)?;
-            let runtime = primitives::runtime(
+            let (runtime, secrets) = primitives::runtime_with_secrets(
                 database.clone(),
                 serde_json::from_str(&normalize_ows_json(&request.definition_json)?)
                     .map_err(|error| error.to_string())?,
+                async |declared| {
+                    self.core.secrets().resolve_for(&declared).await.map_err(|error| error.to_string())
+                },
             )
             .await?;
             let workflow = runtime
@@ -356,19 +386,33 @@ impl<'a> Workflows<'a> {
                     }),
                 ),
             };
-            Ok::<_, String>((runtime_execution_id, outcome, runtime.take_task_order()))
+            Ok::<_, String>((
+                runtime_execution_id,
+                outcome,
+                runtime.take_task_order(),
+                secrets,
+            ))
         }
         .await;
 
-        let (runtime_execution_id, success, output, error, task_order) = match result {
-            Ok((runtime_id, (success, output, error), task_order)) => {
-                (Some(runtime_id), success, output, error, task_order)
-            }
-            Err(error) => (None, false, None, Some(error), Vec::new()),
-        };
+        let (runtime_execution_id, success, mut output, mut error, task_order, secret_values) =
+            match result {
+                Ok((runtime_id, (success, output, error), task_order, secrets)) => {
+                    (Some(runtime_id), success, output, error, task_order, secrets)
+                }
+                Err(error) => (None, false, None, Some(error), Vec::new(), Vec::new()),
+            };
+        // Whatever a run opened from the vault must not reach the stored run, the log or the reply.
+        if let Some(output) = output.as_mut() {
+            redact_value(output, &secret_values);
+        }
+        if let Some(text) = error.as_deref().and_then(|text| redact_text(text, &secret_values)) {
+            error = Some(text);
+        }
         let finished_at = chrono::Utc::now().naive_utc();
         let duration_ms = i64::try_from(clock.elapsed().as_millis()).unwrap_or(i64::MAX);
         let output_json = output.as_ref().and_then(|value| serde_json::to_string(value).ok());
+        let stored = self.core.secrets();
         let logs = task_order
             .iter()
             .enumerate()
@@ -387,9 +431,13 @@ impl<'a> Workflows<'a> {
         active.status = Set(status.to_string());
         active.finished_at = Set(Some(finished_at));
         active.duration_ms = Set(Some(duration_ms));
-        active.output_json = Set(output_json);
-        active.error = Set(error.clone());
-        active.logs_json = Set(serde_json::to_string(&logs).unwrap_or_else(|_| "[]".to_string()));
+        active.output_json = Set(output_json.map(|text| stored.seal_run_text(RUN_OUTPUT, execution.id, text)));
+        active.error = Set(error.clone().map(|text| stored.seal_run_text(RUN_ERROR, execution.id, text)));
+        active.logs_json = Set(stored.seal_run_text(
+            RUN_LOGS,
+            execution.id,
+            serde_json::to_string(&logs).unwrap_or_else(|_| "[]".to_string()),
+        ));
         active.update(db).await?;
 
         Ok(json!({

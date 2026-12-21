@@ -10,6 +10,7 @@ services:
       - 8080:8080
     environment:
       - DATABASE_URL=postgres://postgres:postgres@postgres:5432
+      - FERRISFLOW_MASTER_KEY=${FERRISFLOW_MASTER_KEY:?Set FERRISFLOW_MASTER_KEY to 32 random bytes, for example from `openssl rand -base64 32`}
       - AUTH_REQUIRED=${AUTH_REQUIRED:-true}
       - OIDC_ENABLED=${OIDC_ENABLED:-false}
       - OIDC_ISSUER=${OIDC_ISSUER:-}
@@ -32,6 +33,7 @@ services:
       - 8080:8080
     environment:
       - DATABASE_URL=postgres://postgres:postgres@postgres:5432
+      - FERRISFLOW_MASTER_KEY=${FERRISFLOW_MASTER_KEY:?Set FERRISFLOW_MASTER_KEY to 32 random bytes, for example from `openssl rand -base64 32`}
       - AUTH_REQUIRED=${AUTH_REQUIRED:-true}
       - OIDC_ENABLED=${OIDC_ENABLED:-false}
       - OIDC_ISSUER=${OIDC_ISSUER:-}

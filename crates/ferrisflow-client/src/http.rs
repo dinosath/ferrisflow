@@ -3,7 +3,7 @@
 use crate::{
     ContentView, MenuItem, Plugin,
     DatabaseTables, TableRecords,
-    AiProvider, AiProviderDraft, AuthOptions, Backend, User, UserDraft, BackendError, BackendKind, BackendResult,
+    AiProvider, AiProviderDraft, AuthOptions, Backend, Credential, CredentialDraft, CredentialKind, EncryptionStatus, KeyRotation, Variable, VariableDraft, User, UserDraft, BackendError, BackendKind, BackendResult,
     ChatReply, ChatTurn, Execution, ErrorKind, ListQuery, NextRuns, Page, Principal, RunOutcome, Validation,
     Workflow, WorkflowDraft,
 };
@@ -391,6 +391,66 @@ impl Backend for HttpBackend {
             "history": history,
         })))
         .await
+    }
+
+    async fn credential_kinds(&self) -> BackendResult<Vec<CredentialKind>> {
+        Ok(self.json::<Data<Vec<CredentialKind>>>(self.request(Method::GET, "/api/credential-kinds")).await?.data)
+    }
+
+    async fn credentials(&self) -> BackendResult<Vec<Credential>> {
+        Ok(self.json::<Data<Vec<Credential>>>(self.request(Method::GET, "/api/credentials")).await?.data)
+    }
+
+    async fn create_credential(&self, draft: &CredentialDraft) -> BackendResult<Credential> {
+        Ok(self
+            .json::<Data<Credential>>(self.request(Method::POST, "/api/credentials").json(draft))
+            .await?
+            .data)
+    }
+
+    async fn update_credential(&self, id: i32, draft: &CredentialDraft) -> BackendResult<Credential> {
+        Ok(self
+            .json::<Data<Credential>>(self.request(Method::PUT, &format!("/api/credentials/{id}")).json(draft))
+            .await?
+            .data)
+    }
+
+    async fn delete_credential(&self, id: i32) -> BackendResult<()> {
+        self.send(self.request(Method::DELETE, &format!("/api/credentials/{id}"))).await.map(|_| ())
+    }
+
+    async fn refresh_credential(&self, id: i32) -> BackendResult<Credential> {
+        Ok(self
+            .json::<Data<Credential>>(self.request(Method::POST, &format!("/api/credentials/{id}/refresh")))
+            .await?
+            .data)
+    }
+
+    async fn encryption_status(&self) -> BackendResult<EncryptionStatus> {
+        Ok(self.json::<Data<EncryptionStatus>>(self.request(Method::GET, "/api/encryption")).await?.data)
+    }
+
+    async fn rotate_encryption_key(&self) -> BackendResult<KeyRotation> {
+        Ok(self.json::<Data<KeyRotation>>(self.request(Method::POST, "/api/encryption/rotate")).await?.data)
+    }
+
+    async fn variables(&self) -> BackendResult<Vec<Variable>> {
+        Ok(self.json::<Data<Vec<Variable>>>(self.request(Method::GET, "/api/variables")).await?.data)
+    }
+
+    async fn create_variable(&self, draft: &VariableDraft) -> BackendResult<Variable> {
+        Ok(self.json::<Data<Variable>>(self.request(Method::POST, "/api/variables").json(draft)).await?.data)
+    }
+
+    async fn update_variable(&self, id: i32, draft: &VariableDraft) -> BackendResult<Variable> {
+        Ok(self
+            .json::<Data<Variable>>(self.request(Method::PUT, &format!("/api/variables/{id}")).json(draft))
+            .await?
+            .data)
+    }
+
+    async fn delete_variable(&self, id: i32) -> BackendResult<()> {
+        self.send(self.request(Method::DELETE, &format!("/api/variables/{id}"))).await.map(|_| ())
     }
 }
 

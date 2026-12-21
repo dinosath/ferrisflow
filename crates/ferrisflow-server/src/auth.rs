@@ -709,6 +709,14 @@ fn set_cookie(response: &mut Response, cookie: &str) {
     }
 }
 
+/// The endpoints that manage credentials, variables and the master key. Only administrators may
+/// use them, even for reading, and they need a sign-in even when the rest of the API does not.
+pub fn is_secrets_path(path: &str) -> bool {
+    ["/api/credentials", "/api/credential-kinds", "/api/variables", "/api/encryption"]
+        .iter()
+        .any(|base| path == *base || path.strip_prefix(base).is_some_and(|rest| rest.starts_with('/')))
+}
+
 pub async fn authorize_request(
     State(state): State<AuthMiddlewareState>, mut request: Request<axum::body::Body>, next: Next,
 ) -> Response {
@@ -720,8 +728,9 @@ pub async fn authorize_request(
     {
         return next.run(request).await;
     }
-    let admin_endpoint = path == "/api/users" || path.starts_with("/api/users/");
-    if admin_endpoint && !state.internal_auth_enabled {
+    let users_endpoint = path == "/api/users" || path.starts_with("/api/users/");
+    let admin_endpoint = users_endpoint || is_secrets_path(path);
+    if users_endpoint && !state.internal_auth_enabled {
         return (
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({"error":"internal_user_management_disabled"})),
@@ -1141,6 +1150,10 @@ mod tests {
             .route("/api/workflows", get(|| async { StatusCode::OK }))
             .route("/api/auth/me", get(current_principal))
             .route("/api/users", get(|| async { StatusCode::OK }))
+            .route("/api/credentials", get(|| async { StatusCode::OK }))
+            .route("/api/credentials/1/refresh", get(|| async { StatusCode::OK }))
+            .route("/api/variables", get(|| async { StatusCode::OK }))
+            .route("/api/encryption/rotate", get(|| async { StatusCode::OK }))
             .layer(axum::middleware::from_fn_with_state(
                 AuthMiddlewareState {
                     config: config(required),
@@ -1591,6 +1604,43 @@ mod tests {
 
         let anonymous = request(app, "/api/users/1", None).await;
         assert_eq!(anonymous.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn only_the_endpoints_that_manage_secrets_are_secrets_paths() {
+        for path in [
+            "/api/credentials",
+            "/api/credentials/3",
+            "/api/credentials/3/refresh",
+            "/api/credential-kinds",
+            "/api/variables",
+            "/api/variables/9",
+            "/api/encryption",
+            "/api/encryption/rotate",
+        ] {
+            assert!(is_secrets_path(path), "{path}");
+        }
+        for path in ["/api/workflows", "/api/credentialsx", "/api/variables-of-fun", "/api/users", "/"] {
+            assert!(!is_secrets_path(path), "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_an_administrator_reaches_credentials_variables_and_the_key_even_without_required_auth() {
+        let db = test_db(crate::app_state::hash_admin_password(ADMIN_PASSWORD)).await;
+        // Authentication is not required for the rest of the API here.
+        let app = app(db, false);
+        for path in ["/api/credentials", "/api/credentials/1/refresh", "/api/variables", "/api/encryption/rotate"] {
+            let anonymous = request(app.clone(), path, None).await;
+            assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED, "{path}");
+            let member = request(app.clone(), path, Some((USERNAME, USER_PASSWORD))).await;
+            assert_eq!(member.status(), StatusCode::FORBIDDEN, "{path}");
+            let admin = request(app.clone(), path, Some(("admin", ADMIN_PASSWORD))).await;
+            assert_eq!(admin.status(), StatusCode::OK, "{path}");
+        }
+        // Ordinary routes stay open, so this is not a side effect of requiring sign-in.
+        let open = request(app, "/api/workflows", None).await;
+        assert_eq!(open.status(), StatusCode::OK);
     }
 
     fn assert_security_headers(response: &Response) {

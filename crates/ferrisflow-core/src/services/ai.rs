@@ -5,13 +5,17 @@ use crate::{
     models::ai_provider,
     ows::normalize_ows_json,
 };
+use crate::vault;
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, Set,
+    TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+/// The column that holds a sealed API key; the seal is bound to it and to the row id.
+pub(crate) const API_KEY_COLUMN: &str = "ai_providers.api_key";
 const SUPPORTED_PROVIDERS: [&str; 4] = ["openai", "openrouter", "ollama", "custom"];
 const MAX_PROMPT_CHARS: usize = 20_000;
 const MAX_DEFINITION_CHARS: usize = 250_000;
@@ -110,19 +114,35 @@ impl<'a> AiProviders<'a> {
             self.clear_active().await?;
         }
         let now = Utc::now().naive_utc();
+        // Fail before writing anything when a key is given and there is no master key.
+        if input.api_key.as_deref().is_some_and(|key| !key.is_empty()) {
+            self.core.vault()?;
+        }
+        let tx = self.core.db.begin().await?;
         let provider = ai_provider::ActiveModel {
             id: sea_orm::NotSet,
             name: Set(input.name.trim().to_string()),
             provider: Set(input.provider),
             base_url: Set(clean_url(&input.base_url)),
             model: Set(input.model.trim().to_string()),
-            api_key: Set(input.api_key.unwrap_or_default()),
+            // Sealed below, once the row id the seal is bound to exists.
+            api_key: Set(String::new()),
             active: Set(input.active),
             created_at: Set(now),
             updated_at: Set(now),
         }
-        .insert(&self.core.db)
+        .insert(&tx)
         .await?;
+        let provider = match input.api_key.filter(|key| !key.is_empty()) {
+            Some(key) => {
+                let sealed = self.seal_key(&key, provider.id)?;
+                let mut active = provider.into_active_model();
+                active.api_key = Set(sealed);
+                active.update(&tx).await?
+            }
+            None => provider,
+        };
+        tx.commit().await?;
         Ok(provider.into())
     }
 
@@ -148,7 +168,7 @@ impl<'a> AiProviders<'a> {
         if provider_changed && input.provider == "ollama" && !replacing_key {
             provider.api_key = Set(String::new());
         } else if let Some(api_key) = input.api_key.filter(|key| !key.trim().is_empty()) {
-            provider.api_key = Set(api_key);
+            provider.api_key = Set(self.seal_key(&api_key, id)?);
         }
         provider.active = Set(input.active);
         provider.updated_at = Set(Utc::now().naive_utc());
@@ -200,7 +220,13 @@ impl<'a> AiProviders<'a> {
             "response_format": { "type": "json_object" }
         }));
         if !provider.api_key.is_empty() {
-            call = call.bearer_auth(provider.api_key);
+            let key = match self.core.vault() {
+                Ok(vault) => open_key(&vault, &provider)?,
+                // No master key: only a key stored before encryption existed can still be used.
+                Err(error) if vault::is_sealed(&provider.api_key) => return Err(error),
+                Err(_) => zeroize::Zeroizing::new(provider.api_key.clone()),
+            };
+            call = call.bearer_auth(&*key);
         }
         let response = call.send().await.map_err(|error| {
             CoreError::Upstream(format!("Could not reach the AI provider: {error}"))
@@ -235,6 +261,11 @@ impl<'a> AiProviders<'a> {
         Ok(WorkflowChatResponse { reply, definition_json })
     }
 
+    /// An API key as it is stored: sealed, and bound to its row.
+    fn seal_key(&self, key: &str, id: i32) -> CoreResult<String> {
+        Ok(self.core.vault()?.seal_str(key, &super::secrets::bound(API_KEY_COLUMN, id)))
+    }
+
     async fn load(&self, id: i32) -> CoreResult<ai_provider::Model> {
         ai_provider::Entity::find_by_id(id)
             .one(&self.core.db)
@@ -255,6 +286,16 @@ impl<'a> AiProviders<'a> {
         }
         Ok(())
     }
+}
+
+/// The API key of a provider, opened. A key an earlier version stored as plain text is returned
+/// as it is; it is sealed the next time the store opens.
+pub(crate) fn open_key(vault: &crate::vault::Vault, provider: &ai_provider::Model) -> CoreResult<zeroize::Zeroizing<String>> {
+    if !vault::is_sealed(&provider.api_key) {
+        return Ok(zeroize::Zeroizing::new(provider.api_key.clone()));
+    }
+    super::secrets::open_row(&vault, &provider.api_key, API_KEY_COLUMN, provider.id, &provider.name)
+        .map(zeroize::Zeroizing::new)
 }
 
 fn clean_url(url: &str) -> String {

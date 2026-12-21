@@ -13,6 +13,7 @@ pub mod page_document;
 pub mod page_preview;
 pub mod plugin_contents;
 pub mod runs;
+pub mod secrets;
 pub mod tables;
 pub mod design;
 pub mod theme_palette;
@@ -29,7 +30,8 @@ pub use remote::Remote;
 #[cfg(feature = "local")]
 pub use local::LocalBackend;
 pub use types::{
-    AiProvider, AiProviderDraft, AuthOptions, ChatReply, ChatTurn, ContentView, DatabaseTables, Execution,
+    AiProvider, AiProviderDraft, AuthOptions, ChatReply, Credential, CredentialDraft, CredentialField,
+    CredentialFieldType, CredentialKind, EncryptionStatus, KeyRotation, Variable, VariableDraft, ChatTurn, ContentView, DatabaseTables, Execution,
     ExecutionStep, ListQuery, MenuItem, NextRuns, Page, Plugin, Principal, RunOutcome, TableRecords, User, UserDraft, Validation, Workflow, WorkflowDraft,
 };
 
@@ -135,4 +137,23 @@ pub trait Backend {
     async fn workflow_chat(
         &self, prompt: &str, definition_json: &str, history: &[ChatTurn],
     ) -> BackendResult<ChatReply>;
+
+    /// The kinds of credential and the fields each one has.
+    async fn credential_kinds(&self) -> BackendResult<Vec<CredentialKind>>;
+    async fn credentials(&self) -> BackendResult<Vec<Credential>>;
+    async fn create_credential(&self, draft: &CredentialDraft) -> BackendResult<Credential>;
+    async fn update_credential(&self, id: i32, draft: &CredentialDraft) -> BackendResult<Credential>;
+    async fn delete_credential(&self, id: i32) -> BackendResult<()>;
+    /// Renew an OAuth 2 credential's access token now.
+    async fn refresh_credential(&self, id: i32) -> BackendResult<Credential>;
+
+    /// Which master key is in use.
+    async fn encryption_status(&self) -> BackendResult<EncryptionStatus>;
+    /// Replace the master key and seal every stored secret under the new one.
+    async fn rotate_encryption_key(&self) -> BackendResult<KeyRotation>;
+
+    async fn variables(&self) -> BackendResult<Vec<Variable>>;
+    async fn create_variable(&self, draft: &VariableDraft) -> BackendResult<Variable>;
+    async fn update_variable(&self, id: i32, draft: &VariableDraft) -> BackendResult<Variable>;
+    async fn delete_variable(&self, id: i32) -> BackendResult<()>;
 }

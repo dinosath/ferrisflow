@@ -10,5 +10,6 @@ mod harness;
 mod pages;
 mod plugins;
 mod runs;
+mod secrets;
 mod shell;
 mod workflows;
