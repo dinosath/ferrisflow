@@ -3,7 +3,7 @@
 use crate::{
     data_tables::DataTables,
     executions::ExecutionList,
-    hubs::{KeysPage, SettingsPage},
+    hubs::SettingsPage,
     nav::{BOTTOM_TABS, Destination, Layout, Navigate, Route, SettingsTab},
     overview::Overview,
     palette::{OpenPalette, Palette},
@@ -247,10 +247,6 @@ impl Workspace {
             }
             Route::Run(execution) => {
                 let page = cx.new(|cx| ExecutionList::new(backend, Some(execution), window, cx));
-                self.mount(page, window, cx);
-            }
-            Route::Keys(tab) => {
-                let page = cx.new(|_| KeysPage::new(tab));
                 self.mount(page, window, cx);
             }
             Route::Settings(tab) => {

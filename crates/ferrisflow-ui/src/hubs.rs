@@ -1,11 +1,9 @@
-//! Two hubs that group screens under one rail item: Keys (credentials and variables) and
-//! Settings (general, appearance, AI providers and account).
+//! The settings hub: general, appearance, AI providers, credentials, variables and account.
 
 use crate::{
     account::Account,
-    nav::{KeysTab, Navigate, Route, SettingsTab},
-    resources::Resource,
-    settings::ai_providers::AiProviders,
+    nav::{Navigate, Route, SettingsTab},
+    settings::{ai_providers::AiProviders, credentials::Credentials, variables::Variables},
     theme,
 };
 use ferrisflow_client::design::{Catalogue, DESIGN_PREFERENCE, Design};
@@ -45,36 +43,6 @@ fn tab_row<T: Copy + PartialEq + 'static>(
     row
 }
 
-/// Credentials and variables as two tabs.
-pub struct KeysPage {
-    tab: KeysTab,
-}
-
-impl EventEmitter<Navigate> for KeysPage {}
-
-impl KeysPage {
-    pub fn new(tab: KeysTab) -> Self {
-        Self { tab }
-    }
-}
-
-impl Render for KeysPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tabs = [
-            (KeysTab::Credentials, "Credentials", "keys-credentials"),
-            (KeysTab::Variables, "Variables", "keys-variables"),
-        ];
-        let body = match self.tab {
-            KeysTab::Credentials => Resource::credentials().into_any_element(),
-            KeysTab::Variables => Resource::variables().into_any_element(),
-        };
-        v_flex()
-            .size_full()
-            .child(h_flex().px_6().pt_4().child(tab_row(&tabs, self.tab, cx, Route::Keys)))
-            .child(body)
-    }
-}
-
 /// The settings hub. Its tab is a screen of its own, built when the tab is opened.
 pub struct SettingsPage {
     tab: SettingsTab,
@@ -85,6 +53,8 @@ enum SettingsBody {
     General(Entity<General>),
     Appearance(Entity<Appearance>),
     AiProviders(Entity<AiProviders>),
+    Credentials(Entity<Credentials>),
+    Variables(Entity<Variables>),
     Account(Entity<Account>),
 }
 
@@ -98,6 +68,8 @@ impl SettingsPage {
             SettingsTab::General => SettingsBody::General(cx.new(|_| General::new(principal))),
             SettingsTab::Appearance => SettingsBody::Appearance(cx.new(|cx| Appearance::new(backend, cx))),
             SettingsTab::AiProviders => SettingsBody::AiProviders(cx.new(|cx| AiProviders::new(backend, window, cx))),
+            SettingsTab::Credentials => SettingsBody::Credentials(cx.new(|cx| Credentials::new(backend, window, cx))),
+            SettingsTab::Variables => SettingsBody::Variables(cx.new(|cx| Variables::new(backend, window, cx))),
             SettingsTab::Account => {
                 SettingsBody::Account(cx.new(|cx| Account::new(backend, principal, window, cx)))
             }
@@ -112,12 +84,16 @@ impl Render for SettingsPage {
             (SettingsTab::General, "General", "settings-general"),
             (SettingsTab::Appearance, "Appearance", "settings-appearance"),
             (SettingsTab::AiProviders, "AI providers", "settings-ai"),
+            (SettingsTab::Credentials, "Credentials", "settings-credentials"),
+            (SettingsTab::Variables, "Variables", "settings-variables"),
             (SettingsTab::Account, "Account", "settings-account"),
         ];
         let body = match &self.body {
             SettingsBody::General(entity) => entity.clone().into_any_element(),
             SettingsBody::Appearance(entity) => entity.clone().into_any_element(),
             SettingsBody::AiProviders(entity) => entity.clone().into_any_element(),
+            SettingsBody::Credentials(entity) => entity.clone().into_any_element(),
+            SettingsBody::Variables(entity) => entity.clone().into_any_element(),
             SettingsBody::Account(entity) => entity.clone().into_any_element(),
         };
         v_flex()

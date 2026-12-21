@@ -6,3 +6,11 @@ image:
 service:
   type: ClusterIP
   port: 8080
+
+# The key that encrypts stored credentials, secret variables and AI provider keys.
+# Create the secret yourself, for example:
+#   kubectl create secret generic ferrisflow-master-key --from-literal=key="$(openssl rand -base64 32)"
+# Keep a copy: without this key those secrets cannot be read.
+masterKey:
+  existingSecret: ""
+  key: key

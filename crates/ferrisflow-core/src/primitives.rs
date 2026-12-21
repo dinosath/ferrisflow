@@ -484,6 +484,16 @@ pub async fn definitions<C: ConnectionTrait>(db: &C) -> Result<Vec<Value>, Strin
 pub async fn runtime<C: ConnectionTrait + TransactionTrait + Send + Sync + 'static>(
     db: Arc<C>, definition: Value,
 ) -> Result<ows::Runtime, String> {
+    runtime_with_secrets(db, definition, async |_| Ok(Default::default())).await.map(|(runtime, _)| runtime)
+}
+
+/// Like [`runtime`], and gives `$secrets` to the workflow. `load` is handed the secret names the
+/// workflow and the workflows it calls declare and returns their values. The values to hide come
+/// back too, so the caller can blank them out of whatever the run records.
+pub async fn runtime_with_secrets<C: ConnectionTrait + TransactionTrait + Send + Sync + 'static>(
+    db: Arc<C>, definition: Value,
+    load: impl AsyncFnOnce(Vec<String>) -> Result<crate::services::secrets::Resolved, String>,
+) -> Result<(ows::Runtime, Vec<String>), String> {
     let available = definitions(&*db).await?;
     if let Some(owner) =
         definition.pointer("/document/metadata/ferrisflow/plugin").and_then(Value::as_str)
@@ -500,7 +510,15 @@ pub async fn runtime<C: ConnectionTrait + TransactionTrait + Send + Sync + 'stat
         .iter()
         .flat_map(|definition| crate::services::workflows::workflow_endpoint_hosts(&definition.to_string()))
         .collect();
+    let mut declared = definitions
+        .iter()
+        .flat_map(crate::services::secrets::declared_secrets)
+        .collect::<Vec<_>>();
+    declared.sort();
+    declared.dedup();
+    let secrets = load(declared).await?;
     let runtime = ows::Runtime::builder()
+        .with_secrets(secrets.values)
         .with_policy(ows_core::RuntimePolicy {
             allow_network: !hosts.is_empty(),
             allowed_hosts: hosts,
@@ -521,7 +539,7 @@ pub async fn runtime<C: ConnectionTrait + TransactionTrait + Send + Sync + 'stat
                 )
             })?;
     }
-    Ok(runtime)
+    Ok((runtime, secrets.sensitive))
 }
 
 // Register only the root and its called workflows. Unrelated workflows must not

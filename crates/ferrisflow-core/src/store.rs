@@ -8,6 +8,16 @@ use sea_orm::{DatabaseConnection, EntityTrait, IntoActiveModel, Set};
 #[derive(Clone)]
 pub struct Core {
     pub db: DatabaseConnection,
+    /// Shared by every clone, so a key rotated through one handle applies to all of them.
+    keys: std::sync::Arc<std::sync::RwLock<KeyState>>,
+}
+
+/// The master key in use, or why there is none.
+pub(crate) struct KeyState {
+    pub vault: Option<std::sync::Arc<crate::vault::Vault>>,
+    /// Why there is no vault, shown when something needs one.
+    pub problem: Option<String>,
+    pub source: Option<crate::vault::KeySource>,
 }
 
 /// How [`Core::open`] prepares the store.
@@ -31,6 +41,34 @@ impl OpenOptions {
 }
 
 impl Core {
+    /// The master key, or why there is none. Everything that stores or reads a secret goes
+    /// through this, so a missing key stops those calls and nothing else.
+    pub fn vault(&self) -> Result<std::sync::Arc<crate::vault::Vault>, CoreError> {
+        let state = self.keys.read().expect("key state lock");
+        state.vault.clone().ok_or_else(|| {
+            CoreError::Unavailable(
+                state
+                    .problem
+                    .clone()
+                    .unwrap_or_else(|| "No master key is set, so secrets cannot be stored.".to_owned()),
+            )
+        })
+    }
+
+    /// Where the master key came from, or `None` when there is no key.
+    pub fn key_source(&self) -> Option<crate::vault::KeySource> {
+        self.keys.read().expect("key state lock").source.clone()
+    }
+
+    /// Why there is no master key, when there is none.
+    pub fn key_problem(&self) -> Option<String> {
+        self.keys.read().expect("key state lock").problem.clone()
+    }
+
+    pub(crate) fn replace_vault(&self, vault: crate::vault::Vault) {
+        self.keys.write().expect("key state lock").vault = Some(std::sync::Arc::new(vault));
+    }
+
     /// Connect, migrate and seed the bundled plugins.
     pub async fn open(options: OpenOptions) -> Result<Self, CoreError> {
         let db = sea_orm::Database::connect(&options.database_url).await?;
@@ -66,7 +104,23 @@ impl Core {
             crate::plugin_resources::persist(&db, active).await.map_err(CoreError::Internal)?;
         }
         crate::plugin_resources::reconcile(&db).await.map_err(CoreError::Internal)?;
-        let core = Self { db };
+        let keys = match crate::vault::Vault::for_store(&options.database_url) {
+            Ok((vault, source)) => {
+                KeyState { vault: Some(std::sync::Arc::new(vault)), problem: None, source: Some(source) }
+            }
+            Err(error) => {
+                tracing::warn!(%error, "secrets cannot be stored until a master key is set");
+                KeyState { vault: None, problem: Some(error.to_string()), source: None }
+            }
+        };
+        let core = Self { db, keys: std::sync::Arc::new(std::sync::RwLock::new(keys)) };
+        if core.vault().is_ok() {
+            match core.secrets().reseal_all().await {
+                Ok(0) => {}
+                Ok(count) => tracing::info!(count, "sealed secrets again in the current form"),
+                Err(error) => tracing::warn!(%error, "could not encrypt stored secrets"),
+            }
+        }
         if let Err(error) = crate::db_triggers::reconcile(&core).await {
             tracing::warn!(%error, "could not install configured database triggers");
         }
@@ -75,6 +129,15 @@ impl Core {
 
     /// Start workflow schedules and database-event listeners. Needs a Tokio runtime.
     pub fn start_background(&self) {
+        // Run history is sealed in the background: there can be a lot of it.
+        let core = self.clone();
+        tokio::spawn(async move {
+            match core.secrets().seal_run_history().await {
+                Ok(0) => {}
+                Ok(count) => tracing::info!(count, "sealed stored runs in the current form"),
+                Err(error) => tracing::warn!(%error, "could not seal stored runs"),
+            }
+        });
         crate::db_triggers::spawn_listener(self.clone());
         crate::workflow_schedules::spawn(self.clone());
     }

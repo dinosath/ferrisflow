@@ -218,6 +218,47 @@ be given a password through `PUT /api/users/:id`. User objects have `username`,
 optional `email`, and `display_name` fields. Use HTTPS when sending credentials
 over a network.
 
+### Credentials, variables and secrets at rest
+
+Settings holds three kinds of secret: credentials (API key, bearer token,
+basic auth, OAuth 2, SMTP and database connections), workspace variables
+(secret or plain) and AI provider keys. Secret values are encrypted at rest with
+envelope encryption: each value gets its own random data key and is sealed with
+XChaCha20-Poly1305, and the data key is sealed with a master key. Every value records the id of its key (an HMAC
+of the key, which reveals nothing about it) and is bound to its table, column and row id, so a
+value copied to another row fails to open. The master key is never stored in the
+database, and the API never returns a secret.
+
+Give the server its master key with `FERRISFLOW_MASTER_KEY` (32 bytes as base64
+or hex, for example `openssl rand -base64 32`) or `FERRISFLOW_MASTER_KEY_FILE`.
+A SQLite store (the desktop app, or a server on SQLite) creates a key file
+next to the database when none is set; keep it with the backups. A server on
+PostgreSQL has no default, so set the key, otherwise saving a secret fails with a
+message that says so. A value sealed with another key is reported as such, not as
+corrupt data. Back the key up: without it the secrets cannot be read. Keys that
+an earlier version stored as plain text are encrypted the next time the store opens.
+
+Settings shows the id of the key in use. When the key is a file (the desktop app, or a
+SQLite server with a key file), "Replace key…" makes a new one, moves the old one to
+`<key file>.old` and seals everything, including stored runs, under the new key. Stored
+run history (input, output, error and step log) is encrypted the same way, and runs
+from before are sealed in the background on start. The credentials, variables and key
+endpoints (`/api/credentials`, `/api/variables`, `/api/encryption`) need the admin
+scope, even when `AUTH_REQUIRED` is off.
+
+To rotate a key that comes from the environment, keep the old key as `FERRISFLOW_PREVIOUS_MASTER_KEY`
+(comma separated for several) or as `<key file>.old`, put the new key in place, and restart.
+Every value is sealed again under the new key on start; keep the old key until
+no backup made with it is needed.
+
+A workflow reads a secret by declaring it under `use.secrets` and writing
+`${ $secrets.name }`. A name resolves to a variable, or to a credential: the bare
+name gives its main field (a token, a password, a database URL) and
+`name_field` gives any other field, such as `name_host` or `name_authorization`.
+OAuth 2 access tokens are renewed before they expire. Only declared names are
+opened, a name nothing defines fails the run with a message that names it, and
+every secret value is replaced with `***` in the run's output, error and step log.
+
 ### Plugin-defined content types
 
 Content type screens, REST routes, and CRUD workflow definitions are declared

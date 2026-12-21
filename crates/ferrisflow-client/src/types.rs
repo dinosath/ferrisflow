@@ -337,3 +337,112 @@ pub struct UserDraft {
     pub display_name: String,
     pub password: Option<String>,
 }
+
+/// How a credential field is entered.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CredentialFieldType {
+    Text,
+    Number,
+    Url,
+    Choice,
+}
+
+/// One field of a kind of credential.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct CredentialField {
+    pub name: String,
+    pub label: String,
+    #[serde(rename = "type")]
+    pub kind: CredentialFieldType,
+    pub secret: bool,
+    pub required: bool,
+    #[serde(default)]
+    pub default: Option<String>,
+    #[serde(default)]
+    pub options: Vec<String>,
+    #[serde(default)]
+    pub help: Option<String>,
+    /// Kept by the server, such as a token's expiry; never entered by a person.
+    #[serde(default)]
+    pub internal: bool,
+}
+
+/// A kind of credential (API key, bearer token, OAuth 2, …) and the fields it has.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct CredentialKind {
+    pub id: String,
+    pub label: String,
+    pub summary: String,
+    pub primary: String,
+    pub fields: Vec<CredentialField>,
+}
+
+/// A stored credential. Secret fields are never returned, only whether each one is set.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Credential {
+    pub id: i32,
+    pub name: String,
+    pub kind: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub fields: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub secrets_set: Vec<String>,
+}
+
+/// What a person enters for a credential. A secret field left empty keeps its stored value.
+#[derive(Clone, Debug, Default, Serialize, PartialEq)]
+pub struct CredentialDraft {
+    pub name: String,
+    pub kind: String,
+    pub description: Option<String>,
+    pub fields: std::collections::BTreeMap<String, String>,
+}
+
+/// A workspace variable. A secret variable's value is never returned.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Variable {
+    pub id: i32,
+    pub name: String,
+    #[serde(default)]
+    pub value: Option<String>,
+    pub secret: bool,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+/// What a person enters for a variable. An empty value keeps a secret as it is.
+#[derive(Clone, Debug, Default, Serialize, PartialEq)]
+pub struct VariableDraft {
+    pub name: String,
+    pub value: Option<String>,
+    pub secret: bool,
+    pub description: Option<String>,
+}
+
+/// Which master key encrypts stored secrets, and whether the app may replace it.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct EncryptionStatus {
+    /// Names the key without revealing it. `None` when there is no key.
+    #[serde(default)]
+    pub key_id: Option<String>,
+    /// Keys values may still be sealed under while a rotation finishes.
+    #[serde(default)]
+    pub previous_keys: usize,
+    #[serde(default)]
+    pub can_rotate: bool,
+    /// Why there is no key, when there is none.
+    #[serde(default)]
+    pub problem: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// What replacing the master key did.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct KeyRotation {
+    pub key_id: String,
+    pub resealed: u64,
+}

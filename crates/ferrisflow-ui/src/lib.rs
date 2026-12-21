@@ -17,7 +17,6 @@ mod page_editor;
 mod pages;
 mod plugin_menu;
 mod plugins;
-mod resources;
 mod parts;
 mod run_view;
 mod settings;

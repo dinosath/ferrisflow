@@ -10,7 +10,7 @@ pub fn spawn(state: AppState) {
 
 async fn watch(state: AppState, refresh: Duration) {
     // Keep a strong reference while function invokers hold weak references.
-    let db = Arc::new(state.db);
+    let db = Arc::new(state.db.clone());
     let mut signature = String::new();
     let mut running: Vec<(ows::Runtime, ows::ScheduleSet)> = Vec::new();
     let mut interval = tokio::time::interval(refresh);
@@ -19,7 +19,10 @@ async fn watch(state: AppState, refresh: Duration) {
         interval.tick().await;
         let result = async {
             let definitions = primitives::definitions(&*db).await?;
-            let next = serde_json::to_string(&definitions).map_err(|error| error.to_string())?;
+            let mut next = serde_json::to_string(&definitions).map_err(|error| error.to_string())?;
+            // A schedule keeps the secrets it started with, so a changed or renewed secret must
+            // restart it. Only a fingerprint of the values is kept, never the values.
+            next.push_str(&secrets_fingerprint(&state, &definitions).await);
             if next == signature {
                 return Ok::<_, String>(());
             }
@@ -28,7 +31,10 @@ async fn watch(state: AppState, refresh: Duration) {
             for definition in
                 definitions.into_iter().filter(|definition| definition.get("schedule").is_some())
             {
-                let runtime = primitives::runtime(db.clone(), definition).await?;
+                let (runtime, _) = primitives::runtime_with_secrets(db.clone(), definition, async |names| {
+                    state.secrets().resolve(&names).await.map_err(|error| error.to_string())
+                })
+                .await?;
                 let schedules =
                     runtime.start_schedules().await.map_err(|error| error.to_string())?;
                 running.push((runtime, schedules));
@@ -41,6 +47,38 @@ async fn watch(state: AppState, refresh: Duration) {
             tracing::warn!(%error, "Could not reconcile workflow schedules");
         }
     }
+}
+
+/// A digest of the secret values the scheduled workflows declare. Empty when they use none.
+async fn secrets_fingerprint(state: &AppState, definitions: &[Value]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut names = definitions
+        .iter()
+        .filter(|definition| definition.get("schedule").is_some())
+        .flat_map(crate::services::secrets::declared_secrets)
+        .collect::<Vec<_>>();
+    names.sort();
+    names.dedup();
+    if names.is_empty() {
+        return String::new();
+    }
+    let values = match state.secrets().resolve(&names).await {
+        Ok(values) => values,
+        Err(error) => {
+            tracing::warn!(%error, "a scheduled workflow uses a secret that cannot be read");
+            return "unreadable".into();
+        }
+    };
+    let mut ordered = values.values.into_iter().collect::<Vec<_>>();
+    ordered.sort();
+    let mut hash = Sha256::new();
+    for (name, value) in ordered {
+        hash.update(name.as_bytes());
+        hash.update([0]);
+        hash.update(value.as_bytes());
+        hash.update([0]);
+    }
+    format!("{:x}", hash.finalize())
 }
 
 /// When a workflow's schedule fires next.

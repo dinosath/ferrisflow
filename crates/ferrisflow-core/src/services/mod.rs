@@ -6,9 +6,11 @@
 
 pub mod ai;
 pub mod content_views;
+pub mod credential_kinds;
 pub mod plugin_packages;
 pub mod plugins;
 pub mod preferences;
+pub mod secrets;
 pub mod users;
 pub mod workflows;
 
@@ -76,7 +78,11 @@ impl crate::Core {
         plugins::Plugins::new(self)
     }
 
-    /// User accounts.
+    /// Credentials, variables and the secrets a workflow reads.
+    pub fn secrets(&self) -> secrets::Secrets<'_> {
+        secrets::Secrets::new(self)
+    }
+
     pub fn preferences(&self) -> preferences::Preferences<'_> {
         preferences::Preferences::new(self)
     }

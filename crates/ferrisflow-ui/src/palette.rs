@@ -1,7 +1,7 @@
 //! The command palette: ⌘K (Ctrl+K) finds workflows, tables, plugins and runs by name, and offers
 //! destinations and actions. Every entry opens a route, so the palette only says where to go.
 
-use crate::nav::{KeysTab, Navigate, Route, SettingsTab};
+use crate::nav::{Navigate, Route, SettingsTab};
 use ferrisflow_client::{Backend, Execution, ListQuery, Plugin, Workflow, runs, tables};
 use gpui_kit::component::{
     IndexPath, WindowExt as _,
@@ -34,10 +34,11 @@ pub fn entries(workflows: &[Workflow], plugins: &[Plugin], tables_found: &[Strin
         ("Data".to_owned(), Route::DataTables),
         ("Pages".to_owned(), Route::Pages),
         ("Plugins".to_owned(), Route::Plugins),
-        ("Keys".to_owned(), Route::Keys(KeysTab::Credentials)),
         ("Settings".to_owned(), Route::Settings(SettingsTab::General)),
         ("New workflow".to_owned(), Route::NewWorkflow),
         ("Open settings".to_owned(), Route::Settings(SettingsTab::General)),
+        ("Credentials".to_owned(), Route::Settings(SettingsTab::Credentials)),
+        ("Variables".to_owned(), Route::Settings(SettingsTab::Variables)),
         ("Open account".to_owned(), Route::Settings(SettingsTab::Account)),
     ];
     entries.extend(workflows.iter().map(|workflow| {

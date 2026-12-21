@@ -13,6 +13,7 @@ pub mod plugin_resources;
 pub mod primitives;
 pub mod services;
 pub mod store;
+pub mod vault;
 pub mod workflow_schedules;
 
 pub use error::{CoreError, CoreResult};

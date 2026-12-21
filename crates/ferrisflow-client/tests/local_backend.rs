@@ -434,3 +434,66 @@ async fn a_schedule_reports_its_next_runs() {
     assert_eq!(backend.next_runs(manual.id, 3).await.unwrap(), NextRuns::default());
     let _ = std::fs::remove_file(path);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn credentials_and_variables_round_trip_offline_without_returning_secrets() {
+    use ferrisflow_client::{CredentialDraft, VariableDraft};
+    let (backend, _) = backend().await;
+
+    let kinds = backend.credential_kinds().await.unwrap();
+    assert_eq!(
+        kinds.iter().map(|kind| kind.id.as_str()).collect::<Vec<_>>(),
+        ["api_key", "bearer", "basic", "oauth2", "smtp", "database"]
+    );
+    assert!(kinds.iter().any(|kind| kind.fields.iter().any(|field| field.secret)));
+
+    let draft = CredentialDraft {
+        name: "mail".into(),
+        kind: "smtp".into(),
+        description: Some("Outgoing mail".into()),
+        fields: [("host", "smtp.example.com"), ("password", "hunter2"), ("port", "465")]
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .collect(),
+    };
+    let created = backend.create_credential(&draft).await.unwrap();
+    assert_eq!(created.fields["host"], "smtp.example.com");
+    assert_eq!(created.secrets_set, ["password"]);
+    assert!(!format!("{:?}", backend.credentials().await.unwrap()).contains("hunter2"));
+
+    // A bad port is a message, not a stored record.
+    let bad = CredentialDraft { name: "mail2".into(), fields: [("host".into(), "h".into()), ("port".into(), "0".into())].into(), ..draft.clone() };
+    let error = backend.create_credential(&bad).await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Invalid, "{}", error.message());
+    assert_eq!(backend.credentials().await.unwrap().len(), 1);
+
+    let secret = backend
+        .create_variable(&VariableDraft { name: "token".into(), value: Some("abc".into()), secret: true, description: None })
+        .await
+        .unwrap();
+    assert_eq!(secret.value, None);
+    let plain = backend
+        .create_variable(&VariableDraft { name: "region".into(), value: Some("eu".into()), secret: false, description: None })
+        .await
+        .unwrap();
+    assert_eq!(plain.value.as_deref(), Some("eu"));
+
+    // The key in use is reported, and replacing it keeps everything readable.
+    let before = backend.encryption_status().await.unwrap();
+    assert!(before.can_rotate && before.problem.is_none(), "{before:?}");
+    let rotation = backend.rotate_encryption_key().await.unwrap();
+    assert_ne!(Some(rotation.key_id.clone()), before.key_id);
+    assert!(rotation.resealed >= 2, "{rotation:?}");
+    assert_eq!(backend.encryption_status().await.unwrap().key_id.as_deref(), Some(rotation.key_id.as_str()));
+    assert_eq!(backend.credentials().await.unwrap()[0].secrets_set, ["password"]);
+
+    // Only OAuth 2 credentials have a token to renew.
+    let error = backend.refresh_credential(created.id).await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Invalid, "{}", error.message());
+
+    backend.delete_credential(created.id).await.unwrap();
+    backend.delete_variable(secret.id).await.unwrap();
+    assert!(backend.credentials().await.unwrap().is_empty());
+    assert_eq!(backend.variables().await.unwrap().len(), 1);
+    assert_eq!(backend.delete_variable(secret.id).await.unwrap_err().kind(), ErrorKind::NotFound);
+}

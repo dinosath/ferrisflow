@@ -19,3 +19,11 @@ spec:
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           ports:
             - containerPort: {{ .Values.service.port }}
+          {{- if .Values.masterKey.existingSecret }}
+          env:
+            - name: FERRISFLOW_MASTER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.masterKey.existingSecret }}
+                  key: {{ .Values.masterKey.key }}
+          {{- end }}

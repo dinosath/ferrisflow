@@ -23,8 +23,6 @@ pub enum Route {
     Executions,
     /// Runs with one execution selected, from `/workflows/{id}/executions/{execution}`.
     Run(String),
-    /// Credentials and variables, as two tabs of one destination.
-    Keys(KeysTab),
     Plugins,
     /// One installed plugin, by uid.
     PluginDetail(String),
@@ -40,19 +38,16 @@ pub enum Route {
     Settings(SettingsTab),
 }
 
-/// A tab of Keys.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum KeysTab {
-    Credentials,
-    Variables,
-}
-
 /// A tab of the settings hub.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SettingsTab {
     General,
     Appearance,
     AiProviders,
+    /// Typed, encrypted connection details workflows read as `$secrets`.
+    Credentials,
+    /// Workspace values, secret or plain, that workflows read as `$secrets`.
+    Variables,
     Account,
 }
 
@@ -73,7 +68,6 @@ impl Route {
                 Destination::Workflows
             }
             Self::Executions | Self::Run(_) => Destination::Executions,
-            Self::Keys(_) => Destination::Keys,
             Self::Plugins | Self::PluginDetail(_) => Destination::Plugins,
             Self::Settings(_) => Destination::Settings,
         })
@@ -90,9 +84,10 @@ impl Route {
             ["workflows", _, "executions", execution] => Some(Self::Run((*execution).to_owned())),
             // Older links point at Executions, Credentials, Variables, AI settings and Account.
             ["executions"] => Some(Self::Executions),
-            ["credentials"] => Some(Self::Keys(KeysTab::Credentials)),
-            ["variables"] => Some(Self::Keys(KeysTab::Variables)),
-            ["keys"] => Some(Self::Keys(KeysTab::Credentials)),
+            ["credentials"] | ["keys"] | ["settings", "credentials"] => {
+                Some(Self::Settings(SettingsTab::Credentials))
+            }
+            ["variables"] | ["settings", "variables"] => Some(Self::Settings(SettingsTab::Variables)),
             ["settings"] => Some(Self::Settings(SettingsTab::General)),
             ["settings", "appearance"] => Some(Self::Settings(SettingsTab::Appearance)),
             ["settings", "ai"] => Some(Self::Settings(SettingsTab::AiProviders)),
@@ -152,20 +147,18 @@ pub enum Destination {
     DataTables,
     Pages,
     Plugins,
-    Keys,
     Settings,
 }
 
 impl Destination {
     /// The rail's order, top to bottom.
-    pub const RAIL: [Destination; 8] = [
+    pub const RAIL: [Destination; 7] = [
         Self::Overview,
         Self::Executions,
         Self::Workflows,
         Self::DataTables,
         Self::Pages,
         Self::Plugins,
-        Self::Keys,
         Self::Settings,
     ];
 
@@ -177,7 +170,6 @@ impl Destination {
             Self::DataTables => "Data",
             Self::Pages => "Pages",
             Self::Plugins => "Plugins",
-            Self::Keys => "Keys",
             Self::Settings => "Settings",
         }
     }
@@ -190,7 +182,6 @@ impl Destination {
             Self::DataTables => IconName::Table,
             Self::Pages => IconName::SquarePen,
             Self::Plugins => IconName::Plug,
-            Self::Keys => IconName::Key,
             Self::Settings => IconName::Settings,
         }
     }
@@ -203,7 +194,6 @@ impl Destination {
             Self::DataTables => Route::DataTables,
             Self::Pages => Route::Pages,
             Self::Plugins => Route::Plugins,
-            Self::Keys => Route::Keys(KeysTab::Credentials),
             Self::Settings => Route::Settings(SettingsTab::General),
         }
     }
@@ -247,8 +237,9 @@ mod tests {
     #[test]
     fn the_old_links_still_resolve_to_their_new_homes() {
         assert_eq!(Route::from_path("/executions"), Some(Route::Executions));
-        assert_eq!(Route::from_path("/credentials"), Some(Route::Keys(KeysTab::Credentials)));
-        assert_eq!(Route::from_path("/variables"), Some(Route::Keys(KeysTab::Variables)));
+        assert_eq!(Route::from_path("/credentials"), Some(Route::Settings(SettingsTab::Credentials)));
+        assert_eq!(Route::from_path("/keys"), Some(Route::Settings(SettingsTab::Credentials)));
+        assert_eq!(Route::from_path("/variables"), Some(Route::Settings(SettingsTab::Variables)));
         assert_eq!(Route::from_path("/settings/ai"), Some(Route::Settings(SettingsTab::AiProviders)));
         assert_eq!(Route::from_path("/account"), Some(Route::Settings(SettingsTab::Account)));
     }
@@ -262,8 +253,10 @@ mod tests {
     }
 
     #[test]
-    fn keys_and_settings_are_one_destination_each() {
-        assert_eq!(Route::Keys(KeysTab::Variables).destination(), Some(Destination::Keys));
+    fn credentials_and_variables_live_in_settings() {
+        assert_eq!(Route::Settings(SettingsTab::Credentials).destination(), Some(Destination::Settings));
+        assert_eq!(Route::Settings(SettingsTab::Variables).destination(), Some(Destination::Settings));
+        assert!(!Destination::RAIL.iter().any(|destination| destination.label() == "Keys"));
         assert_eq!(Route::Settings(SettingsTab::Appearance).destination(), Some(Destination::Settings));
     }
 
