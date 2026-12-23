@@ -52,7 +52,8 @@ registers the bundled provider automatically. Then update the existing
 example with its own `novels` collection; installing both packages is supported.
 
 The Novels page provides **Import novel**, **Refresh**, **Edit**, and **Delete**
-actions. Chapters provides **Read**, **Edit**, and **Delete**. Read displays
+actions. Only Novels is in the navigation; chapters are read from their novel.
+The Chapters page provides **Read**, **Edit**, and **Delete**. Read displays
 sanitized chapter HTML in the workflow dialog. Record creation and editing use
 forms generated from the collection schema; rich text uses a multiline input.
 Workflow results and failures stay visible until the dialog is closed.

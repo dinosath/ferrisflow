@@ -238,3 +238,28 @@ async fn a_plugins_menu_entries_join_the_navigation_and_leave_with_it(cx: &mut T
     ui.wait_until_gone("Menu board");
     assert!(!ui.has("Menu docs"));
 }
+
+#[gpui_kit::test]
+async fn the_novels_plugin_lists_only_novels_in_the_navigation(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    ui.go("Plugins");
+    ui.click("Import plugin…");
+    // Typing the whole bundled package takes many minutes, so take only what its screens come from.
+    let bundled: serde_json::Value =
+        serde_json::from_str(include_str!("../../../ferrisflow-server/plugins/local.novels.json")).unwrap();
+    let mut package = serde_json::json!({ "plugin": { "id": bundled["id"], "name": bundled["name"], "version": bundled["version"] } });
+    for part in ["menuItems", "pages", "views"] {
+        package[part] = bundled[part].clone();
+    }
+    ui.fill("Plugin package JSON", &package.to_string());
+    ui.click("Import");
+    confirm_install(&mut ui);
+
+    ui.wait_until("the Novels menu entry", |ui| ui.has_role(Role::TreeItem, "Novels"));
+    assert!(!ui.has_role(Role::TreeItem, "Chapters"), "chapters are reached through their novel: {:?}", ui.labels());
+
+    // Its page says nothing about which plugin the rows come from.
+    ui.click_role(Role::TreeItem, "Novels");
+    ui.wait_for_label("Refresh");
+    assert!(!ui.shows_text("Data from Novels."));
+}

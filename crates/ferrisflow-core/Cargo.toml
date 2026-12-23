@@ -12,11 +12,11 @@ argon2 = "0.5"
 async-trait.workspace = true
 automod.workspace = true
 chrono.workspace = true
-ows = { git = "https://github.com/dinosath/ows-rs", rev = "3e62718bb250fe4b34f944f6337f385daf74bc5c" }
-ows-core = { git = "https://github.com/dinosath/ows-rs", rev = "3e62718bb250fe4b34f944f6337f385daf74bc5c" }
-ows-dsl = { git = "https://github.com/dinosath/ows-rs", rev = "3e62718bb250fe4b34f944f6337f385daf74bc5c" }
-ows-expressions = { git = "https://github.com/dinosath/ows-rs", rev = "3e62718bb250fe4b34f944f6337f385daf74bc5c" }
-ows-scheduler = { git = "https://github.com/dinosath/ows-rs", rev = "3e62718bb250fe4b34f944f6337f385daf74bc5c" }
+ows = { git = "https://github.com/dinosath/ows-rs", rev = "b64362eff05860735ef3a0156104788747015c23" }
+ows-core = { git = "https://github.com/dinosath/ows-rs", rev = "b64362eff05860735ef3a0156104788747015c23" }
+ows-dsl = { git = "https://github.com/dinosath/ows-rs", rev = "b64362eff05860735ef3a0156104788747015c23" }
+ows-expressions = { git = "https://github.com/dinosath/ows-rs", rev = "b64362eff05860735ef3a0156104788747015c23" }
+ows-scheduler = { git = "https://github.com/dinosath/ows-rs", rev = "b64362eff05860735ef3a0156104788747015c23" }
 rand = "0.9"
 sea-orm.workspace = true
 sea-orm-migration.workspace = true
@@ -25,7 +25,7 @@ semver = "1"
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml = "0.9"
-serverless_workflow_core = { git = "https://github.com/open-workflow-specification/sdk-rust", rev = "12d7c5b2ef76bc5186f949e3a3d649db6a3f3ba5" }
+serverless_workflow_core = { git = "https://github.com/dinosath/ows-rs", rev = "b64362eff05860735ef3a0156104788747015c23" }
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true

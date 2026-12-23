@@ -63,7 +63,7 @@ fn open_workflows_table(ui: &mut Ui, name: &str) {
     ui.click("New workflow…");
     ui.fill("Workflow name", name);
     ui.click("Create");
-    ui.wait_for_label("More");
+    ui.wait_for_label("Save");
     ui.go("Data");
     ui.wait_for_label("Board");
 }

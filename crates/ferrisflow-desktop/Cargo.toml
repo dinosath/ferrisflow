@@ -22,6 +22,7 @@ ferrisflow-ui = { path = "../ferrisflow-ui" }
 gpui-kit = { version = "1", features = ["x11"] }
 
 [dev-dependencies]
+serde_json.workspace = true
 # UI integration tests: the real app in a headless window on a real offline database.
 gpui-kit = { version = "1", features = ["x11", "test-support"] }
 tempfile = "3"
