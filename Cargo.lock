@@ -3650,7 +3650,9 @@ version = "0.3.0"
 dependencies = [
  "axum",
  "ferrisflow-client",
+ "ferrisflow-core",
  "ferrisflow-local",
+ "ferrisflow-server",
  "reqwest 0.13.5",
  "serde",
  "serde_json",

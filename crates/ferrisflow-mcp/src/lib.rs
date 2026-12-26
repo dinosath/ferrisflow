@@ -6,9 +6,8 @@
 mod http;
 mod tools;
 
-pub use http::check_exposure;
-
-pub use tools::{Access, Tool, tools};
+pub use http::{Gateway, Scopes};
+pub use tools::{Access, Scope, Tool, tools};
 
 use ferrisflow_client::Backend;
 use serde_json::{Value, json};
@@ -26,21 +25,47 @@ const INSTRUCTIONS: &str = "Ferrisflow stores and runs Open Workflow Specificati
 Read a record before changing it. Secret values are write-only: they are never returned. \
 Content types and their records are read with read_data and written with call_api.";
 
+/// What the caller may do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Grant {
+    read: bool,
+    write: bool,
+    admin: bool,
+}
+
+impl Grant {
+    /// Whoever runs the process over their own store or with their own sign-in. A server
+    /// still applies its rules to each call.
+    const ALL: Self = Self { read: true, write: true, admin: true };
+
+    fn allows(self, scope: Scope) -> bool {
+        match scope {
+            Scope::Read => self.read,
+            Scope::Write => self.write,
+            Scope::Admin => self.admin,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Server {
     backend: Rc<dyn Backend>,
     read_only: bool,
+    grant: Grant,
 }
 
 impl Server {
     pub fn new(backend: Rc<dyn Backend>, read_only: bool) -> Self {
-        Self { backend, read_only }
+        Self { backend, read_only, grant: Grant::ALL }
     }
 
-    /// The tools this server offers. A read-only server offers only those that change nothing.
+    /// The tools this caller is offered: those their access covers, and on a read-only server
+    /// only those that change nothing.
     fn offered(&self) -> impl Iterator<Item = Tool> {
-        let read_only = self.read_only;
-        tools().into_iter().filter(move |tool| !read_only || tool.access == Access::Read)
+        let (read_only, grant) = (self.read_only, self.grant);
+        tools()
+            .into_iter()
+            .filter(move |tool| grant.allows(tool.scope) && (!read_only || tool.access == Access::Read))
     }
 
     /// Answer one message. `None` for notifications, which take no reply.
@@ -69,7 +94,12 @@ impl Server {
             "tools/call" => {
                 let name = params["name"].as_str().unwrap_or_default();
                 let Some(tool) = self.offered().find(|tool| tool.name == name) else {
-                    return Some(failure(id, -32602, &format!("Unknown tool `{name}`.")));
+                    let why = if tools().iter().any(|tool| tool.name == name) {
+                        "You don’t have access to"
+                    } else {
+                        "Unknown tool"
+                    };
+                    return Some(failure(id, -32602, &format!("{why} `{name}`.")));
                 };
                 let arguments = match &params["arguments"] {
                     Value::Null => json!({}),

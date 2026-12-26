@@ -1,6 +1,6 @@
 use ferrisflow_client::{Backend, HttpBackend};
 use ferrisflow_local::{LocalStore, default_data_dir};
-use ferrisflow_mcp::{Server, check_exposure};
+use ferrisflow_mcp::{Gateway, Scopes, Server};
 use std::{path::PathBuf, process::ExitCode, rc::Rc};
 use tracing_subscriber::EnvFilter;
 
@@ -9,11 +9,12 @@ const USAGE: &str = "ferrisflow-mcp [--data-dir DIR | --url SERVER] [--http ADDR
 Serves the Model Context Protocol on stdin and stdout, or over HTTP.
 
   --data-dir DIR  On-device store to use (default: the desktop app's).
-  --url SERVER    Use a running Ferrisflow server instead. Sign in with
+  --url SERVER    Use a running Ferrisflow server instead. Over stdio, sign in with
                   FERRISFLOW_TOKEN, or FERRISFLOW_USERNAME and FERRISFLOW_PASSWORD.
-  --http ADDRESS  Serve http://ADDRESS/mcp instead, such as 127.0.0.1:8765. Clients
-                  send FERRISFLOW_MCP_TOKEN as a bearer token when it is set, which
-                  an address other than loopback requires.
+  --http ADDRESS  Serve http://ADDRESS/mcp instead, such as 127.0.0.1:8765. With
+                  --url, every caller signs in to that server with their own
+                  Authorization header. On the on-device store, set
+                  FERRISFLOW_MCP_TOKEN and send it as a bearer token.
   --read-only     Offer only tools that change nothing.
   --schedules     Also fire workflow schedules from this process (on-device store).";
 
@@ -47,6 +48,17 @@ fn options() -> Result<Option<Options>, String> {
     Ok(Some(options))
 }
 
+/// Scope names, read from the same variables as the server's.
+fn scopes() -> Scopes {
+    let defaults = Scopes::default();
+    let named = |variable: &str, default: String| std::env::var(variable).unwrap_or(default);
+    Scopes {
+        read: named("OAUTH_READ_SCOPE", defaults.read),
+        write: named("OAUTH_WRITE_SCOPE", defaults.write),
+        admin: named("OAUTH_ADMIN_SCOPE", defaults.admin),
+    }
+}
+
 async fn remote(url: &str) -> Result<Rc<dyn Backend>, String> {
     let backend = HttpBackend::new(url);
     if let Ok(token) = std::env::var("FERRISFLOW_TOKEN") {
@@ -73,18 +85,36 @@ fn run() -> Result<(), String> {
         .enable_all()
         .build()
         .map_err(|error| error.to_string())?;
-    // Bind first, so a bad or unsafe address stops before any data is opened.
+    // Check access and bind first, so a mistake stops before any data is opened.
     let token = std::env::var("FERRISFLOW_MCP_TOKEN").ok().filter(|token| !token.is_empty());
     let listener = match &options.http {
         Some(address) => {
+            match (&options.url, &token) {
+                (None, None) => return Err("set FERRISFLOW_MCP_TOKEN: HTTP clients must prove who they are".into()),
+                (Some(_), Some(_)) => {
+                    return Err("unset FERRISFLOW_MCP_TOKEN: with --url each caller signs in as themselves".into());
+                }
+                _ => {}
+            }
             let listener = runtime
                 .block_on(tokio::net::TcpListener::bind(address))
                 .map_err(|error| format!("can’t listen on {address}: {error}"))?;
             let bound = listener.local_addr().map_err(|error| error.to_string())?;
-            check_exposure(bound, token.as_deref()).map_err(|error| error.to_string())?;
-            Some((listener, bound))
+            eprintln!("ferrisflow-mcp: listening on http://{bound}/mcp");
+            Some(listener)
         }
         None => None,
+    };
+    // Many users of one server: this process holds no credentials of its own.
+    let listener = match (&options.url, listener) {
+        (Some(url), Some(listener)) => {
+            if url.starts_with("http://") {
+                eprintln!("ferrisflow-mcp: callers’ credentials go to {url} unencrypted unless it is this machine");
+            }
+            let gateway = Gateway::new(url, scopes(), options.read_only);
+            return runtime.block_on(gateway.serve_http(listener)).map_err(|error| error.to_string());
+        }
+        (_, listener) => listener,
     };
     // The store owns its own runtime, so it is opened and dropped outside this one.
     let mut store = None;
@@ -103,10 +133,7 @@ fn run() -> Result<(), String> {
     };
     let server = Server::new(backend, options.read_only);
     let result = match listener {
-        Some((listener, bound)) => {
-            eprintln!("ferrisflow-mcp: listening on http://{bound}/mcp");
-            runtime.block_on(server.serve_http(listener, token))
-        }
+        Some(listener) => runtime.block_on(server.serve_http(listener, token.unwrap_or_default())),
         None => runtime.block_on(server.serve(tokio::io::BufReader::new(tokio::io::stdin()), tokio::io::stdout())),
     };
     drop(store);

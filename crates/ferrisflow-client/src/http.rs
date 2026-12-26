@@ -37,6 +37,12 @@ impl HttpBackend {
         }
     }
 
+    /// The same server, seen with someone else's `Authorization` header. The connection pool
+    /// is shared.
+    pub fn with_authorization(&self, header: String) -> Self {
+        Self { base_url: self.base_url.clone(), client: self.client.clone(), authorization: RefCell::new(Some(header)) }
+    }
+
     /// Sends an OAuth access token with every request, for programs that already hold one.
     pub fn set_bearer_token(&self, token: &str) {
         *self.authorization.borrow_mut() = Some(format!("Bearer {token}"));

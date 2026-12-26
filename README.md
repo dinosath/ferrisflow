@@ -113,23 +113,55 @@ claude mcp add ferrisflow -- "$PWD/target/release/ferrisflow-mcp"
 
 By default it opens the desktop app's on-device store. Use `--data-dir DIR` for
 another one, or `--url http://localhost:8080` (or `FERRISFLOW_URL`) for a running
-server. Sign in to a server with `FERRISFLOW_TOKEN`, or `FERRISFLOW_USERNAME` and
-`FERRISFLOW_PASSWORD`; the server's usual permissions apply. Appearance settings
+server. Over stdio, sign in to a server with `FERRISFLOW_TOKEN`, or
+`FERRISFLOW_USERNAME` and `FERRISFLOW_PASSWORD`; the server's usual permissions apply. Appearance settings
 exist only in the on-device store.
 
-To serve over HTTP (the Streamable HTTP transport) instead of stdio:
+### Over HTTP
+
+`--http` serves the Streamable HTTP transport instead of stdio. Every request has
+to be authorized.
+
+**For several users**, put it in front of a Ferrisflow server:
+
+```sh
+target/release/ferrisflow-mcp --url http://localhost:8080 --http 127.0.0.1:8765
+claude mcp add --transport http ferrisflow http://127.0.0.1:8765/mcp \
+  --header "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+Each caller signs in as themselves, with an OAuth access token or
+`Authorization: Basic …` for a built-in account. The Ferrisflow server checks it
+on every request and applies its own rules, so a removed user or revoked token
+stops working at once. A caller is offered only the tools their access covers:
+
+| Access | Tools |
+| --- | --- |
+| `ferrisflow:read` | Reading workflows, runs, data, views, plugins and settings |
+| `ferrisflow:write` | Changing and running them |
+| `ferrisflow:admin` | Credentials, variables, the encryption key and users |
+
+A missing or invalid sign-in gets `401`; a sign-in without the access the server
+requires to identify it (`ferrisflow:read`) gets `403`. Built-in users have read and write, and `admin` has all three. If your
+provider names the scopes differently, set `OAUTH_READ_SCOPE`, `OAUTH_WRITE_SCOPE`
+and `OAUTH_ADMIN_SCOPE` here as on the server.
+
+The rows of the `users` and `app_settings` tables, which hold password hashes,
+need `ferrisflow:admin`, through the API as well.
+
+Write access is a high level of trust: a workflow can read and change the
+server's own database.
+
+**For your own on-device store** there is one user, so set a token:
 
 ```sh
 export FERRISFLOW_MCP_TOKEN="$(openssl rand -hex 32)"
 target/release/ferrisflow-mcp --http 127.0.0.1:8765
-claude mcp add --transport http ferrisflow http://127.0.0.1:8765/mcp \
-  --header "Authorization: Bearer $FERRISFLOW_MCP_TOKEN"
 ```
 
-The token is optional on loopback and required on any other address. Everyone
-holding it acts with the same access. The server speaks plain HTTP, so put a TLS
-proxy in front of it before using it across a network. Browser requests are only
-accepted from pages on the same machine.
+The server speaks plain HTTP, so put a TLS proxy in front of it before using it
+across a network. Browser requests are only accepted from pages on the same
+machine.
 
 Other options:
 

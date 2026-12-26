@@ -17,11 +17,42 @@ pub enum Access {
     Destructive,
 }
 
+/// The three levels of access the Ferrisflow API knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    Read,
+    Write,
+    /// Credentials, variables, the master key and user accounts.
+    Admin,
+}
+
+/// Mirrors what the server guards: the secrets and user routes are for administrators, and
+/// anything sent as a POST needs write access even when it changes nothing.
+fn scope_of(name: &str, access: Access) -> Scope {
+    let administration = name.ends_with("_credential")
+        || name.ends_with("_variable")
+        || name.ends_with("_user")
+        || name.ends_with("_encryption_key")
+        || matches!(
+            name,
+            "list_credentials" | "list_credential_kinds" | "list_variables" | "list_users" | "get_encryption_status"
+        );
+    if administration {
+        Scope::Admin
+    } else if access != Access::Read || matches!(name, "validate_workflow" | "wait_for_database_event") {
+        Scope::Write
+    } else {
+        Scope::Read
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Tool {
     pub name: &'static str,
     pub description: &'static str,
     pub access: Access,
+    /// The scope a signed-in user needs to use it.
+    pub scope: Scope,
     schema: Value,
 }
 
@@ -216,7 +247,7 @@ pub fn tools() -> Vec<Tool> {
         ("delete_user", Destructive, "Delete a user.", id()),
     ];
     list.into_iter()
-        .map(|(name, access, description, schema)| Tool { name, access, description, schema })
+        .map(|(name, access, description, schema)| Tool { name, access, scope: scope_of(name, access), description, schema })
         .collect()
 }
 
