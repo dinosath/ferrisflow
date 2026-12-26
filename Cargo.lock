@@ -3235,6 +3235,7 @@ dependencies = [
  "gpui-kit",
  "ows-gpui-editor",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
