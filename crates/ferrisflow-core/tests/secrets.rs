@@ -730,6 +730,7 @@ async fn a_credential_scope_is_saved_changed_and_checked() {
         files_json: Set("{}".into()),
         source_url: Set(None),
         enabled: Set(true),
+        visibility: Set(None),
         created_at: Set(now),
         updated_at: Set(now),
     }

@@ -23,6 +23,8 @@ use std::rc::Rc;
 /// What a [`SignIn`] view reports to its owner.
 pub enum SignInEvent {
     SignedIn(Principal),
+    /// Go back to what can be read without signing in.
+    Browse,
 }
 
 pub struct SignIn {
@@ -30,6 +32,8 @@ pub struct SignIn {
     username: Entity<InputState>,
     password: Entity<InputState>,
     options: AuthOptions,
+    /// Whether there is public content to go back to.
+    public: bool,
     busy: bool,
     error: Option<SharedString>,
     _subscriptions: Vec<Subscription>,
@@ -38,7 +42,7 @@ pub struct SignIn {
 impl EventEmitter<SignInEvent> for SignIn {}
 
 impl SignIn {
-    pub fn new(backend: Rc<dyn Backend>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(backend: Rc<dyn Backend>, public: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let username = cx.new(|cx| InputState::new(window, cx).placeholder("Username"));
         let password = cx.new(|cx| InputState::new(window, cx).placeholder("Password").masked(true));
         let submit_on_enter = cx.subscribe_in(&password, window, |this, _, event: &InputEvent, window, cx| {
@@ -51,6 +55,7 @@ impl SignIn {
             username,
             password,
             options: AuthOptions { oidc_enabled: false, internal_auth_enabled: true },
+            public,
             busy: false,
             error: None,
             _subscriptions: vec![submit_on_enter],
@@ -136,6 +141,14 @@ impl Render for SignIn {
                                 .text_color(cx.theme().link)
                                 .child("Continue with single sign-on"),
                         ),
+                    )
+                })
+                .when(self.public, |column| {
+                    column.child(
+                        Button::new("browse-public")
+                            .ghost()
+                            .label("Continue without signing in")
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(SignInEvent::Browse))),
                     )
                 }),
         )

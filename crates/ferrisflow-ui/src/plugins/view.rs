@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     nav::{Navigate, Route},
-    parts,
+    parts, visitor,
     workflows::run_dialog::RunDialog,
 };
 use ferrisflow_client::{Backend, BackendResult, ListQuery, Workflow};
@@ -19,6 +19,7 @@ use gpui_kit::{
     component::{
         WindowExt as _,
         button::{Button, ButtonVariants as _},
+        h_flex,
         skeleton::Skeleton,
         v_flex,
     },
@@ -71,8 +72,9 @@ impl PluginView {
         self._forward = None;
         cx.notify();
         let (backend, target) = (self.backend.clone(), self.target.clone());
+        let visiting = visitor::is_visiting(cx);
         cx.spawn_in(window, async move |this, cx| {
-            let loaded = load_view(&*backend, &target).await;
+            let loaded = load_view(&*backend, &target, visiting).await;
             this.update_in(cx, |this, window, cx| {
                 this.body = match loaded {
                     Ok(loaded) => this.show(loaded, window, cx),
@@ -105,11 +107,7 @@ impl PluginView {
 
 impl Render for PluginView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let back = Button::new("back-to-plugins")
-            .ghost()
-            .icon(IconName::ArrowLeft)
-            .label("Plugins")
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(Navigate(Route::Plugins))));
+        let back = back_to_plugins(cx);
         let content = match &self.body {
             Body::Ready(screen) => return screen.clone().into_any_element(),
             Body::Loading => {
@@ -124,10 +122,21 @@ impl Render for PluginView {
         };
         v_flex()
             .size_full()
-            .child(parts::page_header("Plugin view", back, cx))
+            .child(parts::page_header("Plugin view", h_flex().children(back), cx))
             .child(div().p_6().child(content))
             .into_any_element()
     }
+}
+
+/// The way back to the list of plugins. Visitors came from the public menu, so they get none.
+pub(super) fn back_to_plugins<T: EventEmitter<Navigate>>(cx: &mut Context<T>) -> Option<Button> {
+    (!visitor::is_visiting(cx)).then(|| {
+        Button::new("back-to-plugins")
+            .ghost()
+            .icon(IconName::ArrowLeft)
+            .label("Plugins")
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(Navigate(Route::Plugins))))
+    })
 }
 
 /// Every saved workflow, which a view then narrows to the ones it names.
@@ -145,7 +154,7 @@ pub(crate) async fn all_workflows(backend: &dyn Backend) -> BackendResult<Vec<Wo
     }
 }
 
-async fn load_view(backend: &dyn Backend, target: &ViewTarget) -> Result<LoadedView, String> {
+async fn load_view(backend: &dyn Backend, target: &ViewTarget, visiting: bool) -> Result<LoadedView, String> {
     let (ViewTarget::View { uid, .. } | ViewTarget::Page { uid, .. }) = target;
     let plugin =
         backend.plugin(uid).await.map_err(|error| format!("Couldn’t load the plugin. {}", error.message()))?;
@@ -154,9 +163,12 @@ async fn load_view(backend: &dyn Backend, target: &ViewTarget) -> Result<LoadedV
         ViewTarget::Page { page_id, .. } => view_of_page(&plugin.manifest, page_id)?,
     };
     let view = find_view(&plugin.manifest, &view_id)?;
-    let workflows = all_workflows(backend)
-        .await
-        .map_err(|error| format!("Couldn’t load the workflows. {}", error.message()))?;
+    // The workflows are there to be run, which a visitor cannot do.
+    let workflows = if visiting {
+        Vec::new()
+    } else {
+        all_workflows(backend).await.map_err(|error| format!("Couldn’t load the workflows. {}", error.message()))?
+    };
     Ok(LoadedView {
         plugin_uid: plugin.uid,
         plugin_name: plugin.name,

@@ -8,10 +8,12 @@ use gpui_kit::component::{
     ActiveTheme as _, Disableable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
+    table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{AnyElement, Context, IntoElement, ParentElement as _, Styled as _, div};
+use gpui_kit::base::TestTextExt as _;
+use gpui_kit::{AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, div};
 use serde_json::Value;
 
 const SAMPLE_ROWS: usize = 3;
@@ -57,6 +59,36 @@ fn sample_rows(visible: &[Value]) -> Vec<Row> {
         .collect()
 }
 
+/// The entries a visitor sees. The other renderings below stand in for screens with sample data and
+/// buttons that are off, which would mislead someone who is reading the page rather than building it.
+fn render_entries(editor: &PageEditor, visible: &[Value], columns: &[String], cx: &mut Context<PageEditor>) -> AnyElement {
+    let muted = cx.theme().muted_foreground;
+    let note = |text: &'static str| div().py_4().text_sm().text_color(muted).child(text).test_text(text).into_any_element();
+    if fields::visualization(&editor.doc) == "form" {
+        return note("Sign in to fill in this form.");
+    }
+    if editor.preview.error().is_some() {
+        return note("These entries can’t be shown without signing in.");
+    }
+    let Some(entries) = rows(editor, visible) else { return note("Loading entries…") };
+    if entries.is_empty() {
+        return note("No entries yet.");
+    }
+    let mut head = TableRow::new();
+    for label in columns {
+        head = head.child(TableHead::new().child(label.clone()));
+    }
+    let mut body = TableBody::new();
+    for (id, values) in entries {
+        let mut line = TableRow::new().id(SharedString::from(format!("entry-{id}")));
+        for value in values {
+            line = line.child(TableCell::new().child(div().child(value.clone()).test_text(value)));
+        }
+        body = body.child(line);
+    }
+    Table::new().child(TableHeader::new().child(head)).child(body).into_any_element()
+}
+
 /// The data view as it will look, for the canvas element of a view.
 pub(super) fn render(editor: &PageEditor, cx: &mut Context<PageEditor>) -> AnyElement {
     let doc = &editor.doc;
@@ -72,6 +104,9 @@ pub(super) fn render(editor: &PageEditor, cx: &mut Context<PageEditor>) -> AnyEl
     let content_fields = pd::content_type_fields(&editor.content_types, &source);
     let visible = pd::visible_fields(doc, &content_fields);
     let columns: Vec<String> = visible.iter().map(|field| field_label(doc, field)).collect();
+    if editor.viewing {
+        return render_entries(editor, &visible, &columns, cx);
+    }
 
     let header = h_flex()
         .justify_between()

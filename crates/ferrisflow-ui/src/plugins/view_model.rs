@@ -441,6 +441,7 @@ mod tests {
             files: Value::Null,
             source_url: None,
             enabled,
+            visibility: "private".into(),
         };
         let views = json!([
             { "id": "rows", "name": "Rows", "type": "datatable" },

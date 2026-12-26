@@ -1,7 +1,7 @@
 //! In-process backend: calls the embedded core directly, so it works offline.
 
 use crate::{
-    ContentView, MenuItem, Plugin,
+    ContentView, MenuItem, Plugin, PublicContent,
     DatabaseTables, TableRecords,
     AiProvider, AiProviderDraft, AuthOptions, Backend, Credential, CredentialDraft, CredentialKind, EncryptionStatus, KeyRotation, Variable, VariableDraft, User, UserDraft, BackendError, BackendKind, BackendResult,
     ChatReply, ChatTurn, ErrorKind, Execution, ListQuery, NextRuns, Page, Principal, RunOutcome, Validation,
@@ -14,6 +14,7 @@ use ferrisflow_core::{
     services::{
         self,
         ai::{ProviderInput, WorkflowChatRequest},
+        public::Visibility,
         secrets::{CredentialInput, VariableInput},
     },
 };
@@ -86,6 +87,10 @@ impl Backend for LocalBackend {
 
     async fn sign_out(&self) -> BackendResult<()> {
         Ok(())
+    }
+
+    async fn public_content(&self) -> BackendResult<PublicContent> {
+        self.on_core(|core| async move { convert(core.public().content().await?) }).await
     }
 
     async fn list_workflows(&self, query: &ListQuery) -> BackendResult<Page<Workflow>> {
@@ -200,6 +205,12 @@ impl Backend for LocalBackend {
     async fn set_plugin_enabled(&self, uid: &str, enabled: bool) -> BackendResult<Plugin> {
         let uid = uid.to_owned();
         self.on_core(move |core| async move { convert(core.plugins().set_enabled(&uid, enabled).await?) }).await
+    }
+
+    async fn set_plugin_public(&self, uid: &str, public: bool) -> BackendResult<Plugin> {
+        let uid = uid.to_owned();
+        let visibility = if public { Visibility::Public } else { Visibility::Private };
+        self.on_core(move |core| async move { convert(core.plugins().set_visibility(&uid, visibility).await?) }).await
     }
 
     async fn delete_plugin(&self, uid: &str) -> BackendResult<()> {

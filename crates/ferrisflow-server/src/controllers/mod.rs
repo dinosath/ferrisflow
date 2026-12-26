@@ -2,6 +2,7 @@ pub mod ai;
 pub mod content_views;
 mod health;
 pub mod plugins;
+pub mod public;
 pub mod secrets;
 pub mod workflow;
 pub mod users;
@@ -27,6 +28,7 @@ pub fn routes() -> Router<AppState> {
         )
         .merge(workflow::routes())
         .merge(plugins::routes())
+        .merge(public::routes())
         .merge(secrets::routes())
         .merge(content_views::routes());
     if crate::auth::internal_auth_enabled() { router.merge(users::routes()) } else { router }

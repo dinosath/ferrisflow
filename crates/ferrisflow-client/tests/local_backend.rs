@@ -514,3 +514,25 @@ async fn credentials_and_variables_round_trip_offline_without_returning_secrets(
     assert_eq!(backend.variables().await.unwrap().len(), 1);
     assert_eq!(backend.delete_variable(secret.id).await.unwrap_err().kind(), ErrorKind::NotFound);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_public_is_listed_until_it_is_made_private() {
+    let (backend, path) = backend().await;
+    assert!(backend.public_content().await.unwrap().is_empty(), "nothing is public by default");
+
+    let package = serde_json::json!({
+        "plugin": { "id": "acme.board", "name": "Board", "version": "1.0.0" },
+        "pages": [{ "id": "board", "name": "Board", "view": "board" }],
+        "views": [{ "id": "board", "name": "Board", "type": "datatable" }],
+        "menuItems": [{ "label": "Board", "path": "/plugins/acme.board/pages/board" }],
+    });
+    assert!(!backend.install_plugin(&package).await.unwrap().is_public());
+    assert!(backend.public_content().await.unwrap().is_empty());
+
+    assert!(backend.set_plugin_public("acme.board", true).await.unwrap().is_public());
+    assert_eq!(backend.public_content().await.unwrap().menu_items[0].label, "Board");
+    assert!(!backend.set_plugin_public("acme.board", false).await.unwrap().is_public());
+    assert!(backend.public_content().await.unwrap().is_empty());
+    assert!(backend.set_plugin_public("ferrisflow.content-types", true).await.is_err());
+    let _ = std::fs::remove_file(path);
+}

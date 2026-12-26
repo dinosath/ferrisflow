@@ -349,6 +349,7 @@ mod tests {
             files: serde_json::Value::Null,
             source_url: None,
             enabled,
+            visibility: "private".into(),
         }
     }
 

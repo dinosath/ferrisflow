@@ -493,3 +493,21 @@ async fn a_narrow_editor_lists_the_steps_to_edit_instead_of_a_canvas(cx: &mut Te
     ui.click("Delete start");
     ui.wait_until_gone("Edit start");
 }
+
+#[gpui_kit::test]
+async fn a_workflow_is_made_public_in_its_settings(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    create(&mut ui, "Daily report");
+    for (label, public) in [("on", true), ("off", false)] {
+        ui.click("More");
+        ui.click("Settings…");
+        ui.wait_for_label("Public");
+        ui.click("Public");
+        ui.click("Apply");
+        ui.wait_until_gone("Public");
+        ui.click("JSON");
+        let definition = ui.value_of("Workflow definition").unwrap_or_default();
+        assert_eq!(definition.contains("\"visibility\": \"public\""), public, "switched {label}: {definition}");
+        ui.click("Canvas");
+    }
+}

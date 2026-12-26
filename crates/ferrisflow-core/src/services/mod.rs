@@ -11,6 +11,7 @@ pub mod credential_scope;
 pub mod plugin_packages;
 pub mod plugins;
 pub mod preferences;
+pub mod public;
 pub mod secrets;
 pub mod users;
 pub mod workflows;
@@ -86,6 +87,11 @@ impl crate::Core {
 
     pub fn preferences(&self) -> preferences::Preferences<'_> {
         preferences::Preferences::new(self)
+    }
+
+    /// What people may read without signing in.
+    pub fn public(&self) -> public::Public<'_> {
+        public::Public::new(self)
     }
 
     pub fn users(&self) -> users::Users<'_> {

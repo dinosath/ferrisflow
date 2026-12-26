@@ -132,6 +132,31 @@ and DELETE require `ferrisflow:write`. Set `OAUTH_READ_SCOPE` or
 `AUTH_REQUIRED=false` only for trusted local development or isolated tests;
 user administration remains admin-only in every mode.
 
+### Public content
+
+Everything needs a sign-in unless it is marked public. Public content can be read
+by anyone who can reach the server; creating, changing, deleting and running
+things still need `ferrisflow:write`, and user administration
+`ferrisflow:admin`. The bundled Novels plugin is public by default.
+
+| What | How it is marked public |
+| --- | --- |
+| Plugin | **Make public…** on the plugin's screen, or `"visibility": "public"` in its manifest |
+| One page or view of a plugin | `"visibility": "public"` on that entry of the manifest |
+| Page or data view | **Public** in the page's properties (`"visibility": "public"` in its document) |
+| Workflow | **Public** in the workflow's settings (`document.metadata.visibility`) |
+
+The choice made on a plugin's screen wins over its manifest and is kept when the
+plugin is updated. A plugin that is private by that choice, or disabled, shows
+nothing to visitors, whatever its parts declare. Built-in plugins cannot be made
+public. A public plugin opens its pages and the data its `GET` workflows answer,
+not the definitions of those workflows. A public workflow opens its definition
+and, if it has a `GET` route, what that route answers.
+
+`GET /api/public` lists what is public and never needs a sign-in. For the rest, a
+request without a sign-in gets the same reply whether the content is private or
+does not exist. Runs started by visitors are not added to the run history.
+
 ### OIDC browser sign-in
 
 Set `OIDC_ENABLED=true` to show the single sign-on button and enable the
@@ -321,6 +346,7 @@ Manage packages through **Plugins** or the REST API:
 GET/POST       /api/plugins
 GET/PUT/DELETE /api/plugins/:id
 PUT            /api/plugins/:id/enabled
+PUT            /api/plugins/:id/visibility  {"visibility":"public"}  (or "private")
 POST           /api/plugins/import      {"url":"https://…/plugin.json"}
 GET            /api/plugins/menu-items
 ```

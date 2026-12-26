@@ -1,11 +1,13 @@
 //! A headless window running the real app on a fresh offline database.
 
+use ferrisflow_client::Backend;
 use ferrisflow_local::LocalStore;
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Modifiers, MouseButton, PinchEvent, PlatformInput, Role, ScrollDelta, ScrollEvent, ScrollSource, TestAppContext, TouchPhase, Window, WindowBounds,
     WindowOptions, point, px, size,
 };
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -13,8 +15,8 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 pub struct Ui<'a> {
     pub cx: &'a mut TestAppContext,
     handle: AnyWindowHandle,
-    _store: LocalStore,
-    _dir: tempfile::TempDir,
+    /// The local store and its folder, which must outlive the window.
+    _store: Option<(LocalStore, tempfile::TempDir)>,
 }
 
 impl<'a> Ui<'a> {
@@ -25,11 +27,19 @@ impl<'a> Ui<'a> {
 
     /// Open the app in a window `width` pixels wide, such as a phone or a narrow window.
     pub async fn start_with_width(cx: &'a mut TestAppContext, width: f32) -> Ui<'a> {
-        cx.executor().allow_parking();
-        cx.update(ferrisflow_ui::init);
         let dir = tempfile::tempdir().unwrap();
         let store = LocalStore::open(dir.path()).unwrap();
-        let backend = store.backend();
+        let mut ui = Self::open(cx, width, store.backend()).await;
+        ui._store = Some((store, dir));
+        // The rail labels Home as a control; the bottom tabs of a narrow window draw it as text.
+        ui.wait_until("the app", |ui| ui.has("Home") || ui.shows_text("Home"));
+        ui
+    }
+
+    /// Open the app on any backend, without waiting for a particular screen.
+    pub async fn open(cx: &'a mut TestAppContext, width: f32, backend: Rc<dyn Backend>) -> Ui<'a> {
+        cx.executor().allow_parking();
+        cx.update(ferrisflow_ui::init);
         let (handle, _) = cx
             .update(|cx| {
                 gpui_kit::open_window(
@@ -46,10 +56,7 @@ impl<'a> Ui<'a> {
             })
             .await
             .expect("open the window");
-        let mut ui = Ui { cx, handle, _store: store, _dir: dir };
-        // The rail labels Home as a control; the bottom tabs of a narrow window draw it as text.
-        ui.wait_until("the app", |ui| ui.has("Home") || ui.shows_text("Home"));
-        ui
+        Ui { cx, handle, _store: None }
     }
 
     pub fn with<R>(&mut self, run: impl FnOnce(&mut Window, &mut App) -> R) -> R {
