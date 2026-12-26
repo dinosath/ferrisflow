@@ -1,7 +1,7 @@
 //! REST backend used by the web app (and by anything that talks to a server).
 
 use crate::{
-    ContentView, MenuItem, Plugin,
+    ContentView, MenuItem, Plugin, PublicContent,
     DatabaseTables, TableRecords,
     AiProvider, AiProviderDraft, AuthOptions, Backend, Credential, CredentialDraft, CredentialKind, EncryptionStatus, KeyRotation, Variable, VariableDraft, User, UserDraft, BackendError, BackendKind, BackendResult,
     ChatReply, ChatTurn, Execution, ErrorKind, ListQuery, NextRuns, Page, Principal, RunOutcome, Validation,
@@ -158,6 +158,10 @@ impl Backend for HttpBackend {
         Ok(())
     }
 
+    async fn public_content(&self) -> BackendResult<PublicContent> {
+        self.json(self.request(Method::GET, "/api/public")).await
+    }
+
     async fn list_workflows(&self, query: &ListQuery) -> BackendResult<Page<Workflow>> {
         let response = self.send(self.request(Method::GET, "/api/workflows").query(query)).await?;
         let total = total_from(&response, 0);
@@ -264,6 +268,14 @@ impl Backend for HttpBackend {
         self.json(
             self.request(Method::PUT, &format!("/api/plugins/{uid}/enabled"))
                 .json(&serde_json::json!({ "enabled": enabled })),
+        )
+        .await
+    }
+
+    async fn set_plugin_public(&self, uid: &str, public: bool) -> BackendResult<Plugin> {
+        let visibility = if public { "public" } else { "private" };
+        self.json(
+            self.request(Method::PUT, &format!("/api/plugins/{uid}/visibility")).json(&json!({ "visibility": visibility })),
         )
         .await
     }

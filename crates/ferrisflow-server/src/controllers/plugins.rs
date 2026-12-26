@@ -1,5 +1,8 @@
 use crate::app_state::AppState;
-use ferrisflow_core::services::plugins::{MenuItem, PluginResponse};
+use ferrisflow_core::services::{
+    plugins::{MenuItem, PluginResponse},
+    public::Visibility,
+};
 use axum::{
     Json, Router,
     extract::{Path, State},
@@ -27,6 +30,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/api/plugins/{uid}", get(read_plugin).put(update_plugin).delete(delete_plugin))
         .route("/api/plugins/{uid}/enabled", axum::routing::put(set_enabled))
+        .route("/api/plugins/{uid}/visibility", axum::routing::put(set_visibility))
 }
 
 async fn update_plugin_view_config(
@@ -79,6 +83,19 @@ async fn set_enabled(
     State(state): State<AppState>, Path(uid): Path<String>, Json(input): Json<EnabledInput>,
 ) -> ApiResult<Json<PluginResponse>> {
     Ok(Json(state.plugins().set_enabled(&uid, input.enabled).await.map_err(core_error)?))
+}
+
+#[derive(Deserialize)]
+struct VisibilityInput {
+    visibility: String,
+}
+async fn set_visibility(
+    State(state): State<AppState>, Path(uid): Path<String>, Json(input): Json<VisibilityInput>,
+) -> ApiResult<Json<PluginResponse>> {
+    let visibility = Visibility::parse(&input.visibility).ok_or_else(|| {
+        core_error(ferrisflow_core::CoreError::Invalid("visibility must be 'public' or 'private'".to_owned()))
+    })?;
+    Ok(Json(state.plugins().set_visibility(&uid, visibility).await.map_err(core_error)?))
 }
 
 async fn list_menu_items(State(state): State<AppState>) -> ApiResult<Json<Vec<MenuItem>>> {

@@ -240,6 +240,49 @@ async fn a_plugins_menu_entries_join_the_navigation_and_leave_with_it(cx: &mut T
 }
 
 #[gpui_kit::test]
+async fn a_plugin_is_made_public_and_private_after_a_confirmation(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    import_notes(&mut ui);
+    ui.wait_for_text("Can view: Signed-in people");
+
+    ui.click("Make public…");
+    ui.click_role(Role::Button, "Cancel");
+    ui.wait_until_gone("Cancel");
+    assert!(ui.shows_text("Can view: Signed-in people"), "cancelling must not change who can view it");
+
+    ui.click("Make public…");
+    ui.click_role(Role::Button, "Make public");
+    ui.wait_for_text("Can view: Anyone");
+    ui.click("Make private…");
+    ui.click_role(Role::Button, "Make private");
+    ui.wait_for_text("Can view: Signed-in people");
+}
+
+#[gpui_kit::test]
+async fn a_built_in_plugin_cannot_be_made_public(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    ui.go("Plugins");
+    ui.click("Open");
+    ui.wait_for_label("Export");
+    assert!(ui.disabled("Make public…"));
+}
+
+#[gpui_kit::test]
+async fn the_import_says_when_a_plugin_is_public_from_the_start(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    ui.go("Plugins");
+    ui.click("Import plugin…");
+    ui.fill(
+        "Plugin package JSON",
+        r#"{"plugin":{"id":"acme.open","name":"Open","version":"1.0.0"},"visibility":"public"}"#,
+    );
+    ui.click("Import");
+    ui.wait_for_text("It is public: anyone can view its pages without signing in.");
+    confirm_install(&mut ui);
+    ui.wait_for_text("Can view: Anyone");
+}
+
+#[gpui_kit::test]
 async fn the_novels_plugin_lists_only_novels_in_the_navigation(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx).await;
     ui.go("Plugins");

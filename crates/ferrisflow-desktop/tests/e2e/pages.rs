@@ -172,3 +172,24 @@ async fn a_list_with_search_takes_text_in_its_search_box(cx: &mut TestAppContext
     ui.type_text("grace");
     assert_eq!(ui.value_of("Search list").as_deref(), Some("grace"));
 }
+
+#[gpui_kit::test]
+async fn a_page_made_public_stays_public_when_it_is_opened_again(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    create_page(&mut ui, "Team home", "Welcome");
+    for (before, after) in [(false, true), (true, false)] {
+        ui.click("Edit Team home");
+        ui.wait_for_label("Add…");
+        ui.click("JSON");
+        ui.wait_for_label("Page document");
+        let stored = ui.value_of("Page document").unwrap_or_default();
+        assert_eq!(stored.contains("\"visibility\": \"public\""), before, "{stored}");
+        ui.click("Build");
+        ui.click("Public");
+        ui.click("JSON");
+        let edited = ui.value_of("Page document").unwrap_or_default();
+        assert_eq!(edited.contains("\"visibility\": \"public\""), after, "{edited}");
+        ui.click("Save");
+        ui.wait_for_label("Edit Team home");
+    }
+}

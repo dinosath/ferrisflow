@@ -65,6 +65,43 @@ impl RestApi {
     }
 }
 
+/// Who may read the workflow without signing in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// The workflow says so itself.
+    Own { public: bool },
+    /// It follows the plugin it belongs to, named by its id.
+    Plugin(String),
+}
+
+/// Workflows the app creates for its content types carry this id. That plugin cannot be made
+/// public, so those workflows choose for themselves.
+const CONTENT_TYPES_PLUGIN: &str = "ferrisflow.content-types";
+
+impl Access {
+    pub fn read(definition_json: &str) -> Self {
+        let definition = parse(definition_json);
+        let metadata = &definition["document"]["metadata"];
+        match metadata["ferrisflow"]["plugin"].as_str() {
+            Some(plugin) if plugin != CONTENT_TYPES_PLUGIN => Self::Plugin(plugin.to_owned()),
+            _ => Self::Own { public: metadata["visibility"] == "public" },
+        }
+    }
+
+    /// Writes the choice into the definition. A workflow that follows its plugin stays as it is.
+    pub fn apply(&self, definition_json: &str) -> String {
+        let Self::Own { public } = self else { return definition_json.to_owned() };
+        let mut definition = parse_or_empty(definition_json);
+        let metadata = metadata_mut(&mut definition);
+        if *public {
+            metadata["visibility"] = json!("public");
+        } else if let Some(metadata) = metadata.as_object_mut() {
+            metadata.remove("visibility");
+        }
+        pretty(&definition, definition_json)
+    }
+}
+
 /// How the workflow appears where it can be launched from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Display {
@@ -295,6 +332,22 @@ mod tests {
             required: true,
         };
         RunForm { title: None, description: None, fields: vec![field] }
+    }
+
+    #[test]
+    fn a_workflow_is_private_until_it_says_public_and_a_plugins_follows_its_plugin() {
+        let plain = r#"{"document":{"name":"x"},"do":[]}"#;
+        assert_eq!(Access::read(plain), Access::Own { public: false });
+        let public = Access::Own { public: true }.apply(plain);
+        assert_eq!(Access::read(&public), Access::Own { public: true });
+        let private: Value = serde_json::from_str(&Access::Own { public: false }.apply(&public)).unwrap();
+        assert!(private["document"]["metadata"].get("visibility").is_none());
+
+        let owned = r#"{"document":{"metadata":{"ferrisflow":{"plugin":"acme"}}}}"#;
+        assert_eq!(Access::read(owned), Access::Plugin("acme".into()));
+        assert_eq!(Access::read(owned).apply(owned), owned);
+        let built_in = owned.replace("acme", CONTENT_TYPES_PLUGIN);
+        assert_eq!(Access::read(&built_in), Access::Own { public: false });
     }
 
     #[test]

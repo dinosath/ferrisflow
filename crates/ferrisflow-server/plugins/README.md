@@ -23,6 +23,13 @@ schema. Its post-install handler generates CRUD workflows from JSON templates.
 crawler workflows. `example.novels.json` is a smaller package for experimentation.
 Neither consumer supplies CRUD implementations.
 
+`"visibility": "public"` in a manifest lets people view the plugin's pages, views
+and the data its `GET` workflows answer without signing in. Without it a plugin is
+private. A page, a view or a workflow (in `document.metadata`) may set its own
+`visibility`, `public` or `private`. Visitors never see the actions a view declares
+in `createAction`, `actions`, `rowAction` and `rowActions`. An administrator can
+override the manifest on the plugin's screen.
+
 Workflows reach Ferrisflow's own database with the `core.database` node of
 `ows-core-nodes`. It needs no connection settings, works on SQLite and PostgreSQL,
 and inside an install hook it belongs to the install transaction. `operation` is
@@ -47,6 +54,10 @@ routes at `/api/collections/<content-type-uid>` and the generated workflow names
 Browsing a table shows at most 1,000 records.
 
 ## Novels plugin
+
+Novels and chapters are public by default: anyone who can reach the server can read
+them, including the downloaded chapter text. Importing, refreshing, editing and
+deleting need a sign-in. Choose **Make private…** on the plugin's screen to close it.
 
 `local.novels.json` version 0.2.0 requires the enabled content-types provider at
 version 1.1.x or later within major version 1. Starting the updated server

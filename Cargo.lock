@@ -3625,11 +3625,16 @@ dependencies = [
 name = "ferrisflow-desktop"
 version = "0.3.0"
 dependencies = [
+ "axum",
+ "ferrisflow-client",
+ "ferrisflow-core",
  "ferrisflow-local",
+ "ferrisflow-server",
  "ferrisflow-ui",
  "gpui-kit",
  "serde_json",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]

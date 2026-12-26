@@ -4,7 +4,8 @@
 //! definition text through the helpers in `ferrisflow_client::meta`.
 
 use crate::parts::{self, ChoiceState};
-use ferrisflow_client::meta::{Display, InputView, RestApi};
+use ferrisflow_client::meta::{Access, Display, InputView, RestApi};
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     Styled as _, Window, div,
@@ -44,6 +45,7 @@ pub struct SettingsDialog {
     rest_enabled: bool,
     method: ChoiceState,
     path: Entity<InputState>,
+    access: Access,
 }
 
 fn text(window: &mut Window, cx: &mut Context<SettingsDialog>, value: &str) -> Entity<InputState> {
@@ -84,6 +86,7 @@ impl SettingsDialog {
             rest_enabled: rest.enabled,
             method: parts::choice_state(METHODS, &rest.method, window, cx),
             path: text(window, cx, &rest.path),
+            access: Access::read(definition_json),
         }
     }
 
@@ -121,13 +124,30 @@ impl SettingsDialog {
         };
         let with_display = display.apply(&with_view);
         let rest = RestApi { enabled: self.rest_enabled, method: Self::selected(&self.method, cx), path };
-        Ok((rest.apply(&with_display), version))
+        Ok((self.access.apply(&rest.apply(&with_display)), version))
     }
 }
 
 impl Render for SettingsDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
+        let access = match &self.access {
+            Access::Own { public } => v_flex()
+                .gap_1()
+                .child(Switch::new("workflow-public").label("Public").checked(*public).on_change(cx.listener(
+                    |this, checked, _, cx| {
+                        this.access = Access::Own { public: *checked };
+                        cx.notify();
+                    },
+                )))
+                .child(div().text_sm().text_color(muted).child(
+                    "Anyone can read this workflow, and what its GET route answers, without signing in. Changing it still needs a sign-in.",
+                )),
+            Access::Plugin(plugin) => {
+                let note = format!("This workflow follows its plugin, {plugin}. Change who can view it on the plugin’s screen.");
+                v_flex().child(div().text_sm().text_color(muted).child(note.clone()).test_text(note))
+            }
+        };
         let heading = |title: &'static str| div().pt_2().text_sm().text_color(muted).child(title);
         v_flex()
             .id("workflow-settings")
@@ -135,6 +155,8 @@ impl Render for SettingsDialog {
             .max_h(gpui_kit::px(440.))
             .overflow_y_scrollbar()
             .child(Form::vertical().child(Field::new().label("Version").child(Input::new(&self.version))))
+            .child(heading("Access"))
+            .child(access)
             .child(heading("Display"))
             .child(
                 Form::vertical()

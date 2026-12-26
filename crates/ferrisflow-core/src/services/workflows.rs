@@ -41,6 +41,23 @@ pub struct ExecuteRequest {
     pub workflow_name: Option<String>,
 }
 
+/// Whether a run joins the history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RunMode {
+    Recorded,
+    /// For visitors reading public content: anyone could fill the history with those.
+    Unrecorded,
+}
+
+/// What running a definition produced.
+struct Finished {
+    runtime_execution_id: Option<String>,
+    success: bool,
+    output: Option<Value>,
+    error: Option<String>,
+    task_order: Vec<String>,
+}
+
 /// One step of a finished execution.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ExecutionStepResponse {
@@ -313,6 +330,22 @@ impl<'a> Workflows<'a> {
         .await
     }
 
+    /// Runs a definition, recording it in the history or not. Both answer with `success`, `output`
+    /// and `error`; a recorded run says more.
+    pub(super) async fn run_as(&self, request: ExecuteRequest, mode: RunMode) -> CoreResult<Value> {
+        match mode {
+            RunMode::Recorded => self.run(request).await,
+            RunMode::Unrecorded => {
+                let input = request.input.unwrap_or_else(|| json!({}));
+                let run = self.execute(&request.definition_json, &input).await;
+                if let Some(error) = &run.error {
+                    tracing::warn!(workflow_id = ?request.workflow_id, %error, "a public workflow run failed");
+                }
+                Ok(json!({ "success": run.success, "output": run.output, "error": run.error }))
+            }
+        }
+    }
+
     /// Execute a workflow definition and record the execution.
     pub async fn run(&self, request: ExecuteRequest) -> CoreResult<Value> {
         let db = &self.core.db;
@@ -354,12 +387,64 @@ impl<'a> Workflows<'a> {
         }
         let clock = std::time::Instant::now();
 
+        let Finished { runtime_execution_id, success, output, error, task_order } =
+            self.execute(&request.definition_json, &input).await;
+        let finished_at = chrono::Utc::now().naive_utc();
+        let duration_ms = i64::try_from(clock.elapsed().as_millis()).unwrap_or(i64::MAX);
+        let output_json = output.as_ref().and_then(|value| serde_json::to_string(value).ok());
+        let stored = self.core.secrets();
+        let logs = task_order
+            .iter()
+            .enumerate()
+            .map(|(index, name)| ExecutionStepResponse {
+                name: name.clone(),
+                status: if success || index + 1 < task_order.len() { "succeeded" } else { "failed" }
+                    .to_string(),
+                duration_ms: None,
+                input_json: (index == 0).then(|| input_json.clone()),
+                output_json: (index + 1 == task_order.len()).then(|| output_json.clone()).flatten(),
+            })
+            .collect::<Vec<_>>();
+
+        let status = if success { "succeeded" } else { "failed" };
+        let mut active = execution.clone().into_active_model();
+        active.status = Set(status.to_string());
+        active.finished_at = Set(Some(finished_at));
+        active.duration_ms = Set(Some(duration_ms));
+        active.output_json = Set(output_json.map(|text| stored.seal_run_text(RUN_OUTPUT, execution.id, text)));
+        active.error = Set(error.clone().map(|text| stored.seal_run_text(RUN_ERROR, execution.id, text)));
+        active.logs_json = Set(stored.seal_run_text(
+            RUN_LOGS,
+            execution.id,
+            serde_json::to_string(&logs).unwrap_or_else(|_| "[]".to_string()),
+        ));
+        active.update(db).await?;
+
+        Ok(json!({
+            "success": success,
+            "id": execution.id,
+            "execution_id": runtime_execution_id.unwrap_or_else(|| execution.id.to_string()),
+            "workflow_id": request.workflow_id,
+            "workflow_name": workflow_name,
+            "status": status,
+            "started_at": started_at,
+            "duration_ms": duration_ms,
+            "input": input,
+            "output": output,
+            "error": error,
+            "logs": logs,
+        }))
+    }
+
+    /// Runs a definition without touching the history. Secrets are already taken out of the result.
+    async fn execute(&self, definition_json: &str, input: &Value) -> Finished {
+        let db = &self.core.db;
         // The runtime's database node holds only a weak reference, so this handle must outlive the run.
         let database = Arc::new(db.clone());
         let result = async {
             let (runtime, secrets, root) = primitives::runtime_with_secrets(
                 database.clone(),
-                serde_json::from_str(&normalize_ows_json(&request.definition_json)?)
+                serde_json::from_str(&normalize_ows_json(definition_json)?)
                     .map_err(|error| error.to_string())?,
                 async |declared| {
                     self.core.secrets().resolve_for(&declared).await.map_err(|error| error.to_string())
@@ -409,51 +494,7 @@ impl<'a> Workflows<'a> {
         if let Some(text) = error.as_deref().and_then(|text| redact_text(text, &secret_values)) {
             error = Some(text);
         }
-        let finished_at = chrono::Utc::now().naive_utc();
-        let duration_ms = i64::try_from(clock.elapsed().as_millis()).unwrap_or(i64::MAX);
-        let output_json = output.as_ref().and_then(|value| serde_json::to_string(value).ok());
-        let stored = self.core.secrets();
-        let logs = task_order
-            .iter()
-            .enumerate()
-            .map(|(index, name)| ExecutionStepResponse {
-                name: name.clone(),
-                status: if success || index + 1 < task_order.len() { "succeeded" } else { "failed" }
-                    .to_string(),
-                duration_ms: None,
-                input_json: (index == 0).then(|| input_json.clone()),
-                output_json: (index + 1 == task_order.len()).then(|| output_json.clone()).flatten(),
-            })
-            .collect::<Vec<_>>();
-
-        let status = if success { "succeeded" } else { "failed" };
-        let mut active = execution.clone().into_active_model();
-        active.status = Set(status.to_string());
-        active.finished_at = Set(Some(finished_at));
-        active.duration_ms = Set(Some(duration_ms));
-        active.output_json = Set(output_json.map(|text| stored.seal_run_text(RUN_OUTPUT, execution.id, text)));
-        active.error = Set(error.clone().map(|text| stored.seal_run_text(RUN_ERROR, execution.id, text)));
-        active.logs_json = Set(stored.seal_run_text(
-            RUN_LOGS,
-            execution.id,
-            serde_json::to_string(&logs).unwrap_or_else(|_| "[]".to_string()),
-        ));
-        active.update(db).await?;
-
-        Ok(json!({
-            "success": success,
-            "id": execution.id,
-            "execution_id": runtime_execution_id.unwrap_or_else(|| execution.id.to_string()),
-            "workflow_id": request.workflow_id,
-            "workflow_name": workflow_name,
-            "status": status,
-            "started_at": started_at,
-            "duration_ms": duration_ms,
-            "input": input,
-            "output": output,
-            "error": error,
-            "logs": logs,
-        }))
+        Finished { runtime_execution_id, success, output, error, task_order }
     }
 
     /// Tables of the connected database, with the backend name.

@@ -335,6 +335,7 @@ mod tests {
             files: serde_json::Value::Null,
             source_url: None,
             enabled: true,
+            visibility: "private".into(),
         };
         let mut broken = workflow(3, "x", "y");
         broken.definition_json = "not json".into();

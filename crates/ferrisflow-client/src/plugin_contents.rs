@@ -59,6 +59,8 @@ pub struct PackagePreview {
     pub views: usize,
     pub menu_items: usize,
     pub themes: usize,
+    /// Whether anyone can view its pages once it is installed.
+    pub public: bool,
 }
 
 impl PackagePreview {
@@ -104,6 +106,7 @@ pub fn package_preview(package: &Value) -> Option<PackagePreview> {
         views: list("views"),
         menu_items: list("menuItems") + list("menu_items"),
         themes: list("themes"),
+        public: [manifest, meta].iter().find_map(|part| part.get("visibility")?.as_str()) == Some("public"),
     })
 }
 
@@ -174,6 +177,15 @@ mod tests {
         assert_eq!((preview.workflows, preview.tables, preview.pages, preview.menu_items), (3, 1, 1, 1));
         assert_eq!(preview.themes, 2);
         assert_eq!(preview.summary().as_deref(), Some("3 workflows · 1 table · 1 page · 1 menu item · 2 themes"));
+    }
+
+    #[test]
+    fn a_package_previews_whether_anyone_can_view_it() {
+        let public = |package: Value| package_preview(&package).expect("a plugin").public;
+        assert!(public(json!({ "manifest": { "name": "Novels", "visibility": "public" } })));
+        assert!(public(json!({ "plugin": { "name": "Novels", "visibility": "public" } })));
+        assert!(!public(json!({ "name": "Notes" })));
+        assert!(!public(json!({ "visibility": "private", "plugin": { "name": "Notes", "visibility": "public" } })));
     }
 
     #[test]

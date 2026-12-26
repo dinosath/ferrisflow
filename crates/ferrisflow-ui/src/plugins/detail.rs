@@ -114,6 +114,63 @@ impl PluginDetail {
         .detach();
     }
 
+    /// Asks before changing who can view the plugin, because it takes effect for everyone at once.
+    fn confirm_access(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(plugin) = self.plugin.value() else { return };
+        if plugin.is_builtin() {
+            return;
+        }
+        let (name, public) = (plugin.name.clone(), !plugin.is_public());
+        let detail = cx.entity();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let detail = detail.clone();
+            let (title, description, action) = if public {
+                (
+                    format!("Make “{name}” public?"),
+                    "Anyone who can reach this server can view its pages and their data without signing in. Changing them still needs a sign-in.",
+                    "Make public",
+                )
+            } else {
+                (
+                    format!("Make “{name}” private?"),
+                    "Only people who are signed in can view its pages and their data.",
+                    "Make private",
+                )
+            };
+            alert.title(title).description(description).confirm().ok_text(action).show_cancel(true).on_ok(
+                move |_, window, cx| {
+                    detail.update(cx, |detail, cx| detail.set_public(public, window, cx));
+                    true
+                },
+            )
+        });
+    }
+
+    fn set_public(&mut self, public: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        cx.notify();
+        let (backend, uid) = (self.backend.clone(), self.uid.clone());
+        cx.spawn_in(window, async move |this, cx| {
+            let result = backend.set_plugin_public(&uid, public).await;
+            this.update_in(cx, |this, window, cx| {
+                this.busy = false;
+                match result {
+                    Ok(_) => this.load(window, cx),
+                    Err(error) => window.push_notification(
+                        (NotificationType::Error, format!("Couldn’t update. {}", error.message())),
+                        cx,
+                    ),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Copy the package (manifest and bundle files) to the clipboard, as the list's export does.
     fn export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(plugin) = self.plugin.value() else { return };
@@ -316,6 +373,7 @@ impl PluginDetail {
                             .child(row("Plugin ID", plugin.uid.clone()))
                             .child(row("Version", format!("v{}", plugin.version)))
                             .child(row("Status", status.to_owned()))
+                            .child(row("Can view", if plugin.is_public() { "Anyone" } else { "Signed-in people" }.to_owned()))
                             .child(row("Source", source)),
                     )
                     .child(provides),
@@ -373,6 +431,13 @@ impl Render for PluginDetail {
                                 .label("New version…")
                                 .disabled(busy || builtin)
                                 .on_click(cx.listener(|this, _, window, cx| this.ask_for_version(window, cx))),
+                        )
+                        .child(
+                            Button::new("plugin-access")
+                                .outline()
+                                .label(if plugin.is_public() { "Make private…" } else { "Make public…" })
+                                .disabled(busy || builtin)
+                                .on_click(cx.listener(|this, _, window, cx| this.confirm_access(window, cx))),
                         )
                         .child(
                             Button::new("toggle-plugin")

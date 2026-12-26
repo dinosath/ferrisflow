@@ -75,6 +75,8 @@ pub struct PageEditor {
     content_types: Vec<Value>,
     workflows: Vec<WorkflowChoice>,
     mode: Mode,
+    /// Whether the page is only shown, to someone who is not signed in. The mode stays on preview.
+    viewing: bool,
     /// Whether the canvas shows its grid outline while building. Kept for the editing session.
     show_grid: bool,
     /// `page`, `content`, or the id of the selected component.
@@ -121,19 +123,24 @@ impl Render for DragChip {
 }
 
 /// Fetches what the editor needs: the document, the content types and the workflows that views
-/// may use.
-async fn load_all(backend: &dyn Backend, record_id: Option<i32>) -> BackendResult<Loaded> {
+/// may use. A viewer only needs the document, and the content types if they are public.
+async fn load_all(backend: &dyn Backend, record_id: Option<i32>, viewing: bool) -> BackendResult<Loaded> {
     let doc = match record_id {
         Some(record_id) => pd::normalize(backend.content_view_document(record_id).await?),
         None => pd::blank_page(),
     };
-    let content_types = backend
-        .api_get("/api/content-type-registry")
-        .await?
+    let registry = match backend.api_get("/api/content-type-registry").await {
+        Err(_) if viewing => Value::Null,
+        registry => registry?,
+    };
+    let content_types = registry
         .get("output")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    if viewing {
+        return Ok(Loaded { doc, content_types, workflows: Vec::new() });
+    }
     let workflows = backend
         .list_workflows(&ListQuery { page: 1, page_size: 500, ..ListQuery::default() })
         .await?
@@ -167,6 +174,17 @@ pub(crate) fn is_json(text: &str) -> bool {
 
 impl PageEditor {
     pub fn new(backend: Rc<dyn Backend>, record_id: Option<i32>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::open(backend, record_id, false, window, cx)
+    }
+
+    /// A public page as visitors see it, without anything that edits it.
+    pub fn viewer(backend: Rc<dyn Backend>, record_id: i32, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::open(backend, Some(record_id), true, window, cx)
+    }
+
+    fn open(
+        backend: Rc<dyn Backend>, record_id: Option<i32>, viewing: bool, window: &mut Window, cx: &mut Context<Self>,
+    ) -> Self {
         let json = cx.new(|cx| TextareaState::new(window, cx).rows(24));
         let subscriptions = vec![cx.subscribe_in(&json, window, |this, json, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::Change) {
@@ -181,7 +199,8 @@ impl PageEditor {
             doc: pd::blank_page(),
             content_types: Vec::new(),
             workflows: Vec::new(),
-            mode: Mode::Build,
+            mode: if viewing { Mode::Preview } else { Mode::Build },
+            viewing,
             show_grid: false,
             selected: PAGE.to_owned(),
             saving: false,
@@ -204,9 +223,9 @@ impl PageEditor {
     fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let revision = self.status.begin();
         let backend = self.backend.clone();
-        let record_id = self.record_id;
+        let (record_id, viewing) = (self.record_id, self.viewing);
         cx.spawn_in(window, async move |this, cx| {
-            let result = load_all(backend.as_ref(), record_id).await;
+            let result = load_all(backend.as_ref(), record_id, viewing).await;
             this.update_in(cx, |this, window, cx| {
                 match result {
                     Ok(loaded) => {
@@ -722,7 +741,11 @@ impl PageEditor {
 
 impl Render for PageEditor {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = if self.record_id.is_some() { "Edit page" } else { "New page" };
+        let title = match self.doc.get("name").and_then(Value::as_str) {
+            Some(name) if self.viewing => SharedString::from(name.to_owned()),
+            _ if self.record_id.is_some() => "Edit page".into(),
+            _ => "New page".into(),
+        };
         let body: AnyElement = if self.status.is_first_load() {
             v_flex()
                 .gap_2()
@@ -742,7 +765,7 @@ impl Render for PageEditor {
                 Mode::Preview | Mode::Build => self.workspace(cx).into_any_element(),
             }
         };
-        let actions = self.header_actions(cx);
+        let actions = if self.viewing { div().into_any_element() } else { self.header_actions(cx).into_any_element() };
         v_flex()
             .size_full()
             .child(parts::page_header(title, actions, cx))

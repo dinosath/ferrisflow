@@ -32,7 +32,7 @@ pub use local::LocalBackend;
 pub use types::{
     AiProvider, AiProviderDraft, AuthOptions, ChatReply, Credential, CredentialDraft, CredentialField,
     CredentialFieldType, CredentialKind, EncryptionStatus, KeyRotation, Variable, VariableDraft, ChatTurn, ContentView, Labels, DatabaseTables, Execution,
-    ExecutionStep, ListQuery, MenuItem, NextRuns, Page, Plugin, Principal, RunOutcome, TableRecords, User, UserDraft, Validation, Workflow, WorkflowDraft,
+    ExecutionStep, ListQuery, MenuItem, NextRuns, Page, Plugin, Principal, PublicContent, PublicWorkflow, RunOutcome, TableRecords, User, UserDraft, Validation, Workflow, WorkflowDraft,
 };
 
 use async_trait::async_trait;
@@ -63,6 +63,8 @@ pub trait Backend {
     async fn auth_options(&self) -> BackendResult<AuthOptions>;
     async fn sign_in(&self, username: &str, password: &str) -> BackendResult<Principal>;
     async fn sign_out(&self) -> BackendResult<()>;
+    /// What someone can open without signing in. Empty when nothing is public.
+    async fn public_content(&self) -> BackendResult<PublicContent>;
 
     async fn list_workflows(&self, query: &ListQuery) -> BackendResult<Page<Workflow>>;
     async fn workflow(&self, id: i32) -> BackendResult<Workflow>;
@@ -98,6 +100,8 @@ pub trait Backend {
     async fn plugins(&self) -> BackendResult<Vec<Plugin>>;
     async fn plugin(&self, uid: &str) -> BackendResult<Plugin>;
     async fn set_plugin_enabled(&self, uid: &str, enabled: bool) -> BackendResult<Plugin>;
+    /// Lets anyone view what the plugin shows, or only people who are signed in.
+    async fn set_plugin_public(&self, uid: &str, public: bool) -> BackendResult<Plugin>;
     async fn delete_plugin(&self, uid: &str) -> BackendResult<()>;
     /// Installs a plugin from a package bundle (`manifest` plus optional `files`).
     async fn install_plugin(&self, package: &Value) -> BackendResult<Plugin>;

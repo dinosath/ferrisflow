@@ -3,12 +3,13 @@
 
 use super::{
     list_settings::ListSettings,
-    view::{LoadedView, open_run},
+    view::{LoadedView, back_to_plugins, open_run},
     view_model::{ListView, StatusFilter, list_rows, page_of, workflow_cell},
 };
 use crate::{
-    nav::{Navigate, Route},
+    nav::Navigate,
     parts::{self, Choice, ChoiceState},
+    visitor,
 };
 use ferrisflow_client::{Backend, Workflow};
 use gpui_kit::assets::IconName;
@@ -18,7 +19,7 @@ use gpui_kit::{
     Styled as _, Subscription, Window, div,
     component::{
         ActiveTheme as _, Sizable as _, WindowExt as _,
-        button::{Button, ButtonVariants as _},
+        button::Button,
         checkbox::Checkbox,
         dialog::DialogButtonProps,
         empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle},
@@ -189,6 +190,7 @@ impl WorkflowListView {
 impl Render for WorkflowListView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
+        let visiting = visitor::is_visiting(cx);
         let rows = self.rows(cx);
         let (current, count, range) = page_of(rows.len(), self.config.page_size, self.page);
         let title = self.loaded.view["name"].as_str().unwrap_or("Plugin workflows").to_owned();
@@ -200,7 +202,11 @@ impl Render for WorkflowListView {
                 .header(
                     EmptyHeader::new()
                         .title(EmptyTitle::new().child("No workflows to run"))
-                        .description(EmptyDescription::new().child("This view doesn’t list any workflows.")),
+                        .description(EmptyDescription::new().child(if visiting {
+                            "Sign in to see and run the workflows of this view."
+                        } else {
+                            "This view doesn’t list any workflows."
+                        })),
                 )
                 .into_any_element()
         } else if rows.is_empty() {
@@ -222,21 +228,17 @@ impl Render for WorkflowListView {
                 title,
                 h_flex()
                     .gap_2()
-                    .child(
-                        Button::new("back-to-plugins")
-                            .ghost()
-                            .icon(IconName::ArrowLeft)
-                            .label("Plugins")
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(Navigate(Route::Plugins)))),
-                    )
-                    .child(
-                        Button::new("configure-view")
-                            .outline()
-                            .icon(IconName::Settings)
-                            .label("Configure view…")
-                            .loading(self.saving)
-                            .on_click(cx.listener(|this, _, window, cx| this.configure(window, cx))),
-                    ),
+                    .children(back_to_plugins(cx))
+                    .when(!visiting, |actions| {
+                        actions.child(
+                            Button::new("configure-view")
+                                .outline()
+                                .icon(IconName::Settings)
+                                .label("Configure view…")
+                                .loading(self.saving)
+                                .on_click(cx.listener(|this, _, window, cx| this.configure(window, cx))),
+                        )
+                    }),
                 cx,
             ))
             .child(

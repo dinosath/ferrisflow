@@ -124,6 +124,24 @@ impl PageEditor {
             .into_any_element()
     }
 
+    /// Makes the page public or private. The document says `public` or nothing.
+    fn public_switch(&self, cx: &Context<Self>) -> AnyElement {
+        let public = self.doc.get("visibility").and_then(Value::as_str) == Some("public");
+        h_flex()
+            .w_full()
+            .justify_between()
+            .items_center()
+            .child(div().text_sm().child("Public"))
+            .child(Switch::new("page-public").checked(public).accessibility_label("Public").on_change(cx.listener(
+                |this, value: &bool, window, cx| {
+                    let choice = json!(if *value { "public" } else { "private" });
+                    let next = set_sparse_setting(this.doc.clone(), "/visibility", choice, json!("private"));
+                    this.apply(next, window, cx);
+                },
+            )))
+            .into_any_element()
+    }
+
     fn page_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let source = self.doc.get("source").and_then(Value::as_str).unwrap_or_default().to_owned();
         let is_page = source == pd::PAGE_TYPE;
@@ -215,8 +233,21 @@ impl PageEditor {
             self.switch("page-default", "Default page", "/isDefault", false, false, cx),
         ];
 
+        let access = vec![
+            self.public_switch(cx),
+            hint(
+                if show_content {
+                    "Anyone can open this page without signing in. Its entries show when a workflow loads them. Changing it still needs a sign-in."
+                } else {
+                    "Anyone can open this page without signing in. Changing it still needs a sign-in."
+                },
+                cx,
+            ),
+        ];
+
         v_flw_stack(vec![
             self.control("title", "Title", cx).unwrap_or_else(|| div().into_any_element()),
+            group("Access", access, cx),
             group("Data", data, cx),
             group("Workflow", workflow, cx),
             group("Appearance", appearance, cx),
