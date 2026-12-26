@@ -146,7 +146,8 @@ async fn a_visitor_reads_a_novel_and_gets_the_editing_actions_after_signing_in(c
     ui.click("Sign in");
     ui.wait_for_label("Username");
     sign_in(&mut ui, "not the password");
-    ui.settle();
+    // The form takes no second attempt until the first one is answered.
+    ui.wait_for_text("Wrong username or password.");
     assert!(!ui.has("Home"), "a wrong password must not open the workspace");
     ui.press("secondary-a");
     ui.click("Password");

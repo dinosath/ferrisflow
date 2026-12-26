@@ -1,6 +1,7 @@
 //! Sign-in for remote backends. Local apps never show it.
 
 use ferrisflow_client::{AuthOptions, Backend, Principal};
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::{
@@ -130,7 +131,7 @@ impl Render for SignIn {
                 .shadow_lg()
                 .child(div().text_xl().font_weight(gpui_kit::FontWeight::SEMIBOLD).child("Sign in to Ferrisflow"))
                 .when_some(self.error.clone(), |column, message| {
-                    column.child(Alert::error("sign-in-error", message))
+                    column.child(div().child(Alert::error("sign-in-error", message.clone())).test_text(message))
                 })
                 .when(self.options.internal_auth_enabled, |column| column.child(form))
                 .when(self.options.oidc_enabled, |column| {
