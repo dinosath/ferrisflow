@@ -138,6 +138,8 @@ struct IntrospectionResponse {
     username: Option<String>,
     scope: Option<String>,
     #[serde(default)]
+    jti: Option<String>,
+    #[serde(default)]
     realm_access: Option<Roles>,
     #[serde(default)]
     resource_access: Option<HashMap<String, Roles>>,
@@ -149,7 +151,44 @@ struct Roles {
     roles: Vec<String>,
 }
 
+/// The claims of a JWT access token that introspection replies sometimes leave out.
+#[derive(Deserialize)]
+struct RoleClaims {
+    sub: Option<String>,
+    #[serde(default)]
+    jti: Option<String>,
+    #[serde(default)]
+    realm_access: Option<Roles>,
+    #[serde(default)]
+    resource_access: Option<HashMap<String, Roles>>,
+}
+
 impl IntrospectionResponse {
+    /// Fill in roles that the provider puts in the access token but not in this reply, as
+    /// FerrisKey 0.12 does.
+    ///
+    /// The token's own claims are believed only because the provider has just called this very
+    /// token active, which it may do only for a token it issued and finds unaltered.
+    fn with_roles_from(mut self, token: &str) -> Self {
+        if !self.active || self.realm_access.is_some() || self.resource_access.is_some() {
+            return self;
+        }
+        let claims = token
+            .split('.')
+            .nth(1)
+            .and_then(|payload| URL_SAFE_NO_PAD.decode(payload).ok())
+            .and_then(|payload| serde_json::from_slice::<RoleClaims>(&payload).ok());
+        if let Some(claims) = claims
+            && claims.sub.is_some()
+            && claims.sub == self.sub
+            && claims.jti == self.jti
+        {
+            self.realm_access = claims.realm_access;
+            self.resource_access = claims.resource_access;
+        }
+        self
+    }
+
     /// What the token allows. A provider that hands any scope to whoever asks for it only says
     /// what a client wanted, so with `require_roles` a scope counts only when the user also
     /// holds the role of that name, in the realm or on the client `client_id`.
@@ -673,6 +712,7 @@ pub(crate) fn oidc_router() -> Result<Option<OidcRouter>, String> {
                 response.json::<IntrospectionResponse>().await.map_err(|error| {
                     webgates::gate::oauth2::errors::OAuth2Error::token_exchange(error.to_string())
                 })?;
+            let introspection = introspection.with_roles_from(access_token);
             let scopes = introspection.granted_scopes(require_roles, &roles_client_id);
             let subject = introspection.sub.filter(|_| introspection.active).ok_or_else(|| {
                 webgates::gate::oauth2::errors::OAuth2Error::token_exchange(
@@ -753,8 +793,8 @@ pub fn is_secrets_path(path: &str) -> bool {
         .any(|base| path == *base || path.strip_prefix(base).is_some_and(|rest| rest.starts_with('/')))
 }
 
-/// The rows of the tables that hold password hashes. Reading them needs the same access as
-/// managing accounts, whichever way the table name is spelled.
+/// The rows of the tables that hold password hashes and stored secrets. Reading them needs
+/// administrator access, whichever way the table name is spelled.
 pub fn is_account_table_path(path: &str) -> bool {
     let Some(table) = path
         .strip_prefix("/api/database/tables/")
@@ -762,9 +802,7 @@ pub fn is_account_table_path(path: &str) -> bool {
     else {
         return false;
     };
-    let table = percent_decoded(table);
-    let table = table.strip_prefix(b"public.").unwrap_or(&table);
-    [b"users".as_slice(), b"app_settings"].iter().any(|name| table.eq_ignore_ascii_case(name))
+    ferrisflow_core::protected::is_protected_table(&String::from_utf8_lossy(&percent_decoded(table)))
 }
 
 fn percent_decoded(text: &str) -> Vec<u8> {
@@ -979,6 +1017,7 @@ pub async fn authorize_request(
             return oauth_unavailable();
         }
     };
+    let introspection = introspection.with_roles_from(token);
     let scopes = introspection
         .granted_scopes(config.require_roles, config.client_id.as_deref().unwrap_or_default());
     let Some(subject) = introspection.sub.filter(|_| introspection.active) else {
@@ -1726,7 +1765,7 @@ mod account_table_tests {
 
     #[test]
     fn account_tables_are_recognised_however_they_are_spelled() {
-        for table in ["users", "app_settings", "public.users", "%75sers", "app%5Fsettings", "USERS"] {
+        for table in ["users", "app_settings", "public.users", "%75sers", "app%5Fsettings", "USERS", "credentials"] {
             assert!(is_account_table_path(&format!("/api/database/tables/{table}/records")), "{table}");
         }
         for path in ["/api/database/tables", "/api/database/tables/workflow/records", "/api/content/users"] {
@@ -1751,6 +1790,27 @@ mod role_tests {
         let granted = token(json!({})).granted_scopes(false, "ferrisflow");
         assert_eq!(granted, ["openid", "ferrisflow:read", "ferrisflow:admin"]);
         assert!(token(json!({})).granted_scopes(true, "ferrisflow").is_empty());
+    }
+
+    #[test]
+    fn roles_left_out_of_the_reply_are_read_from_the_same_token() {
+        use base64::Engine as _;
+        let jwt = |claims: serde_json::Value| {
+            format!("h.{}.s", super::URL_SAFE_NO_PAD.encode(claims.to_string()))
+        };
+        let claims = json!({ "sub": "u1", "jti": "t1", "realm_access": { "roles": ["ferrisflow:read"] } });
+        let reply = || token(json!({ "sub": "u1", "jti": "t1" }));
+        assert_eq!(reply().with_roles_from(&jwt(claims.clone())).granted_scopes(true, "c"), ["ferrisflow:read"]);
+
+        // Another subject or token, a reply that has roles of its own, or an inactive one.
+        for other in [json!({ "sub": "u2", "jti": "t1" }), json!({ "sub": "u1", "jti": "t2" })] {
+            assert!(token(other).with_roles_from(&jwt(claims.clone())).granted_scopes(true, "c").is_empty());
+        }
+        let own = token(json!({ "sub": "u1", "jti": "t1", "realm_access": { "roles": [] } }));
+        assert!(own.with_roles_from(&jwt(claims.clone())).granted_scopes(true, "c").is_empty());
+        let inactive = token(json!({ "sub": "u1", "jti": "t1", "active": false }));
+        assert!(inactive.with_roles_from(&jwt(claims)).granted_scopes(true, "c").is_empty());
+        assert!(reply().with_roles_from("opaque-token").granted_scopes(true, "c").is_empty());
     }
 
     #[test]
