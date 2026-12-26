@@ -19,10 +19,19 @@
   "do": [
     {
       "seedResponses": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database.batch",
-          "operations": "${ .packages.httpResponses | map({operation:\"upsert\",table:\"test_http_responses\",primaryKey:\"url\",jsonFields:{response:\"response_json\"},input:.}) }"
+          "operation": "transaction",
+          "statements": [
+            {
+              "operation": "upsert",
+              "table": "test_http_responses",
+              "columnsToMatchOn": [
+                "url"
+              ],
+              "items": "${ .packages.httpResponses | map(. + {response_json: (.response|tojson)} | del(.response)) }"
+            }
+          ]
         },
         "output": {
           "as": "${ $input + {seed:$output} }"
@@ -61,11 +70,11 @@
     },
     {
       "read_novels": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database",
-          "operation": "list",
-          "table": "local_novels_novel"
+          "operation": "select",
+          "table": "local_novels_novel",
+          "returnAll": true
         },
         "output": {
           "as": "${ $input + {novels:$output} }"
@@ -74,11 +83,11 @@
     },
     {
       "read_chapters": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database",
-          "operation": "list",
-          "table": "local_novels_chapter"
+          "operation": "select",
+          "table": "local_novels_chapter",
+          "returnAll": true
         },
         "output": {
           "as": "${ $input + {chapters:$output} }"
@@ -134,60 +143,32 @@
     },
     {
       "setHttpResponse": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database",
           "operation": "upsert",
           "table": "test_http_responses",
-          "primaryKey": "url",
-          "jsonFields": {
-            "response": "response_json"
-          },
-          "input": {
+          "dataMode": "defineBelow",
+          "columnsToMatchOn": [
+            "url"
+          ],
+          "valuesToSend": {
             "url": "https://brightnovels.com/series/dune/chapters",
-            "response": {
-              "chapters": [
-                {
-                  "number": 4,
-                  "slug": "chapter-4",
-                  "name": "Chapter 4",
-                  "is_premium": false
-                },
-                {
-                  "number": 3,
-                  "slug": "chapter-3",
-                  "name": "Chapter 3",
-                  "is_premium": true
-                },
-                {
-                  "number": 2,
-                  "slug": "chapter-2",
-                  "name": "Chapter 2",
-                  "is_premium": false
-                },
-                {
-                  "number": 1,
-                  "slug": "chapter-1",
-                  "name": "Chapter 1",
-                  "is_premium": false
-                }
-              ]
-            },
+            "response_json": "{\"chapters\": [{\"number\": 4, \"slug\": \"chapter-4\", \"name\": \"Chapter 4\", \"is_premium\": false}, {\"number\": 3, \"slug\": \"chapter-3\", \"name\": \"Chapter 3\", \"is_premium\": true}, {\"number\": 2, \"slug\": \"chapter-2\", \"name\": \"Chapter 2\", \"is_premium\": false}, {\"number\": 1, \"slug\": \"chapter-1\", \"name\": \"Chapter 1\", \"is_premium\": false}]}",
             "fail": false
           }
         },
         "output": {
-          "as": "${ $input + {fixture:$output} }"
+          "as": "${ $input + {fixture:({success: true, key: .[0].url, record: $input})} }"
         }
       }
     },
     {
       "read_requests": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database",
-          "operation": "list",
-          "table": "test_http_requests"
+          "operation": "select",
+          "table": "test_http_requests",
+          "returnAll": true
         },
         "output": {
           "as": "${ $input + {requests:$output} }"
@@ -196,10 +177,23 @@
     },
     {
       "clearRequests": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database.batch",
-          "operations": "${ .requests | map({operation:\"delete\",table:\"test_http_requests\",key:.id}) }"
+          "operation": "transaction",
+          "statements": [
+            {
+              "operation": "deleteTable",
+              "deleteCommand": "delete",
+              "table": "test_http_requests",
+              "where": [
+                {
+                  "column": "id",
+                  "value": "${ .id }"
+                }
+              ],
+              "items": "${ .requests }"
+            }
+          ]
         },
         "output": {
           "as": "${ $input + {cleared:$output} }"
@@ -226,11 +220,11 @@
     },
     {
       "read_requests_2": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database",
-          "operation": "list",
-          "table": "test_http_requests"
+          "operation": "select",
+          "table": "test_http_requests",
+          "returnAll": true
         },
         "output": {
           "as": "${ $input + {requests:$output} }"
@@ -239,11 +233,11 @@
     },
     {
       "read_novels_2": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database",
-          "operation": "list",
-          "table": "local_novels_novel"
+          "operation": "select",
+          "table": "local_novels_novel",
+          "returnAll": true
         },
         "output": {
           "as": "${ $input + {novels:$output} }"
@@ -252,11 +246,11 @@
     },
     {
       "read_chapters_2": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database",
-          "operation": "list",
-          "table": "local_novels_chapter"
+          "operation": "select",
+          "table": "local_novels_chapter",
+          "returnAll": true
         },
         "output": {
           "as": "${ $input + {chapters:$output} }"
@@ -289,18 +283,19 @@
     },
     {
       "optOut": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database",
           "operation": "update",
           "table": "local_novels_novel",
-          "key": "${ .novels[0].id }",
-          "input": {
-            "auto_update": false
-          }
+          "dataMode": "defineBelow",
+          "columnsToMatchOn": [
+            "id"
+          ],
+          "requireRows": true,
+          "valuesToSend": "${ ((({\"auto_update\": false})) + {id: (.novels[0].id)}) }"
         },
         "output": {
-          "as": "${ $input + {optOut:$output} }"
+          "as": "${ $input + {optOut:({success: true, key: .[0].id, record: $input})} }"
         }
       }
     },
@@ -328,11 +323,11 @@
     },
     {
       "read_novels_3": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database",
-          "operation": "list",
-          "table": "local_novels_novel"
+          "operation": "select",
+          "table": "local_novels_novel",
+          "returnAll": true
         },
         "output": {
           "as": "${ $input + {novels:$output} }"

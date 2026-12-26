@@ -50,7 +50,7 @@
             "Content-Type": "application/json"
           },
           "body": {
-            "definition_json": "{\"document\": {\"dsl\": \"1.0.3\", \"namespace\": \"tests\", \"name\": \"independent\", \"version\": \"1.0.0\"}, \"do\": [{\"rows\": {\"call\": \"ferrisflow.primitive\", \"with\": {\"primitive\": \"database\", \"operation\": \"list\", \"table\": \"local_novels_novel\"}}}]}",
+            "definition_json": "{\"document\": {\"dsl\": \"1.0.3\", \"namespace\": \"tests\", \"name\": \"independent\", \"version\": \"1.0.0\"}, \"do\": [{\"rows\": {\"call\": \"core.database\", \"with\": {\"operation\": \"select\", \"table\": \"local_novels_novel\", \"returnAll\": true}}}]}",
             "input": {}
           }
         },

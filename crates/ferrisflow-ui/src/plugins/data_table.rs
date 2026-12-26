@@ -263,7 +263,6 @@ impl Render for DataTableView {
                     .overflow_y_scrollbar()
                     .gap_3()
                     .p_6()
-                    .child(div().text_color(cx.theme().muted_foreground).child(format!("Data from {}.", self.loaded.plugin_name)))
                     .child(body),
             )
     }

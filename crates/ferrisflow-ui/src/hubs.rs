@@ -53,6 +53,7 @@ enum SettingsBody {
     General(Entity<General>),
     Appearance(Entity<Appearance>),
     AiProviders(Entity<AiProviders>),
+    Connections(Entity<Credentials>),
     Credentials(Entity<Credentials>),
     Variables(Entity<Variables>),
     Account(Entity<Account>),
@@ -68,7 +69,8 @@ impl SettingsPage {
             SettingsTab::General => SettingsBody::General(cx.new(|_| General::new(principal))),
             SettingsTab::Appearance => SettingsBody::Appearance(cx.new(|cx| Appearance::new(backend, cx))),
             SettingsTab::AiProviders => SettingsBody::AiProviders(cx.new(|cx| AiProviders::new(backend, window, cx))),
-            SettingsTab::Credentials => SettingsBody::Credentials(cx.new(|cx| Credentials::new(backend, window, cx))),
+            SettingsTab::Connections => SettingsBody::Connections(cx.new(|cx| Credentials::new(backend, true, window, cx))),
+            SettingsTab::Credentials => SettingsBody::Credentials(cx.new(|cx| Credentials::new(backend, false, window, cx))),
             SettingsTab::Variables => SettingsBody::Variables(cx.new(|cx| Variables::new(backend, window, cx))),
             SettingsTab::Account => {
                 SettingsBody::Account(cx.new(|cx| Account::new(backend, principal, window, cx)))
@@ -84,6 +86,7 @@ impl Render for SettingsPage {
             (SettingsTab::General, "General", "settings-general"),
             (SettingsTab::Appearance, "Appearance", "settings-appearance"),
             (SettingsTab::AiProviders, "AI providers", "settings-ai"),
+            (SettingsTab::Connections, "Connections", "settings-connections"),
             (SettingsTab::Credentials, "Credentials", "settings-credentials"),
             (SettingsTab::Variables, "Variables", "settings-variables"),
             (SettingsTab::Account, "Account", "settings-account"),
@@ -92,7 +95,7 @@ impl Render for SettingsPage {
             SettingsBody::General(entity) => entity.clone().into_any_element(),
             SettingsBody::Appearance(entity) => entity.clone().into_any_element(),
             SettingsBody::AiProviders(entity) => entity.clone().into_any_element(),
-            SettingsBody::Credentials(entity) => entity.clone().into_any_element(),
+            SettingsBody::Connections(entity) | SettingsBody::Credentials(entity) => entity.clone().into_any_element(),
             SettingsBody::Variables(entity) => entity.clone().into_any_element(),
             SettingsBody::Account(entity) => entity.clone().into_any_element(),
         };

@@ -181,3 +181,50 @@ async fn the_screens_name_the_key_in_use_and_replacing_it_changes_it(cx: &mut Te
     ui.click("Variables");
     ui.wait_for_text(&after);
 }
+
+/// Adds a SQLite connection that is the default for `slots`.
+fn add_sqlite(ui: &mut Ui, name: &str, tags: &str, slots: &str) {
+    ui.click("Add connection…");
+    ui.fill("Name", name);
+    // PostgreSQL, MySQL, SQLite: two down from the first.
+    ui.click("Engine");
+    ui.press("down");
+    ui.press("down");
+    ui.press("enter");
+    ui.fill("Database or file", &format!("/tmp/{name}.sqlite"));
+    ui.scroll_sheet(2000.);
+    ui.fill("Tags", tags);
+    ui.fill("Default for", slots);
+    ui.click("Save");
+    ui.wait_until_gone("Default for");
+}
+
+#[gpui_kit::test]
+async fn connections_are_labelled_and_a_default_moves_to_the_latest_one(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    open_tab(&mut ui, "Connections");
+    ui.wait_for_text("No connections configured yet");
+    add_sqlite(&mut ui, "reports", "finance", "sqlite, database");
+    ui.wait_for_text("Default for: sqlite, database · Tags: finance");
+    add_sqlite(&mut ui, "scratch", "", "sqlite");
+    ui.wait_for_text("Default for: sqlite");
+    assert!(ui.shows_text("Default for: database · Tags: finance"), "{:?}", ui.labels());
+
+    // A connection is not listed with the other credentials.
+    ui.click("Credentials");
+    ui.wait_for_text("No credentials configured yet");
+}
+
+#[gpui_kit::test]
+async fn a_default_the_connection_cannot_fill_is_refused(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    open_tab(&mut ui, "Connections");
+    ui.click("Add connection…");
+    ui.fill("Name", "cache");
+    ui.fill("Host", "localhost");
+    ui.fill("Database or file", "app");
+    ui.scroll_sheet(2000.);
+    ui.fill("Default for", "redis");
+    ui.click("Save");
+    ui.wait_for_text("This can be the default for database, postgres, not for `redis`.");
+}

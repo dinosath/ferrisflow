@@ -376,6 +376,20 @@ pub struct CredentialKind {
     pub summary: String,
     pub primary: String,
     pub fields: Vec<CredentialField>,
+    /// A server a workflow connects to. These are listed under Connections.
+    #[serde(default)]
+    pub connection: bool,
+}
+
+/// What tells connections and variables apart, and what each is the default for.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Labels {
+    pub tags: Vec<String>,
+    pub mime_types: Vec<String>,
+    pub schemas: Vec<String>,
+    /// The slots this one is the default for, such as `sqlite` or `database`.
+    pub default_for: Vec<String>,
 }
 
 /// A stored credential. Secret fields are never returned, only whether each one is set.
@@ -396,6 +410,8 @@ pub struct Credential {
     /// The plugin id, namespace, or `namespace/name` the scope names.
     #[serde(default)]
     pub scope_target: Option<String>,
+    #[serde(default)]
+    pub labels: Labels,
 }
 
 fn workspace_scope() -> String {
@@ -412,6 +428,7 @@ pub struct CredentialDraft {
     /// `workspace` when empty.
     pub scope: Option<String>,
     pub scope_target: Option<String>,
+    pub labels: Labels,
 }
 
 /// A workspace variable. A secret variable's value is never returned.
@@ -424,6 +441,8 @@ pub struct Variable {
     pub secret: bool,
     #[serde(default)]
     pub description: Option<String>,
+    #[serde(default)]
+    pub labels: Labels,
 }
 
 /// What a person enters for a variable. An empty value keeps a secret as it is.
@@ -433,6 +452,7 @@ pub struct VariableDraft {
     pub value: Option<String>,
     pub secret: bool,
     pub description: Option<String>,
+    pub labels: Labels,
 }
 
 /// Which master key encrypts stored secrets, and whether the app may replace it.

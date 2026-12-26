@@ -2,7 +2,7 @@
 //! connections. Secret fields are stored encrypted and never come back to the screen.
 
 use crate::parts::{self, Choice, ChoiceState};
-use super::encryption::EncryptionBar;
+use super::{encryption::EncryptionBar, labels::LabelInputs};
 use ferrisflow_client::{
     Backend, Credential, CredentialField, CredentialFieldType, CredentialKind, ListQuery, Remote,
     secrets::{self, ScopeTargets},
@@ -12,7 +12,7 @@ use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
+    App, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
     SharedString, Styled as _, Subscription, Task, Window, div,
     component::{
         ActiveTheme as _, IndexPath, Sizable as _, WindowExt as _,
@@ -38,23 +38,54 @@ struct Loaded {
     targets: ScopeTargets,
 }
 
+/// The words of the two tabs this screen serves: connections, and every other credential.
+struct Words {
+    title: &'static str,
+    add: &'static str,
+    empty: &'static str,
+    about: &'static str,
+    new: &'static str,
+    edit: &'static str,
+}
+
+const CREDENTIALS: Words = Words {
+    title: "Credentials",
+    add: "Add credential…",
+    empty: "No credentials configured yet",
+    about: "Save what your workflows sign in with: API keys, tokens and passwords. They are stored encrypted.",
+    new: "New credential",
+    edit: "Edit credential",
+};
+
+const CONNECTIONS: Words = Words {
+    title: "Connections",
+    add: "Add connection…",
+    empty: "No connections configured yet",
+    about: "Save the databases, mail servers, Redis, Kafka and MongoDB your workflows connect to. Passwords are stored encrypted.",
+    new: "New connection",
+    edit: "Edit connection",
+};
+
 pub struct Credentials {
     backend: Rc<dyn Backend>,
+    /// Whether this is the Connections tab.
+    connections: bool,
     loaded: Remote<Loaded>,
     key: Entity<EncryptionBar>,
     _load: Option<Task<()>>,
 }
 
 impl Credentials {
-    pub fn new(backend: Rc<dyn Backend>, _: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(backend: Rc<dyn Backend>, connections: bool, _: &mut Window, cx: &mut Context<Self>) -> Self {
         let key = cx.new(|cx| EncryptionBar::new(backend.clone(), cx));
-        let mut this = Self { backend, loaded: Remote::default(), key, _load: None };
+        let mut this = Self { backend, connections, loaded: Remote::default(), key, _load: None };
         this.reload(cx);
         this
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
         let revision = self.loaded.begin();
+        let connections = self.connections;
         let backend = self.backend.clone();
         self._load = Some(cx.spawn(async move |this, cx| {
             let result = async {
@@ -65,9 +96,18 @@ impl Credentials {
                     .await
                     .map(|page| page.items)
                     .unwrap_or_default();
+                let mut kinds = backend.credential_kinds().await?;
+                let mut credentials = backend.credentials().await?;
+                // A credential of an unknown kind stays among the credentials, so it can be removed.
+                credentials.retain(|credential| {
+                    kinds.iter().any(|kind| kind.id == credential.kind && kind.connection) == connections
+                });
+                kinds.retain(|kind| kind.connection == connections);
+                // A new connection is most often a database, so the form starts there.
+                kinds.sort_by_key(|kind| kind.id != "database");
                 Ok(Loaded {
-                    kinds: backend.credential_kinds().await?,
-                    credentials: backend.credentials().await?,
+                    kinds,
+                    credentials,
                     targets: ScopeTargets::of(&plugins, &workflows),
                 })
             }
@@ -79,6 +119,10 @@ impl Credentials {
             .ok();
         }));
         cx.notify();
+    }
+
+    fn words(&self) -> &'static Words {
+        if self.connections { &CONNECTIONS } else { &CREDENTIALS }
     }
 
     fn edit(&mut self, credential: Option<Credential>, window: &mut Window, cx: &mut Context<Self>) {
@@ -96,8 +140,10 @@ impl Credentials {
             }
         })
         .detach();
-        let title = if credential.is_some() { "Edit credential" } else { "New credential" };
-        window.open_sheet(cx, move |sheet, _, _| sheet.title(title).child(form.clone()));
+        let title = if credential.is_some() { self.words().edit } else { self.words().new };
+        window.open_sheet(cx, move |sheet, _, cx| {
+            sheet.title(title).child(form.clone()).footer(CredentialForm::footer(&form, cx))
+        });
     }
 
     fn confirm_delete(&mut self, credential: &Credential, window: &mut Window, cx: &mut Context<Self>) {
@@ -187,7 +233,10 @@ impl Credentials {
                     .child(
                         TableCell::new()
                             .text_color(cx.theme().muted_foreground)
-                            .child(div().child(summary.clone()).test_text(summary)),
+                            .child(div().child(summary.clone()).test_text(summary))
+                            .when_some(secrets::labels_line(&credential.labels), |cell, line| {
+                                cell.child(div().text_xs().child(line.clone()).test_text(line))
+                            }),
                     )
                     .child(
                         TableCell::new().w_56().child(
@@ -240,21 +289,20 @@ impl Render for Credentials {
             parts::load_error("credentials-error", message.to_owned().into(), cx.listener(|this, _, _, cx| this.reload(cx)))
                 .into_any_element()
         } else if let Some(loaded) = self.loaded.value() {
+            let words = self.words();
             if loaded.credentials.is_empty() {
                 Empty::new()
                     .header(
                         EmptyHeader::new()
                             .title(EmptyTitle::new().child(
-                                div().child("No credentials configured yet").test_text("No credentials configured yet"),
+                                div().child(words.empty).test_text(words.empty),
                             ))
-                            .description(EmptyDescription::new().child(
-                                "Save the connections your workflows use: API keys, tokens, mail servers and databases. They are stored encrypted.",
-                            )),
+                            .description(EmptyDescription::new().child(words.about)),
                     )
                     .content(
                         EmptyContent::new().child(
                             Button::new("add-first-credential")
-                                .label("Add credential…")
+                                .label(words.add)
                                 .on_click(cx.listener(|this, _, window, cx| this.edit(None, window, cx))),
                         ),
                     )
@@ -266,7 +314,11 @@ impl Render for Credentials {
                         div()
                             .text_sm()
                             .text_color(cx.theme().muted_foreground)
-                            .child(format!("In a workflow: {}", secrets::how_to_use("name"))),
+                            .child(if self.connections {
+                                "In a workflow node: \"connection\": \"name\", \"default\", or {\"tag\": \"audit\"}. Left out, the node takes the default for its engine.".to_owned()
+                            } else {
+                                format!("In a workflow: {}", secrets::how_to_use("name"))
+                            }),
                     )
                     .child(self.render_table(loaded, cx))
                     .into_any_element()
@@ -277,10 +329,10 @@ impl Render for Credentials {
         v_flex()
             .size_full()
             .child(parts::page_header(
-                "Credentials",
+                self.words().title,
                 Button::new("add-credential")
                     .icon(IconName::Plus)
-                    .label("Add credential…")
+                    .label(self.words().add)
                     .disabled(!ready)
                     .on_click(cx.listener(|this, _, window, cx| this.edit(None, window, cx))),
                 cx,
@@ -312,6 +364,7 @@ struct CredentialForm {
     existing: Option<Credential>,
     name: Entity<InputState>,
     description: Entity<InputState>,
+    labels: LabelInputs,
     kind: Entity<SelectState<Vec<Choice>>>,
     targets: ScopeTargets,
     scope: ChoiceState,
@@ -368,6 +421,7 @@ impl CredentialForm {
         let kind = cx.new(|cx| {
             SelectState::new(choices, Some(IndexPath::default().row(selected)), window, cx)
         });
+        let labels = LabelInputs::new(existing.as_ref().map(|c| &c.labels), window, cx);
         // Choosing another kind swaps the fields. An existing credential keeps its kind.
         let switch = cx.subscribe_in(&kind, window, |this, _, event: &SelectEvent<Vec<Choice>>, window, cx| {
             if let SelectEvent::Confirm(Some(id)) = event
@@ -385,6 +439,7 @@ impl CredentialForm {
             existing,
             name,
             description,
+            labels,
             kind,
             targets,
             scope,
@@ -466,7 +521,7 @@ impl CredentialForm {
             };
             typed.insert(input.spec.name.clone(), value);
         }
-        let draft = secrets::credential_draft(
+        let mut draft = secrets::credential_draft(
             self.name.read(cx).value().as_ref(),
             &self.current,
             self.description.read(cx).value().as_ref(),
@@ -479,6 +534,7 @@ impl CredentialForm {
                 .map(|value| value.to_string())
                 .unwrap_or_default(),
         );
+        draft.labels = self.labels.read(cx);
         self.saving = true;
         self.error = None;
         cx.notify();
@@ -500,6 +556,38 @@ impl CredentialForm {
             .ok();
         })
         .detach();
+    }
+}
+
+impl CredentialForm {
+    /// The error and the buttons, which stay in view however long the form is.
+    fn footer(form: &Entity<Self>, cx: &App) -> impl IntoElement + use<> {
+        let this = form.read(cx);
+        let (saving, error) = (this.saving, this.error.clone());
+        let (save, cancel) = (form.clone(), form.clone());
+        v_flex()
+            .w_full()
+            .gap_2()
+            .when_some(error, |column, message| {
+                column.child(div().text_sm().text_color(cx.theme().danger).child(message.clone()).test_text(message))
+            })
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        Button::new("save-credential")
+                            .primary()
+                            .label("Save")
+                            .loading(saving)
+                            .disabled(saving)
+                            .on_click(move |_, window, cx| save.update(cx, |this, cx| this.save(window, cx))),
+                    )
+                    .child(
+                        Button::new("cancel-credential")
+                            .label("Cancel")
+                            .on_click(move |_, _, cx| cancel.update(cx, |_, cx| cx.emit(FormEvent::Cancelled))),
+                    ),
+            )
     }
 }
 
@@ -545,7 +633,7 @@ impl Render for CredentialForm {
                     let element = Input::new(state).aria_label(input.spec.label.clone());
                     if input.spec.secret { element.mask_toggle().into_any_element() } else { element.into_any_element() }
                 }
-                Control::Choice(state) => Select::new(state).into_any_element(),
+                Control::Choice(state) => Select::new(state).accessibility_label(input.spec.label.clone()).into_any_element(),
             };
             let field = Field::new().label(label).child(control);
             form = form.child(match &input.spec.help {
@@ -556,29 +644,14 @@ impl Render for CredentialForm {
         form = form.child(
             Field::new().label("Description").child(Input::new(&self.description).aria_label("Description")),
         );
+        let slots = match self.current.as_str() {
+            "database" => "`database`, the engine (`sqlite`, `postgres`, `mysql`), or one of its tags, MIME types or schemas.",
+            _ => "The kind (such as `redis`), or one of its tags, MIME types or schemas.",
+        };
+        let form = self.labels.add_to(form, slots);
         v_flex()
             .gap_4()
             .child(div().text_sm().text_color(cx.theme().muted_foreground).child(summary))
-            .when_some(self.error.clone(), |column, message| {
-                column.child(div().text_sm().text_color(cx.theme().danger).child(message.clone()).test_text(message))
-            })
             .child(form)
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        Button::new("save-credential")
-                            .primary()
-                            .label("Save")
-                            .loading(self.saving)
-                            .disabled(self.saving)
-                            .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
-                    )
-                    .child(
-                        Button::new("cancel-credential")
-                            .label("Cancel")
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(FormEvent::Cancelled))),
-                    ),
-            )
     }
 }

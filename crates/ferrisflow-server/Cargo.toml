@@ -33,9 +33,9 @@ chrono.workspace = true
 connectrpc = { version = "0.9.1", default-features = false, features = ["json", "axum"] }
 jsonwebtoken = "11"
 oauth2 = { version = "5", features = ["reqwest"] }
-ows = { git = "https://github.com/dinosath/ows-rs", rev = "3e62718bb250fe4b34f944f6337f385daf74bc5c" }
-ows-core = { git = "https://github.com/dinosath/ows-rs", rev = "3e62718bb250fe4b34f944f6337f385daf74bc5c" }
-ows-expressions = { git = "https://github.com/dinosath/ows-rs", rev = "3e62718bb250fe4b34f944f6337f385daf74bc5c" }
+ows = { git = "https://github.com/dinosath/ows-rs", rev = "b5d7ecacb6c1a824156e1b90737cfe4b6e927174" }
+ows-core = { git = "https://github.com/dinosath/ows-rs", rev = "b5d7ecacb6c1a824156e1b90737cfe4b6e927174" }
+ows-expressions = { git = "https://github.com/dinosath/ows-rs", rev = "b5d7ecacb6c1a824156e1b90737cfe4b6e927174" }
 rand = "0.9"
 reqwest = { version = "0.13", default-features = false, features = ["json", "form"] }
 sea-orm.workspace = true

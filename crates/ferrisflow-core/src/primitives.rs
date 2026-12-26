@@ -1,8 +1,10 @@
-//! Database and workflow primitives. Resource semantics belong to plugin workflows.
+//! Workflow primitives and the runtime workflows run on. Resource semantics belong to plugin
+//! workflows, which reach the database through the `core.database` node.
+use crate::app_database::HostDatabase;
 use crate::models::{plugin, workflow};
 use sea_orm::{
-    ActiveModelTrait, ConnectionTrait, DatabaseBackend, EntityTrait, IntoActiveModel, QueryOrder,
-    Set, Statement, TransactionSession, TransactionTrait,
+    ActiveModelTrait, ConnectionTrait, DatabaseBackend, EntityTrait, FromQueryResult,
+    IntoActiveModel, JsonValue, QueryOrder, Set, Statement, TransactionTrait,
 };
 use serde_json::{Value, json};
 use std::{collections::HashSet, sync::Arc};
@@ -45,271 +47,13 @@ pub async fn columns<C: ConnectionTrait>(
         .collect()
 }
 
-pub async fn database<C: ConnectionTrait>(db: &C, args: &Value) -> Result<Value, String> {
-    let table = required(args, "table")?;
-    let quoted = ident(table)?;
-    let operation = required(args, "operation")?;
-    let backend = db.get_database_backend();
-    if let Some(fallback) = args.get("fallback")
-        && columns(db, table).await?.is_empty()
-    {
-        return Box::pin(database(db, fallback)).await;
-    }
-    let mut input = args.get("input").cloned().unwrap_or(json!({}));
-    if let Some(request) = input.get("request").cloned() {
-        input = request.get("body").filter(|v| v.is_object()).cloned().unwrap_or(json!({}));
-        if let (Some(object), Some(params)) = (input.as_object_mut(), request["params"].as_object())
-        {
-            object.extend(params.clone());
-        }
-    }
-    let original = input.clone();
-    if let (Some(object), Some(fields)) = (input.as_object_mut(), args["ignoreFields"].as_array()) {
-        for field in fields {
-            if let Some(field) = field.as_str() {
-                object.remove(field);
-            }
-        }
-    }
-    let json_fields = args["jsonFields"].as_object().cloned().unwrap_or_default();
-    if let Some(object) = input.as_object_mut() {
-        for (alias, column) in &json_fields {
-            if let Some(value) = object.remove(alias) {
-                object.insert(
-                    column.as_str().ok_or("Invalid JSON field mapping")?.to_owned(),
-                    Value::String(value.to_string()),
-                );
-            }
-        }
-    }
-    if operation == "ensure" {
-        let columns = args["columns"].as_array().ok_or("columns must be an array")?;
-        if columns.is_empty() {
-            return Err("At least one column is required".into());
-        }
-        let mut definitions = Vec::new();
-        for column in columns {
-            let name = ident(required(column, "name")?)?;
-            let kind = required(column, "type")?;
-            let primary = column["primaryKey"].as_bool() == Some(true);
-            let sql_type = match kind {
-                "integer" if primary && backend == DatabaseBackend::Postgres => "SERIAL",
-                "integer" => "INTEGER",
-                "number" => "DOUBLE PRECISION",
-                "boolean" => "BOOLEAN",
-                "string" | "json" => "TEXT",
-                _ => return Err(format!("Unsupported column type: {kind}")),
-            };
-            definitions.push(format!(
-                "{name} {sql_type}{}{}",
-                if primary { " PRIMARY KEY" } else { "" },
-                if column["required"].as_bool() == Some(true) { " NOT NULL" } else { "" }
-            ));
-        }
-        db.execute_unprepared(&format!(
-            "CREATE TABLE IF NOT EXISTS {quoted} ({})",
-            definitions.join(",")
-        ))
-        .await
-        .map_err(err)?;
-        // Indexes also apply when a previously installed table already exists.
-        for column in columns.iter().filter(|column| column["unique"] == true) {
-            let name = required(column, "name")?;
-            let index = ident(&format!("{table}_{name}_unique"))?;
-            db.execute_unprepared(&format!(
-                "CREATE UNIQUE INDEX IF NOT EXISTS {index} ON {quoted} ({})",
-                ident(name)?
-            ))
-            .await
-            .map_err(err)?;
-        }
-        return Ok(if args["returnInput"] == true { original } else { json!({"table":table}) });
-    }
-    let primary = args["primaryKey"].as_str().unwrap_or("id");
-    let pk = ident(primary)?;
-    let conflict = args["conflictKey"].as_str().unwrap_or(primary);
-    let conflict_key = ident(conflict)?;
-    let mut key = args.get("key").cloned().or_else(|| input.get(primary).cloned());
-    if args["keyType"] == "integer"
-        && let Some(value) = key.as_ref().and_then(Value::as_str)
-    {
-        key = Some(json!(value.parse::<i64>().map_err(|_| "Record key must be an integer")?));
-    }
-    let mut bindings: Vec<sea_orm::Value> = Vec::new();
-    let mut bind = |value: &Value| -> Result<String, String> {
-        bindings.push(match value {
-            Value::Null => sea_orm::Value::String(None),
-            Value::Bool(v) => (*v).into(),
-            Value::Number(v) if v.is_i64() => v.as_i64().unwrap().into(),
-            Value::Number(v) => v.as_f64().unwrap().into(),
-            Value::String(v) => v.clone().into(),
-            _ => value.to_string().into(),
-        });
-        Ok(if backend == DatabaseBackend::Postgres {
-            format!("${}", bindings.len())
-        } else {
-            format!("?{}", bindings.len())
-        })
-    };
-    let mut filters = Vec::new();
-    if let Some(filter) = args["filter"].as_object() {
-        for (column, value) in filter {
-            filters.push(format!("{} = {}", ident(column)?, bind(value)?));
-        }
-    }
-    let where_filter = if filters.is_empty() {
-        String::new()
-    } else {
-        format!(" WHERE {}", filters.join(" AND "))
-    };
-    let and_filter =
-        if filters.is_empty() { String::new() } else { format!(" AND {}", filters.join(" AND ")) };
-    let sql = match operation {
-        "list" => format!("SELECT * FROM {quoted}{where_filter} LIMIT 1000"),
-        "read" => format!(
-            "SELECT * FROM {quoted} WHERE {pk} = {}{and_filter}",
-            bind(key.as_ref().ok_or("Record key is required")?)?
-        ),
-        "delete" => format!(
-            "DELETE FROM {quoted} WHERE {pk} = {}{and_filter} RETURNING *",
-            bind(key.as_ref().ok_or("Record key is required")?)?
-        ),
-        "create" | "upsert" | "update" => {
-            let object = input.as_object().ok_or("Record must be an object")?;
-            if object.is_empty() {
-                return Err("Record must have fields".into());
-            }
-            let mut names = Vec::new();
-            let mut values = Vec::new();
-            let mut updates = Vec::new();
-            for (name, value) in object {
-                names.push(ident(name)?);
-                if operation != "update" {
-                    values.push(bind(value)?);
-                }
-                let preserved = args["preserveFields"]
-                    .as_array()
-                    .is_some_and(|fields| fields.iter().any(|field| field.as_str() == Some(name)));
-                if name != primary && name != conflict && !preserved {
-                    let field = ident(name)?;
-                    let maximum = args["maxFields"].as_array().is_some_and(|fields| {
-                        fields.iter().any(|field| field.as_str() == Some(name))
-                    });
-                    updates.push(if maximum {
-                        format!("{field} = CASE WHEN EXCLUDED.{field} > {quoted}.{field} OR {quoted}.{field} IS NULL THEN EXCLUDED.{field} ELSE {quoted}.{field} END")
-                    } else {
-                        format!("{field} = EXCLUDED.{field}")
-                    });
-                }
-            }
-            if operation == "update" {
-                let sets = object
-                    .iter()
-                    .filter(|(name, _)| name.as_str() != primary)
-                    .map(|(name, value)| Ok(format!("{} = {}", ident(name)?, bind(value)?)))
-                    .collect::<Result<Vec<_>, String>>()?;
-                if sets.is_empty() {
-                    return Err("No fields to update".into());
-                }
-                format!(
-                    "UPDATE {quoted} SET {} WHERE {pk} = {}{and_filter} RETURNING *",
-                    sets.join(","),
-                    bind(key.as_ref().ok_or("Record key is required")?)?
-                )
-            } else {
-                format!(
-                    "INSERT INTO {quoted} ({}) VALUES ({}){} RETURNING *",
-                    names.join(","),
-                    values.join(","),
-                    if operation == "upsert" {
-                        if updates.is_empty() {
-                            format!(" ON CONFLICT ({conflict_key}) DO NOTHING")
-                        } else {
-                            format!(
-                                " ON CONFLICT ({conflict_key}) DO UPDATE SET {}",
-                                updates.join(",")
-                            )
-                        }
-                    } else {
-                        String::new()
-                    }
-                )
-            }
-        }
-        _ => return Err(format!("Unsupported database operation: {operation}")),
-    };
-    // Convert rows to JSON in the database so column types and nulls are preserved.
-    let sql = if matches!(operation, "list" | "read") {
-        if backend == DatabaseBackend::Postgres {
-            format!("SELECT row_to_json(record)::text AS payload FROM ({sql}) record")
-        } else {
-            let columns = db
-                .query_all_raw(Statement::from_string(
-                    backend,
-                    format!("PRAGMA table_info({quoted})"),
-                ))
-                .await
-                .map_err(err)?;
-            let fields = columns
-                .iter()
-                .map(|row| {
-                    let name: String = row.try_get("", "name").map_err(err)?;
-                    let kind: String = row.try_get("", "type").map_err(err)?;
-                    let value = if kind.eq_ignore_ascii_case("BOOLEAN") {
-                        format!("json(CASE WHEN {0} IS NULL THEN 'null' WHEN {0} THEN 'true' ELSE 'false' END)", ident(&name)?)
-                    } else {
-                        ident(&name)?
-                    };
-                    Ok(format!("'{name}', {value}"))
-                })
-                .collect::<Result<Vec<_>, String>>()?;
-            format!("SELECT json_object({}) AS payload FROM ({sql})", fields.join(","))
-        }
-    } else {
-        sql
-    };
-    let rows = db
-        .query_all_raw(Statement::from_sql_and_values(backend, sql, bindings))
-        .await
-        .map_err(err)?;
-    let mut output = Vec::new();
-    if matches!(operation, "list" | "read") {
-        for row in rows {
-            let raw: String = row.try_get("", "payload").map_err(err)?;
-            let mut value: Value = serde_json::from_str(&raw).map_err(err)?;
-            for (alias, column) in &json_fields {
-                if let Some(raw) = value
-                    .as_object_mut()
-                    .unwrap()
-                    .remove(column.as_str().ok_or("Invalid JSON field mapping")?)
-                {
-                    value[alias] = if let Some(raw) = raw.as_str() {
-                        serde_json::from_str(raw).map_err(err)?
-                    } else {
-                        raw
-                    };
-                }
-            }
-            output.push(value);
-        }
-        if operation == "read" {
-            output.into_iter().next().ok_or("Record not found".into())
-        } else {
-            Ok(Value::Array(output))
-        }
-    } else if args["returnInput"] == true {
-        Ok(original)
-    } else if rows.is_empty() {
-        Err("Record not found".into())
-    } else {
-        let key = rows[0]
-            .try_get::<i64>("", primary)
-            .map(|key| json!(key))
-            .or_else(|_| rows[0].try_get::<i32>("", primary).map(|key| json!(key)))
-            .or_else(|_| rows[0].try_get::<String>("", primary).map(|key| json!(key)))
-            .map_err(err)?;
-        Ok(json!({"success":true,"key":key,"record":original}))
-    }
+/// Up to 1000 rows of one table, for browsing it.
+pub async fn records<C: ConnectionTrait>(db: &C, table: &str) -> Result<Vec<Value>, String> {
+    let statement = Statement::from_string(
+        db.get_database_backend(),
+        format!("SELECT * FROM {} LIMIT 1000", ident(table)?),
+    );
+    JsonValue::find_by_statement(statement).all(db).await.map_err(err)
 }
 
 pub async fn save_workflow<C: ConnectionTrait>(
@@ -394,22 +138,6 @@ impl<C: ConnectionTrait + TransactionTrait> Function<C> {
     async fn invoke_inner(&self, args: &Value) -> Result<Value, String> {
         let db = self.0.upgrade().ok_or("Primitive database context expired")?;
         match required(args, "primitive")? {
-            "database" => database(&*db, args).await,
-            "database.batch" => {
-                let operations =
-                    args["operations"].as_array().ok_or("operations must be an array")?;
-                let transaction = db.begin().await.map_err(err)?;
-                let mut results = Vec::new();
-                for operation in operations {
-                    results.push(database(&transaction, operation).await?);
-                }
-                transaction.commit().await.map_err(err)?;
-                Ok(if args["returnInput"] == true {
-                    args["input"].clone()
-                } else {
-                    Value::Array(results)
-                })
-            }
             "clock.now" => Ok(json!(chrono::Utc::now().to_rfc3339())),
             "workflow.save" => save_workflow(&*db, args["definition"].clone()).await,
             "workflow.instantiate" => {
@@ -440,8 +168,9 @@ impl<C: ConnectionTrait + TransactionTrait> Function<C> {
 pub async fn run<C: ConnectionTrait + TransactionTrait + Send + Sync + 'static>(
     db: Arc<C>, definition: &Value, input: Value,
 ) -> Result<Value, String> {
-    let runtime = runtime(db.clone(), definition.clone()).await?;
-    let definition = crate::ows::parse_ows_document(&definition.to_string())?;
+    let (runtime, _, root) =
+        runtime_with_secrets(db.clone(), definition.clone(), async |_| Ok(Default::default())).await?;
+    let definition = crate::ows::parse_ows_document(&root.to_string())?;
     let workflow = runtime.register_definition(&definition).map_err(err)?;
     runtime.execute(workflow, input).await.map_err(err)?.wait().await.map_err(|error| {
         error
@@ -484,7 +213,7 @@ pub async fn definitions<C: ConnectionTrait>(db: &C) -> Result<Vec<Value>, Strin
 pub async fn runtime<C: ConnectionTrait + TransactionTrait + Send + Sync + 'static>(
     db: Arc<C>, definition: Value,
 ) -> Result<ows::Runtime, String> {
-    runtime_with_secrets(db, definition, async |_| Ok(Default::default())).await.map(|(runtime, _)| runtime)
+    runtime_with_secrets(db, definition, async |_| Ok(Default::default())).await.map(|(runtime, ..)| runtime)
 }
 
 /// Like [`runtime`], and gives `$secrets` to the workflow. `load` is handed the secret names the
@@ -493,7 +222,7 @@ pub async fn runtime<C: ConnectionTrait + TransactionTrait + Send + Sync + 'stat
 pub async fn runtime_with_secrets<C: ConnectionTrait + TransactionTrait + Send + Sync + 'static>(
     db: Arc<C>, definition: Value,
     load: impl AsyncFnOnce(Vec<crate::services::secrets::Declared>) -> Result<crate::services::secrets::Resolved, String>,
-) -> Result<(ows::Runtime, Vec<String>), String> {
+) -> Result<(ows::Runtime, Vec<String>, Value), String> {
     let available = definitions(&*db).await?;
     if let Some(owner) =
         definition.pointer("/document/metadata/ferrisflow/plugin").and_then(Value::as_str)
@@ -505,20 +234,39 @@ pub async fn runtime_with_secrets<C: ConnectionTrait + TransactionTrait + Send +
     {
         return Err(format!("Plugin '{owner}' is not installed or enabled"));
     }
-    let definitions = reachable(&available, definition)?;
-    let hosts: Vec<String> = definitions
+    let mut definitions = reachable(&available, definition)?;
+    let bound = crate::services::connections::bind(&*db, &mut definitions).await?;
+    // The first is the workflow that was asked for, as it must be registered.
+    let root = definitions[0].clone();
+    let mut hosts: Vec<String> = definitions
         .iter()
         .flat_map(|definition| crate::services::workflows::workflow_endpoint_hosts(&definition.to_string()))
         .collect();
+    for definition in &definitions {
+        database_hosts(definition, &mut hosts);
+    }
+    hosts.extend(bound.hosts);
     let secrets = load(crate::services::secrets::declarations(&definitions)).await?;
-    let runtime = ows::Runtime::builder()
-        .with_secrets(secrets.values)
-        .with_policy(ows_core::RuntimePolicy {
-            allow_network: !hosts.is_empty(),
-            allowed_hosts: hosts,
-            allowed_schemes: vec!["https".into(), "http".into()],
-            ..Default::default()
-        })
+    let policy = ows_core::RuntimePolicy {
+        allow_network: !hosts.is_empty(),
+        allowed_hosts: hosts,
+        allowed_schemes: vec!["https".into(), "http".into()],
+        ..Default::default()
+    };
+    // The `core.*` nodes get no files folder: the one beside the database holds the master key.
+    // `core.database` works on this database instead, through the same handle as the run.
+    // SQLite connections set up in Settings are the only files the nodes may open.
+    let session = bound
+        .database_files
+        .into_iter()
+        .fold(ows_core_nodes::Session::default(), ows_core_nodes::Session::allowing_database_file)
+        .with_network(policy.clone())
+        .with_app_database(Arc::new(HostDatabase {
+            db: Arc::downgrade(&db),
+            backend: db.get_database_backend(),
+        }));
+    let builder = ows::Runtime::builder().with_secrets(secrets.values).with_policy(policy);
+    let runtime = ows_core_nodes::register(builder, Arc::new(session), Arc::new(ows_core_nodes::host::Headless::default()))
         .register_function("ferrisflow.primitive", Arc::new(Function(Arc::downgrade(&db))))
         .build()
         .map_err(err)?;
@@ -533,7 +281,24 @@ pub async fn runtime_with_secrets<C: ConnectionTrait + TransactionTrait + Send +
                 )
             })?;
     }
-    Ok((runtime, secrets.sensitive))
+    Ok((runtime, secrets.sensitive, root))
+}
+
+// The servers that database nodes name in their settings. A host that only a secret or an
+// expression gives is not known here, so it stays refused.
+fn database_hosts(value: &Value, hosts: &mut Vec<String>) {
+    if matches!(value["call"].as_str(), Some("core.postgres" | "core.mysql" | "core.microsoftSql" | "core.oracle"))
+        && let Some(host) = value["with"]["host"].as_str()
+        && !host.starts_with("${")
+        && !hosts.iter().any(|existing| existing == host)
+    {
+        hosts.push(host.to_owned());
+    }
+    match value {
+        Value::Object(map) => map.values().for_each(|value| database_hosts(value, hosts)),
+        Value::Array(items) => items.iter().for_each(|value| database_hosts(value, hosts)),
+        _ => {}
+    }
 }
 
 // Register only the root and its called workflows. Unrelated workflows must not
@@ -592,4 +357,95 @@ fn reachable(available: &[Value], root: Value) -> Result<Vec<Value>, String> {
         definitions.push(definition);
     }
     Ok(definitions)
+}
+
+#[cfg(test)]
+mod node_tests {
+    use super::*;
+
+    async fn run_call(call: &str, with: Value) -> Result<Value, String> {
+        let core = crate::store::Core::open(crate::store::OpenOptions {
+            database_url: "sqlite::memory:".into(),
+            seed_admin: false,
+        })
+        .await
+        .unwrap();
+        run(
+            Arc::new(core.db.clone()),
+            &json!({
+                "document": { "dsl": "1.0.3", "namespace": "tests", "name": "node", "version": "1.0.0" },
+                "do": [{ "node": { "call": call, "with": with } }],
+            }),
+            json!([{ "n": 2 }, { "n": 1 }]),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn a_workflow_can_call_an_ows_core_node() {
+        let output = run_call("core.sort", json!({ "key": "n" })).await.unwrap();
+        assert_eq!(output, json!([{ "n": 1 }, { "n": 2 }]));
+    }
+
+    #[tokio::test]
+    async fn a_database_node_cannot_reach_the_folder_that_holds_the_master_key() {
+        let error = run_call("core.sqlite", json!({ "operation": "listTables", "database": "ferrisflow.db" }))
+            .await
+            .unwrap_err();
+        assert!(error.contains("no files folder"), "{error}");
+    }
+
+    #[test]
+    fn only_servers_written_out_by_database_nodes_are_allowed() {
+        let mut hosts = Vec::new();
+        database_hosts(
+            &json!({ "do": [
+                { "a": { "call": "core.postgres", "with": { "host": "db.local" } } },
+                { "b": { "call": "core.postgres", "with": { "host": "${ .host }" } } },
+                { "c": { "call": "core.ssh", "with": { "host": "other.local" } } },
+            ] }),
+            &mut hosts,
+        );
+        assert_eq!(hosts, ["db.local"]);
+    }
+}
+
+#[cfg(test)]
+mod app_database_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn core_database_keeps_types_and_takes_back_a_failed_transaction() {
+        let core = crate::store::Core::open(crate::store::OpenOptions {
+            database_url: "sqlite::memory:".into(),
+            seed_admin: false,
+        })
+        .await
+        .unwrap();
+        let call = |with: Value| {
+            let db = Arc::new(core.db.clone());
+            async move {
+                let definition = json!({
+                    "document": { "dsl": "1.0.3", "namespace": "tests", "name": "db", "version": "1.0.0" },
+                    "do": [{ "node": { "call": "core.database", "with": with } }],
+                });
+                run(db, &definition, json!({})).await
+            }
+        };
+        call(json!({ "operation": "createTable", "table": "t", "columns": [
+            { "name": "id", "type": "integer", "primaryKey": true },
+            { "name": "done", "type": "boolean" },
+        ] }))
+        .await
+        .unwrap();
+        let insert = |id: i64| json!({ "operation": "insert", "table": "t", "dataMode": "defineBelow",
+            "valuesToSend": { "id": id, "done": true } });
+        assert_eq!(call(insert(1)).await.unwrap(), json!([{ "id": 1, "done": true }]));
+
+        // The second statement repeats the key, so the first must not stay.
+        call(json!({ "operation": "transaction", "statements": [insert(2), insert(1)] })).await.unwrap_err();
+
+        let rows = call(json!({ "operation": "select", "table": "t", "returnAll": true })).await.unwrap();
+        assert_eq!(rows, json!([{ "id": 1, "done": true }]));
+    }
 }

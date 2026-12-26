@@ -285,7 +285,7 @@ pub fn lands_in(definition_json: &str) -> Vec<String> {
                 let table = fields.get("table").and_then(Value::as_str);
                 let operation = fields.get("operation").and_then(Value::as_str);
                 if let (Some(table), Some(operation)) = (table, operation)
-                    && matches!(operation, "create" | "update" | "upsert" | "delete" | "ensure")
+                    && matches!(operation, "create" | "insert" | "update" | "upsert" | "delete" | "deleteTable" | "createTable")
                 {
                     let name = crate::tables::friendly_table_name(table);
                     if !found.contains(&name) {
@@ -341,10 +341,10 @@ mod tests {
     fn a_workflow_lands_in_the_tables_it_changes_once_each() {
         let definition = serde_json::json!({
             "do": [
-                { "load": { "call": "database", "with": { "table": "local_novels_novel", "operation": "list" } } },
-                { "save": { "call": "database", "with": { "table": "local_novels_novel", "operation": "upsert" } } },
-                { "again": { "call": "database", "with": { "table": "local_novels_novel", "operation": "update" } } },
-                { "log": { "call": "database", "with": { "table": "content_entries", "operation": "create" } } }
+                { "load": { "call": "core.database", "with": { "table": "local_novels_novel", "operation": "list" } } },
+                { "save": { "call": "core.database", "with": { "table": "local_novels_novel", "operation": "upsert" } } },
+                { "again": { "call": "core.database", "with": { "table": "local_novels_novel", "operation": "update" } } },
+                { "log": { "call": "core.database", "with": { "table": "content_entries", "operation": "create" } } }
             ]
         })
         .to_string();
@@ -353,7 +353,7 @@ mod tests {
 
     #[test]
     fn reading_or_having_no_database_step_lands_nowhere() {
-        let read = r#"{"do":[{"a":{"call":"database","with":{"table":"x","operation":"list"}}}]}"#;
+        let read = r#"{"do":[{"a":{"call":"core.database","with":{"table":"x","operation":"list"}}}]}"#;
         assert!(super::lands_in(read).is_empty());
         assert!(super::lands_in(r#"{"do":[]}"#).is_empty());
         assert!(super::lands_in("not json").is_empty());

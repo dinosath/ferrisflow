@@ -19,48 +19,37 @@
   "do": [
     {
       "legacySchema": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database",
-          "operation": "create",
+          "operation": "insert",
           "table": "content_types",
-          "primaryKey": "uid",
-          "jsonFields": {
-            "schema": "schema_json"
-          },
-          "input": {
+          "dataMode": "defineBelow",
+          "valuesToSend": {
             "uid": "articles",
             "display_name": "Articles",
-            "schema": {
-              "fields": []
-            }
+            "schema_json": "{\"fields\": []}"
           }
         },
         "output": {
-          "as": "${ $input + {schema:$output} }"
+          "as": "${ $input + {schema:({success: true, key: .[0].uid, record: $input})} }"
         }
       }
     },
     {
       "legacyRecord": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database",
-          "operation": "create",
+          "operation": "insert",
           "table": "content_entries",
-          "jsonFields": {
-            "data": "data_json"
-          },
-          "input": {
+          "dataMode": "defineBelow",
+          "valuesToSend": {
             "content_type_uid": "articles",
-            "data": {
-              "title": "Legacy article"
-            },
+            "data_json": "{\"title\": \"Legacy article\"}",
             "published": false
           }
         },
         "output": {
-          "as": "${ $input + {entry:$output} }"
+          "as": "${ $input + {entry:({success: true, key: .[0].id, record: $input})} }"
         }
       }
     },
@@ -194,11 +183,11 @@
     },
     {
       "read_entries": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database",
-          "operation": "list",
-          "table": "content_entries"
+          "operation": "select",
+          "table": "content_entries",
+          "returnAll": true
         },
         "output": {
           "as": "${ $input + {entries:$output} }"

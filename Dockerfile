@@ -13,10 +13,13 @@ RUN cargo chef prepare --recipe-path recipe.json
 
 FROM chef AS server-builder
 COPY --from=planner /app/recipe.json recipe.json
+# Cargo leaves a pre-existing target directory, such as a cache mount, untagged and then
+# refuses to clean it, which `cargo chef cook` does after building.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/app/target,sharing=locked \
-    CARGO_TARGET_DIR=/app/target cargo chef cook --release -p ferrisflow-server --recipe-path recipe.json
+    printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > /app/target/CACHEDIR.TAG \
+    && CARGO_TARGET_DIR=/app/target cargo chef cook --release -p ferrisflow-server --recipe-path recipe.json
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \

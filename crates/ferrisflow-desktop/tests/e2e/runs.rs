@@ -4,9 +4,9 @@ use gpui_kit::TestAppContext;
 /// Saves a one-step workflow and runs it from its editor, so a run exists.
 fn run_once(ui: &mut Ui, name: &str) {
     crate::workflows::create(ui, name);
-    ui.wait_for_label("Edit start");
-    ui.click("Run");
-    ui.wait_for_label("start");
+    ui.wait_for_label("Run workflow");
+    ui.click("Run workflow");
+    ui.settle();
 }
 
 #[gpui_kit::test]

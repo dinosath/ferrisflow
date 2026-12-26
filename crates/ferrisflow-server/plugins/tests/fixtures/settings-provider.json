@@ -20,28 +20,38 @@
       "do": [
         {
           "table": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "ensure",
+              "operation": "createTable",
               "table": "test_settings",
               "columns": [
-                { "name": "id", "type": "integer", "primaryKey": true },
-                { "name": "value", "type": "string" }
-              ],
-              "input": "${ . }",
-              "returnInput": true
+                {
+                  "name": "id",
+                  "type": "integer",
+                  "primaryKey": true
+                },
+                {
+                  "name": "value",
+                  "type": "string"
+                }
+              ]
+            },
+            "output": {
+              "as": "${ $input }"
             }
           }
         },
         {
           "record": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "create",
+              "operation": "insert",
               "table": "test_settings",
-              "input": "${ .definition }"
+              "dataMode": "defineBelow",
+              "valuesToSend": "${ (.definition) }"
+            },
+            "output": {
+              "as": "${ {success: true, key: .[0].id, record: $input} }"
             }
           }
         }
