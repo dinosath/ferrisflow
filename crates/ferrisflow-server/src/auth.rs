@@ -55,6 +55,8 @@ pub struct AuthConfig {
     read_scope: String,
     write_scope: String,
     admin_scope: String,
+    /// Whether a scope also needs the role of the same name.
+    require_roles: bool,
     http: reqwest::Client,
 }
 
@@ -72,6 +74,7 @@ impl AuthConfig {
                 .unwrap_or_else(|_| "ferrisflow:write".to_owned()),
             admin_scope: std::env::var("OAUTH_ADMIN_SCOPE")
                 .unwrap_or_else(|_| "ferrisflow:admin".to_owned()),
+            require_roles: env_flag("OAUTH_REQUIRE_ROLES"),
             http: reqwest::Client::builder()
                 .timeout(Duration::from_secs(5))
                 .redirect(reqwest::redirect::Policy::none())
@@ -134,6 +137,38 @@ struct IntrospectionResponse {
     sub: Option<String>,
     username: Option<String>,
     scope: Option<String>,
+    #[serde(default)]
+    realm_access: Option<Roles>,
+    #[serde(default)]
+    resource_access: Option<HashMap<String, Roles>>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct Roles {
+    #[serde(default)]
+    roles: Vec<String>,
+}
+
+impl IntrospectionResponse {
+    /// What the token allows. A provider that hands any scope to whoever asks for it only says
+    /// what a client wanted, so with `require_roles` a scope counts only when the user also
+    /// holds the role of that name, in the realm or on the client `client_id`.
+    fn granted_scopes(&self, require_roles: bool, client_id: &str) -> Vec<String> {
+        let client_roles = self.resource_access.as_ref().and_then(|clients| clients.get(client_id));
+        let held = |scope: &str| {
+            [self.realm_access.as_ref(), client_roles]
+                .into_iter()
+                .flatten()
+                .any(|roles| roles.roles.iter().any(|role| role == scope))
+        };
+        self.scope
+            .as_deref()
+            .unwrap_or_default()
+            .split_whitespace()
+            .filter(|scope| !require_roles || held(scope))
+            .map(str::to_owned)
+            .collect()
+    }
 }
 
 pub fn routes() -> Router<crate::app_state::AppState> {
@@ -168,7 +203,11 @@ pub fn internal_auth_enabled() -> bool {
 
 /// Returns whether OIDC browser sign-in is enabled through `OIDC_ENABLED`.
 pub fn oidc_enabled() -> bool {
-    std::env::var("OIDC_ENABLED")
+    env_flag("OIDC_ENABLED")
+}
+
+fn env_flag(name: &str) -> bool {
+    std::env::var(name)
         .ok()
         .is_some_and(|value| matches!(value.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
 }
@@ -510,6 +549,7 @@ pub(crate) fn oidc_router() -> Result<Option<OidcRouter>, String> {
     let read_scope = value("OAUTH_READ_SCOPE").unwrap_or_else(|| "ferrisflow:read".to_owned());
     let write_scope = value("OAUTH_WRITE_SCOPE").unwrap_or_else(|| "ferrisflow:write".to_owned());
     let admin_scope = value("OAUTH_ADMIN_SCOPE").unwrap_or_else(|| "ferrisflow:admin".to_owned());
+    let require_roles = env_flag("OAUTH_REQUIRE_ROLES");
     let ttl_secs =
         value("OIDC_SESSION_TTL_SECS").and_then(|value| value.parse::<u64>().ok()).unwrap_or(3600);
     let key_bytes = |pem_name: &str, path_name: &str| -> Result<Option<Vec<u8>>, String> {
@@ -586,6 +626,7 @@ pub(crate) fn oidc_router() -> Result<Option<OidcRouter>, String> {
         let read_scope = mapper_read_scope.clone();
         let write_scope = mapper_write_scope.clone();
         let admin_scope = mapper_admin_scope.clone();
+        let roles_client_id = introspection_id.clone();
         let id_token_http = id_token_http.clone();
         let id_token_flow = Arc::clone(&id_token_flow);
         let issuer = validator_issuer.clone();
@@ -632,6 +673,7 @@ pub(crate) fn oidc_router() -> Result<Option<OidcRouter>, String> {
                 response.json::<IntrospectionResponse>().await.map_err(|error| {
                     webgates::gate::oauth2::errors::OAuth2Error::token_exchange(error.to_string())
                 })?;
+            let scopes = introspection.granted_scopes(require_roles, &roles_client_id);
             let subject = introspection.sub.filter(|_| introspection.active).ok_or_else(|| {
                 webgates::gate::oauth2::errors::OAuth2Error::token_exchange(
                     "provider returned an inactive access token",
@@ -642,12 +684,6 @@ pub(crate) fn oidc_router() -> Result<Option<OidcRouter>, String> {
                     "ID token subject did not match the introspected access token",
                 ));
             }
-            let scopes = introspection
-                .scope
-                .unwrap_or_default()
-                .split_whitespace()
-                .map(str::to_owned)
-                .collect::<Vec<_>>();
             let mut account = OidcAccount::new(&subject);
             for scope in &scopes {
                 account.permissions.grant(scope.as_str());
@@ -943,6 +979,8 @@ pub async fn authorize_request(
             return oauth_unavailable();
         }
     };
+    let scopes = introspection
+        .granted_scopes(config.require_roles, config.client_id.as_deref().unwrap_or_default());
     let Some(subject) = introspection.sub.filter(|_| introspection.active) else {
         return (
             StatusCode::UNAUTHORIZED,
@@ -950,8 +988,6 @@ pub async fn authorize_request(
         )
             .into_response();
     };
-    let scopes =
-        introspection.scope.unwrap_or_default().split_whitespace().map(str::to_owned).collect();
     let principal = AuthPrincipal { subject, username: introspection.username, scopes };
     if admin_endpoint || config.required {
         let method = request.method();
@@ -1128,6 +1164,7 @@ mod tests {
 
     fn config(required: bool) -> AuthConfig {
         AuthConfig {
+            require_roles: false,
             required,
             introspection_url: None,
             client_id: None,
@@ -1695,5 +1732,34 @@ mod account_table_tests {
         for path in ["/api/database/tables", "/api/database/tables/workflow/records", "/api/content/users"] {
             assert!(!is_account_table_path(path), "{path}");
         }
+    }
+}
+
+#[cfg(test)]
+mod role_tests {
+    use super::IntrospectionResponse;
+    use serde_json::json;
+
+    fn token(extra: serde_json::Value) -> IntrospectionResponse {
+        let mut body = json!({ "active": true, "scope": "openid ferrisflow:read ferrisflow:admin" });
+        body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        serde_json::from_value(body).unwrap()
+    }
+
+    #[test]
+    fn scopes_are_trusted_as_sent_unless_roles_are_required() {
+        let granted = token(json!({})).granted_scopes(false, "ferrisflow");
+        assert_eq!(granted, ["openid", "ferrisflow:read", "ferrisflow:admin"]);
+        assert!(token(json!({})).granted_scopes(true, "ferrisflow").is_empty());
+    }
+
+    #[test]
+    fn a_required_role_may_be_on_the_realm_or_on_this_client() {
+        let realm = token(json!({ "realm_access": { "roles": ["ferrisflow:read", "ferrisflow:write"] } }));
+        // A role without the scope adds nothing: the token was not asked to carry it.
+        assert_eq!(realm.granted_scopes(true, "ferrisflow"), ["ferrisflow:read"]);
+        let client = token(json!({ "resource_access": { "ferrisflow": { "roles": ["ferrisflow:admin"] } } }));
+        assert_eq!(client.granted_scopes(true, "ferrisflow"), ["ferrisflow:admin"]);
+        assert!(client.granted_scopes(true, "another-client").is_empty());
     }
 }

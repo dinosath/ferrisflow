@@ -23,6 +23,7 @@ services:
       - OAUTH_READ_SCOPE=${OAUTH_READ_SCOPE:-ferrisflow:read}
       - OAUTH_WRITE_SCOPE=${OAUTH_WRITE_SCOPE:-ferrisflow:write}
       - OAUTH_ADMIN_SCOPE=${OAUTH_ADMIN_SCOPE:-ferrisflow:admin}
+      - OAUTH_REQUIRE_ROLES=${OAUTH_REQUIRE_ROLES:-false}
     depends_on:
       - postgres
     profiles:
@@ -46,6 +47,7 @@ services:
       - OAUTH_READ_SCOPE=${OAUTH_READ_SCOPE:-ferrisflow:read}
       - OAUTH_WRITE_SCOPE=${OAUTH_WRITE_SCOPE:-ferrisflow:write}
       - OAUTH_ADMIN_SCOPE=${OAUTH_ADMIN_SCOPE:-ferrisflow:admin}
+      - OAUTH_REQUIRE_ROLES=${OAUTH_REQUIRE_ROLES:-false}
     depends_on:
       - postgres
     profiles:
