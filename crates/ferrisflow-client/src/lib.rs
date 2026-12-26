@@ -73,6 +73,8 @@ pub trait Backend {
     async fn fetch_workflow_url(&self, url: &str) -> BackendResult<String>;
     async fn validate_workflow(&self, definition_json: &str) -> BackendResult<Validation>;
     async fn run_workflow(&self, id: i32, input: Option<Value>) -> BackendResult<RunOutcome>;
+    /// Runs a definition without saving it as a workflow. The run is kept in the history.
+    async fn run_definition(&self, definition_json: &str, input: Option<Value>) -> BackendResult<RunOutcome>;
 
     async fn executions(&self) -> BackendResult<Vec<Execution>>;
     /// The next `count` times a workflow's schedule fires.
@@ -118,7 +120,11 @@ pub trait Backend {
     }
 
     /// Reads a REST path that a workflow exposes, which is where plugin data tables get their rows.
-    async fn api_get(&self, path: &str) -> BackendResult<Value>;
+    async fn api_get(&self, path: &str) -> BackendResult<Value> {
+        self.api_call("GET", path, None).await
+    }
+    /// Calls a REST path with any method. Content types and their records are reached this way.
+    async fn api_call(&self, method: &str, path: &str, body: Option<&Value>) -> BackendResult<Value>;
 
     async fn database_tables(&self) -> BackendResult<DatabaseTables>;
     async fn table_records(&self, table: &str) -> BackendResult<TableRecords>;

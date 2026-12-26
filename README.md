@@ -99,6 +99,34 @@ set its model and API key. Provider records are stored in the configured app
 database; API responses expose only whether a key is saved, never the key. The
 key is currently stored unencrypted at rest in that database.
 
+## MCP server
+
+`ferrisflow-mcp` lets an AI assistant use Ferrisflow over the
+[Model Context Protocol](https://modelcontextprotocol.io) (stdio): workflows and
+runs, content types and records, database tables, views, plugins, connections,
+credentials, variables, encryption, AI providers, users and appearance.
+
+```sh
+cargo build --release -p ferrisflow-mcp
+claude mcp add ferrisflow -- "$PWD/target/release/ferrisflow-mcp"
+```
+
+By default it opens the desktop app's on-device store. Use `--data-dir DIR` for
+another one, or `--url http://localhost:8080` (or `FERRISFLOW_URL`) for a running
+server. Sign in to a server with `FERRISFLOW_TOKEN`, or `FERRISFLOW_USERNAME` and
+`FERRISFLOW_PASSWORD`; the server's usual permissions apply. Appearance settings
+exist only in the on-device store.
+
+Other options:
+
+- `--read-only` offers only tools that change nothing.
+- `--schedules` also fires workflow schedules from this process. It is off so
+  that schedules do not fire twice while the desktop app is open.
+
+On the on-device store there is no sign-in: the assistant can do anything you can,
+including running workflows and deleting data. Secrets are never returned, but a
+secret you ask the assistant to save passes through it.
+
 ## API
 
 The service exposes the existing CRUD contract:

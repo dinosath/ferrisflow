@@ -3581,6 +3581,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "web-sys",
@@ -3641,6 +3642,19 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "ferrisflow-mcp"
+version = "0.3.0"
+dependencies = [
+ "ferrisflow-client",
+ "ferrisflow-local",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing-subscriber",
 ]
 
 [[package]]

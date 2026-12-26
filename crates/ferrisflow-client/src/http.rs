@@ -37,6 +37,11 @@ impl HttpBackend {
         }
     }
 
+    /// Sends an OAuth access token with every request, for programs that already hold one.
+    pub fn set_bearer_token(&self, token: &str) {
+        *self.authorization.borrow_mut() = Some(format!("Bearer {token}"));
+    }
+
     fn request(&self, method: Method, path: &str) -> RequestBuilder {
         let mut request = self.client.request(method, format!("{}{path}", self.base_url));
         if let Some(value) = self.authorization.borrow().as_deref() {
@@ -293,8 +298,29 @@ impl Backend for HttpBackend {
             .await
     }
 
-    async fn api_get(&self, path: &str) -> BackendResult<Value> {
-        self.json(self.request(Method::GET, path)).await
+    async fn api_call(&self, method: &str, path: &str, body: Option<&Value>) -> BackendResult<Value> {
+        let method = Method::from_bytes(method.to_ascii_uppercase().as_bytes())
+            .map_err(|_| BackendError::new(ErrorKind::Invalid, format!("`{method}` is not an HTTP method.")))?;
+        let mut request = self.request(method, path);
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        let response = self.send(request).await?;
+        let text = response.text().await.map_err(|error| {
+            BackendError::new(ErrorKind::Failed, format!("The server sent an unreadable reply: {error}"))
+        })?;
+        if text.is_empty() {
+            return Ok(Value::Null);
+        }
+        Ok(serde_json::from_str(&text).unwrap_or(Value::String(text)))
+    }
+
+    async fn run_definition(&self, definition_json: &str, input: Option<Value>) -> BackendResult<RunOutcome> {
+        self.json(
+            self.request(Method::POST, "/api/workflows/execute")
+                .json(&json!({ "definition_json": definition_json, "input": input })),
+        )
+        .await
     }
 
     async fn preference(&self, key: &str) -> BackendResult<Option<String>> {

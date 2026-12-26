@@ -30,6 +30,20 @@ pub struct LocalStore {
 impl LocalStore {
     /// Open (creating if needed) the database in `data_dir` and start schedules.
     pub fn open(data_dir: &Path) -> Result<Self, LocalError> {
+        let store = Self::open_without_background(data_dir)?;
+        store.start_background();
+        Ok(store)
+    }
+
+    /// Start workflow schedules and database-event listeners.
+    pub fn start_background(&self) {
+        let _guard = self.runtime.enter();
+        self.core.start_background();
+    }
+
+    /// Like [`LocalStore::open`], but schedules stay still. For tools that open a store the
+    /// app may already be running, so nothing fires twice.
+    pub fn open_without_background(data_dir: &Path) -> Result<Self, LocalError> {
         std::fs::create_dir_all(data_dir).map_err(|source| LocalError::DataDirectory {
             path: data_dir.to_owned(),
             source,
@@ -42,10 +56,6 @@ impl LocalStore {
             .map_err(LocalError::Runtime)?;
         let options = OpenOptions::sqlite_file(data_dir.join(DATABASE_FILE));
         let core = runtime.block_on(Core::open(options))?;
-        {
-            let _guard = runtime.enter();
-            core.start_background();
-        }
         tracing::info!(directory = %data_dir.display(), "opened the local Ferrisflow store");
         Ok(Self { runtime, core })
     }

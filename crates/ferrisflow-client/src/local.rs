@@ -232,22 +232,33 @@ impl Backend for LocalBackend {
             .await
     }
 
-    async fn api_get(&self, path: &str) -> BackendResult<Value> {
+    async fn api_call(&self, method: &str, path: &str, body: Option<&Value>) -> BackendResult<Value> {
         let (path, query) = match path.split_once('?') {
             Some((path, query)) => (path.to_owned(), Some(query.to_owned())),
             None => (path.to_owned(), None),
         };
+        let (method, body) = (method.to_owned(), body.cloned().unwrap_or(Value::Null));
         self.on_core(move |core| async move {
             let call = ferrisflow_core::services::workflows::RestCall {
-                method: "GET".to_owned(),
+                method,
                 path,
                 query,
                 headers: Default::default(),
-                body: Value::Null,
+                body,
             };
             Ok(core.workflows().call_rest(call).await?)
         })
         .await
+    }
+
+    async fn run_definition(&self, definition_json: &str, input: Option<Value>) -> BackendResult<RunOutcome> {
+        let request = services::workflows::ExecuteRequest {
+            definition_json: definition_json.to_owned(),
+            input,
+            workflow_id: None,
+            workflow_name: None,
+        };
+        self.on_core(move |core| async move { convert(core.workflows().run(request).await?) }).await
     }
 
     async fn preference(&self, key: &str) -> BackendResult<Option<String>> {

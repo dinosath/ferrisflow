@@ -17,7 +17,8 @@ pub struct Workflow {
 }
 
 /// The fields a person edits when saving a workflow.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[derive(Default, Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
 pub struct WorkflowDraft {
     pub name: String,
     pub description: Option<String>,
@@ -62,7 +63,8 @@ fn slug(name: &str) -> String {
 }
 
 /// Pagination, search and sorting for list calls.
-#[derive(Clone, Debug, Serialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, PartialEq, Deserialize)]
+#[serde(default)]
 pub struct ListQuery {
     pub page: u64,
     pub page_size: u64,
@@ -85,14 +87,14 @@ pub struct Page<T> {
 }
 
 /// Outcome of checking a workflow definition.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Validation {
     pub valid: bool,
     #[serde(default)]
     pub errors: Vec<ValidationIssue>,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct ValidationIssue {
     #[serde(default)]
     pub message: Option<String>,
@@ -106,7 +108,7 @@ impl Validation {
 }
 
 /// Result of running a workflow.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct RunOutcome {
     pub success: bool,
     pub execution_id: String,
@@ -122,7 +124,7 @@ pub struct RunOutcome {
 }
 
 /// One step of an execution.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct ExecutionStep {
     pub name: String,
     pub status: String,
@@ -135,7 +137,7 @@ pub struct ExecutionStep {
 }
 
 /// A stored execution.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Execution {
     pub id: i32,
     /// The identifier shown to people and used in links.
@@ -162,7 +164,7 @@ pub struct Execution {
 }
 
 /// When a workflow's schedule fires next. `at` is RFC 3339 in UTC, soonest first.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct NextRuns {
     /// `every`, `after` or `cron`; `None` when the workflow has no schedule.
     #[serde(default)]
@@ -172,7 +174,7 @@ pub struct NextRuns {
 }
 
 /// A configured AI provider. The API key is never returned, only whether one is set.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct AiProvider {
     pub id: i32,
     pub name: String,
@@ -184,7 +186,8 @@ pub struct AiProvider {
 }
 
 /// Fields a person edits for an AI provider. Leave `api_key` empty to keep the stored key.
-#[derive(Clone, Debug, Serialize, PartialEq)]
+#[derive(Default, Clone, Debug, Serialize, PartialEq, Deserialize)]
+#[serde(default)]
 pub struct AiProviderDraft {
     pub name: String,
     pub provider: String,
@@ -202,7 +205,7 @@ pub struct ChatTurn {
 }
 
 /// The assistant's answer, with a replacement definition when it changed the workflow.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct ChatReply {
     pub reply: String,
     #[serde(default)]
@@ -232,7 +235,7 @@ impl Principal {
 }
 
 /// Sign-in methods the server offers.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 pub struct AuthOptions {
     pub oidc_enabled: bool,
     #[serde(default = "default_true")]
@@ -244,7 +247,7 @@ fn default_true() -> bool {
 }
 
 /// The tables of the connected database.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct DatabaseTables {
     /// `sqlite` or `postgres`.
     #[serde(default)]
@@ -254,7 +257,7 @@ pub struct DatabaseTables {
 }
 
 /// Column names and rows of one table. Each row is a JSON object keyed by column.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct TableRecords {
     #[serde(default)]
     pub columns: Vec<String>,
@@ -263,7 +266,7 @@ pub struct TableRecords {
 }
 
 /// A content view (page or data view) as listed across content types.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContentView {
     #[serde(default)]
@@ -280,7 +283,7 @@ pub struct ContentView {
 }
 
 /// An installed plugin.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Plugin {
     pub uid: String,
     pub name: String,
@@ -305,7 +308,7 @@ impl Plugin {
 }
 
 /// A sidebar entry contributed by a plugin.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct MenuItem {
     pub plugin_uid: String,
     pub plugin_name: String,
@@ -318,7 +321,7 @@ pub struct MenuItem {
 }
 
 /// An account. The password never comes back from the server.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct User {
     pub id: i32,
     pub username: String,
@@ -330,7 +333,8 @@ pub struct User {
 }
 
 /// What a person fills in for an account. Leave `password` empty to keep the current one.
-#[derive(Clone, Debug, Serialize, PartialEq)]
+#[derive(Default, Clone, Debug, Serialize, PartialEq, Deserialize)]
+#[serde(default)]
 pub struct UserDraft {
     pub username: String,
     pub email: Option<String>,
@@ -393,7 +397,7 @@ pub struct Labels {
 }
 
 /// A stored credential. Secret fields are never returned, only whether each one is set.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Credential {
     pub id: i32,
     pub name: String,
@@ -419,7 +423,8 @@ fn workspace_scope() -> String {
 }
 
 /// What a person enters for a credential. A secret field left empty keeps its stored value.
-#[derive(Clone, Debug, Default, Serialize, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, PartialEq, Deserialize)]
+#[serde(default)]
 pub struct CredentialDraft {
     pub name: String,
     pub kind: String,
@@ -432,7 +437,7 @@ pub struct CredentialDraft {
 }
 
 /// A workspace variable. A secret variable's value is never returned.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Variable {
     pub id: i32,
     pub name: String,
@@ -446,7 +451,8 @@ pub struct Variable {
 }
 
 /// What a person enters for a variable. An empty value keeps a secret as it is.
-#[derive(Clone, Debug, Default, Serialize, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, PartialEq, Deserialize)]
+#[serde(default)]
 pub struct VariableDraft {
     pub name: String,
     pub value: Option<String>,
@@ -456,7 +462,7 @@ pub struct VariableDraft {
 }
 
 /// Which master key encrypts stored secrets, and whether the app may replace it.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct EncryptionStatus {
     /// Names the key without revealing it. `None` when there is no key.
     #[serde(default)]
@@ -474,7 +480,7 @@ pub struct EncryptionStatus {
 }
 
 /// What replacing the master key did.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct KeyRotation {
     pub key_id: String,
     pub resealed: u64,
