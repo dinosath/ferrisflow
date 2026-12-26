@@ -12,6 +12,7 @@ pub mod models {
 pub mod ows;
 pub mod plugin_resources;
 pub mod primitives;
+pub mod protected;
 pub mod services;
 pub mod store;
 pub mod vault;

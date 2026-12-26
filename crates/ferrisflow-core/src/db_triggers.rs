@@ -75,6 +75,11 @@ pub async fn reconcile(state: &AppState) -> Result<(), String> {
             else {
                 continue;
             };
+            // A trigger would hand the table's rows to the workflow.
+            if crate::protected::is_protected_table(table_name) {
+                tracing::warn!(table = table_name, "database triggers may not watch this table");
+                continue;
+            }
             if let Some(target) = parse_table(backend, table_name) {
                 desired.insert(target.key.clone(), target);
             }
@@ -432,6 +437,9 @@ async fn dispatch_event(state: &AppState, event: ChangeEvent) {
 pub async fn listen_for_event(
     db: &DatabaseConnection, table: &str,
 ) -> Result<Option<Value>, String> {
+    if crate::protected::is_protected_table(table) {
+        return Err("This table’s changes can’t be watched.".to_owned());
+    }
     let backend = db.get_database_backend();
     let target =
         parse_table(backend, table).ok_or_else(|| "invalid database table name".to_string())?;

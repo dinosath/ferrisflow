@@ -19,6 +19,7 @@ pub(crate) struct HostDatabase<C> {
 }
 
 async fn query<C: ConnectionTrait>(db: &C, statement: AppStatement) -> Result<Vec<Value>, String> {
+    crate::protected::check_sql(&statement.sql, db.get_database_backend())?;
     let values = statement.params.iter().map(|value| match value {
         Value::Null => sea_orm::Value::String(None),
         Value::Bool(flag) => (*flag).into(),

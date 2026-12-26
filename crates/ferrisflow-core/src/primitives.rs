@@ -445,6 +445,15 @@ mod app_database_tests {
         // The second statement repeats the key, so the first must not stay.
         call(json!({ "operation": "transaction", "statements": [insert(2), insert(1)] })).await.unwrap_err();
 
+        for refused in [
+            json!({ "operation": "executeQuery", "query": "SELECT * FROM users" }),
+            json!({ "operation": "select", "table": "app_settings", "returnAll": true }),
+            json!({ "operation": "deleteTable", "table": "credentials", "deleteCommand": "drop" }),
+        ] {
+            let error = call(refused).await.unwrap_err();
+            assert!(error.contains("may not use"), "{error}");
+        }
+
         let rows = call(json!({ "operation": "select", "table": "t", "returnAll": true })).await.unwrap();
         assert_eq!(rows, json!([{ "id": 1, "done": true }]));
     }
