@@ -18,6 +18,8 @@ tokio = { workspace = true, features = ["macros", "net", "io-std", "io-util", "r
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt"] }
 
 [dev-dependencies]
+base64 = "0.22"
+url = "2"
 testcontainers = "0.27"
 ferrisflow-core.workspace = true
 ferrisflow-server = { path = "../ferrisflow-server" }

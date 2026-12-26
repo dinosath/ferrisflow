@@ -3649,6 +3649,7 @@ name = "ferrisflow-mcp"
 version = "0.3.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "ferrisflow-client",
  "ferrisflow-core",
  "ferrisflow-local",
@@ -3660,6 +3661,7 @@ dependencies = [
  "testcontainers",
  "tokio",
  "tracing-subscriber",
+ "url",
 ]
 
 [[package]]

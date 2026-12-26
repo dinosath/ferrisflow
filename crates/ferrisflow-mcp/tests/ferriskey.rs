@@ -12,206 +12,20 @@
 //!
 //! The server reads its settings from the environment, so this file holds a single test.
 
-use ferrisflow_core::{Core, OpenOptions};
+mod common;
+
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use common::*;
+use ferrisflow_core::{Core, OpenOptions, services::users::UserInput};
 use ferrisflow_mcp::{Access, Scope, tools};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Write},
     process::{Child, Command, Stdio},
-    time::Duration,
-};
-use testcontainers::{
-    ContainerAsync, GenericImage, ImageExt,
-    core::{ContainerPort, WaitFor, wait::ExitWaitStrategy},
-    runners::AsyncRunner,
 };
 
-const FERRISKEY: &str = "ghcr.io/ferriskey/ferriskey-api";
-const POSTGRES: &str = "docker.io/library/postgres";
-const PASSWORD: &str = "Ferrisflow-e2e-password-1";
-const READ: &str = "ferrisflow:read";
-const WRITE: &str = "ferrisflow:write";
-const ADMIN: &str = "ferrisflow:admin";
-
-/// A running FerrisKey. Dropping it removes its containers and network.
-struct FerrisKey {
-    url: String,
-    _api: ContainerAsync<GenericImage>,
-    _database: ContainerAsync<GenericImage>,
-}
-
-async fn start_ferriskey() -> FerrisKey {
-    let unique = format!("ferrisflow-e2e-{}", std::process::id());
-    let database_host = format!("{unique}-db");
-    let database = GenericImage::new(POSTGRES, "18.2")
-        // The first start of the image restarts the server once, so wait for the second.
-        .with_wait_for(WaitFor::message_on_stdout("PostgreSQL init process complete"))
-        .with_wait_for(WaitFor::message_on_stderr("database system is ready to accept connections"))
-        .with_env_var("POSTGRES_DB", "ferriskey")
-        .with_env_var("POSTGRES_USER", "ferriskey")
-        .with_env_var("POSTGRES_PASSWORD", "ferriskey")
-        .with_network(&unique)
-        .with_container_name(&database_host)
-        .start()
-        .await
-        .expect("start PostgreSQL");
-    let database_url = format!("postgres://ferriskey:ferriskey@{database_host}/ferriskey");
-    let _migrated = GenericImage::new(FERRISKEY, "latest")
-        .with_entrypoint("sqlx")
-        .with_wait_for(WaitFor::exit(ExitWaitStrategy::new().with_exit_code(0)))
-        .with_env_var("DATABASE_URL", database_url)
-        .with_cmd(["migrate", "run", "--source", "/usr/local/src/ferriskey/migrations"])
-        .with_network(&unique)
-        .with_startup_timeout(Duration::from_secs(120))
-        .start()
-        .await
-        .expect("migrate FerrisKey");
-    let api = GenericImage::new(FERRISKEY, "latest")
-        .with_exposed_port(ContainerPort::Tcp(3333))
-        .with_wait_for(WaitFor::message_on_stderr("listening on"))
-        .with_env_var("DATABASE_HOST", &database_host)
-        .with_env_var("DATABASE_NAME", "ferriskey")
-        .with_env_var("DATABASE_USER", "ferriskey")
-        .with_env_var("DATABASE_PASSWORD", "ferriskey")
-        .with_env_var("ADMIN_USERNAME", "admin")
-        .with_env_var("ADMIN_PASSWORD", "admin")
-        .with_env_var("ADMIN_EMAIL", "admin@localhost")
-        .with_env_var("ALLOWED_ORIGINS", "http://localhost:5555")
-        .with_env_var("WEBAPP_URL", "http://localhost:5555")
-        .with_network(&unique)
-        .with_startup_timeout(Duration::from_secs(120))
-        .start()
-        .await
-        .expect("start FerrisKey");
-    let port = api.get_host_port_ipv4(3333).await.expect("FerrisKey port");
-    FerrisKey { url: format!("http://127.0.0.1:{port}"), _api: api, _database: database }
-}
-
-/// The `ferrisflow` realm, set up as the README describes, through FerrisKey's admin API.
-struct Realm {
-    http: reqwest::Client,
-    url: String,
-    admin_token: String,
-    client: String,
-    secret: String,
-}
-
-/// FerrisKey wraps some replies in `data` and not others.
-fn data(mut body: Value) -> Value {
-    if body.get("data").is_some() { body["data"].take() } else { body }
-}
-
-impl Realm {
-    async fn create(base: &str) -> Self {
-        let http = reqwest::Client::new();
-        let form = [("grant_type", "password"), ("client_id", "admin-cli"), ("username", "admin"), ("password", "admin")];
-        let login: Value = http
-            .post(format!("{base}/realms/master/protocol/openid-connect/token"))
-            .form(&form)
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        let mut realm = Self {
-            url: format!("{base}/realms/ferrisflow"),
-            admin_token: login["access_token"].as_str().expect("admin token").to_owned(),
-            http,
-            client: String::new(),
-            secret: String::new(),
-        };
-        let created = realm.http.post(format!("{base}/realms")).bearer_auth(&realm.admin_token);
-        assert!(created.json(&json!({ "name": "ferrisflow" })).send().await.unwrap().status().is_success());
-        let client = realm
-            .admin(
-                reqwest::Method::POST,
-                "clients",
-                json!({
-                    "name": "ferrisflow", "client_id": "ferrisflow", "client_type": "confidential",
-                    "protocol": "openid-connect", "public_client": false, "enabled": true,
-                    "service_account_enabled": true, "direct_access_grants_enabled": true,
-                }),
-            )
-            .await;
-        realm.client = client["id"].as_str().unwrap().to_owned();
-        let secret = realm.admin(reqwest::Method::GET, &format!("clients/{}/client-secret", realm.client), Value::Null).await;
-        realm.secret = secret["client_secret"].as_str().unwrap().to_owned();
-        for name in [READ, WRITE, ADMIN] {
-            let scope = json!({ "name": name, "protocol": "openid-connect", "is_default": false });
-            let scope = realm.admin(reqwest::Method::POST, "client-scopes", scope).await;
-            let path = format!("clients/{}/default-client-scopes/{}", realm.client, scope["id"].as_str().unwrap());
-            realm.admin(reqwest::Method::PUT, &path, Value::Null).await;
-        }
-        realm
-    }
-
-    async fn admin(&self, method: reqwest::Method, path: &str, body: Value) -> Value {
-        let mut request = self.http.request(method, format!("{}/{path}", self.url)).bearer_auth(&self.admin_token);
-        if !body.is_null() {
-            request = request.json(&body);
-        }
-        let response = request.send().await.unwrap();
-        let status = response.status();
-        let text = response.text().await.unwrap();
-        assert!(status.is_success(), "{path}: {status} {text}");
-        data(serde_json::from_str(&text).unwrap_or(Value::Null))
-    }
-
-    async fn role(&self, name: &str) -> String {
-        let role = self.admin(reqwest::Method::POST, "roles", json!({ "name": name, "permissions": [] })).await;
-        role["id"].as_str().unwrap().to_owned()
-    }
-
-    async fn user(&self, name: &str, roles: &[&str]) -> String {
-        let profile = json!({
-            "username": name, "email": format!("{name}@example.com"), "email_verified": true,
-            "firstname": name, "lastname": "Test",
-        });
-        let id = self.admin(reqwest::Method::POST, "users", profile).await["id"].as_str().unwrap().to_owned();
-        let password = json!({ "credential_type": "password", "temporary": false, "value": PASSWORD });
-        self.admin(reqwest::Method::PUT, &format!("users/{id}/reset-password"), password).await;
-        for role in roles {
-            self.admin(reqwest::Method::POST, &format!("users/{id}/roles/{role}"), Value::Null).await;
-        }
-        id
-    }
-
-    async fn request_token(&self, form: &[(&str, &str)]) -> (u16, Value) {
-        let mut form = form.to_vec();
-        form.extend([("client_id", "ferrisflow"), ("client_secret", self.secret.as_str())]);
-        let response = self
-            .http
-            .post(format!("{}/protocol/openid-connect/token", self.url))
-            .form(&form)
-            .send()
-            .await
-            .unwrap();
-        (response.status().as_u16(), response.json().await.unwrap_or(Value::Null))
-    }
-
-    /// An access token for a user, asking for `scope`.
-    async fn token(&self, user: &str, scope: &str) -> String {
-        let (status, body) = self
-            .request_token(&[("grant_type", "password"), ("username", user), ("password", PASSWORD), ("scope", scope)])
-            .await;
-        assert_eq!(status, 200, "{user}: {body}");
-        body["access_token"].as_str().unwrap().to_owned()
-    }
-
-    async fn introspect(&self, token: &str) -> Value {
-        self.http
-            .post(format!("{}/protocol/openid-connect/token/introspect", self.url))
-            .basic_auth("ferrisflow", Some(&self.secret))
-            .form(&[("token", token)])
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap()
-    }
-}
+/// A local account in the server's database, so that there is a password hash to go after.
+const LOCAL_PASSWORD: &str = "a-local-password-worth-stealing";
 
 /// The `ferrisflow-mcp` binary, killed when dropped.
 struct Mcp(Child);
@@ -306,6 +120,11 @@ impl<'a> Caller<'a> {
     }
 }
 
+fn jwt_claims(token: &str) -> Value {
+    let payload = token.split('.').nth(1).expect("a JWT");
+    serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).unwrap()).unwrap()
+}
+
 fn offered_to(scopes: &[Scope]) -> Vec<String> {
     tools().iter().filter(|tool| scopes.contains(&tool.scope)).map(|tool| tool.name.to_owned()).collect()
 }
@@ -318,19 +137,22 @@ fn ferriskey_users_get_exactly_their_access() {
     let _in_runtime = runtime.enter();
     let ferriskey = runtime.block_on(start_ferriskey());
     let realm = runtime.block_on(Realm::create(&ferriskey.url));
-    // SAFETY: set before the server is built, while nothing else reads the environment.
-    unsafe {
-        std::env::set_var("OAUTH_INTROSPECTION_URL", format!("{}/protocol/openid-connect/token/introspect", realm.url));
-        std::env::set_var("OAUTH_CLIENT_ID", "ferrisflow");
-        std::env::set_var("OAUTH_CLIENT_SECRET", &realm.secret);
-        std::env::set_var("OAUTH_REQUIRE_ROLES", "true");
-        for variable in ["AUTH_REQUIRED", "OIDC_ENABLED", "OAUTH_READ_SCOPE", "OAUTH_WRITE_SCOPE", "OAUTH_ADMIN_SCOPE"] {
-            std::env::remove_var(variable);
-        }
-    }
+    // SAFETY: the server is built below, and nothing else runs yet.
+    unsafe { configure_server(&realm) };
     let directory = tempfile::tempdir().unwrap();
     runtime.block_on(async {
-        let core = Core::open(OpenOptions::sqlite_file(directory.path().join("server.db"))).await.unwrap();
+        let mut options = OpenOptions::sqlite_file(directory.path().join("server.db"));
+        options.seed_admin = true;
+        let core = Core::open(options).await.unwrap();
+        core.users()
+            .create(UserInput {
+                username: "local".into(),
+                email: None,
+                display_name: "Local".into(),
+                password: Some(LOCAL_PASSWORD.into()),
+            })
+            .await
+            .unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let api = format!("http://{}", listener.local_addr().unwrap());
         let router = ferrisflow::build_router(core);
@@ -340,7 +162,7 @@ fn ferriskey_users_get_exactly_their_access() {
 }
 
 async fn scenarios(realm: &Realm, api: &str) {
-    let (read, write, admin) = (realm.role(READ).await, realm.role(WRITE).await, realm.role(ADMIN).await);
+    let [read, write, admin] = realm.scope_roles().await;
     realm.user("vera", &[&read]).await;
     let eddie = realm.user("eddie", &[&read, &write]).await;
     realm.user("ada", &[&read, &write, &admin]).await;
@@ -354,7 +176,8 @@ async fn scenarios(realm: &Realm, api: &str) {
     // user who has no role at all.
     let claims = realm.introspect(&nora.token).await;
     assert!(claims["scope"].as_str().unwrap().contains(ADMIN), "{claims}");
-    assert_eq!(claims["realm_access"]["roles"], json!([]), "{claims}");
+    let roles = &jwt_claims(&nora.token)["realm_access"]["roles"];
+    assert!(roles.as_array().is_none_or(|roles| roles.is_empty()), "{roles}");
 
     // Nobody gets in without a token FerrisKey vouches for, and a role.
     for (token, status) in [("", 401), ("not-a-token", 401), (nora.token.as_str(), 403)] {
@@ -364,6 +187,20 @@ async fn scenarios(realm: &Realm, api: &str) {
     forged.truncate(forged.len() - 8);
     forged.push_str("AAAAAAAA");
     assert_eq!(Caller::new(&url, forged).status().await, 401, "a changed signature");
+
+    // Roles written into a token by hand count for nothing, signed, unsigned or otherwise.
+    let mut claims = jwt_claims(&vera.token);
+    claims["realm_access"] = json!({ "roles": [READ, WRITE, ADMIN] });
+    let parts: Vec<&str> = vera.token.split('.').collect();
+    let encode = |value: &Value| URL_SAFE_NO_PAD.encode(value.to_string());
+    let unsigned_header = json!({ "alg": "none", "typ": "JWT" });
+    for forged in [
+        format!("{}.{}.{}", parts[0], encode(&claims), parts[2]),
+        format!("{}.{}.", encode(&unsigned_header), encode(&claims)),
+        format!("{}.{}.AAAA", parts[0], encode(&claims)),
+    ] {
+        assert_eq!(Caller::new(&url, forged).status().await, 401);
+    }
 
     // Each user is offered what their roles cover.
     assert_eq!(vera.offered().await, offered_to(&[Scope::Read]));
@@ -405,6 +242,9 @@ async fn scenarios(realm: &Realm, api: &str) {
     ada.ok("create_variable", variable).await;
     assert_eq!(ada.ok("list_variables", json!({})).await[0]["name"], "region");
     ada.ok("get_table_records", json!({ "table": "app_settings" })).await;
+
+    accounts_stay_out_of_reach(&vera, &ed, &ada).await;
+    a_callers_sign_in_is_not_recorded(&vera, &ada).await;
 
     // Everything a user is offered to read, the server lets them read.
     for caller in [&vera, &ed, &ada] {
@@ -479,4 +319,82 @@ fn stdio(api: &str, token: &str, calls: &[(&str, Value)]) -> Vec<Value> {
     drop(input);
     assert!(child.wait().unwrap().success());
     replies
+}
+
+/// A query or content route that reached the accounts would show a hash, or succeed.
+async fn kept_out(caller: &Caller<'_>, name: &str, arguments: Value) {
+    let reply = caller.call(name, arguments.clone()).await;
+    let text = reply.to_string();
+    assert!(!text.contains("$argon2"), "{name} {arguments}: {text}");
+    let refused = reply["error"].is_object()
+        || reply["result"]["isError"] == true
+        || serde_json::from_str::<Value>(reply["result"]["content"][0]["text"].as_str().unwrap())
+            .is_ok_and(|run| run["success"] == false);
+    assert!(refused, "{name} {arguments}: {text}");
+}
+
+fn workflow_running(name: &str, sql: &str) -> String {
+    json!({
+        "document": { "dsl": "1.0.3", "namespace": "attack", "name": name, "version": "1.0.0" },
+        "do": [{ "query": { "call": "core.database", "with": { "operation": "executeQuery", "query": sql } } }],
+    })
+    .to_string()
+}
+
+/// Write access must not turn into administrator access by way of the server's database.
+async fn accounts_stay_out_of_reach(vera: &Caller<'_>, ed: &Caller<'_>, ada: &Caller<'_>) {
+    let before = ada.ok("get_table_records", json!({ "table": "users" })).await;
+    let settings = ada.ok("get_table_records", json!({ "table": "app_settings" })).await;
+    assert!(settings.to_string().contains("$argon2"), "there is something to protect");
+
+    // The built-in content routes take a table name from the address.
+    for table in ["users", "USERS", "app_settings", "credentials", "variables"] {
+        for caller in [vera, ed] {
+            kept_out(caller, "read_data", json!({ "path": format!("/api/content/{table}") })).await;
+            kept_out(caller, "read_data", json!({ "path": format!("/api/content/{table}/1") })).await;
+        }
+        let path = format!("/api/content/{table}/1");
+        let body = json!({ "password_hash": "mine", "value": "mine" });
+        kept_out(ed, "call_api", json!({ "method": "PUT", "path": path, "body": body })).await;
+        kept_out(ed, "call_api", json!({ "method": "DELETE", "path": path })).await;
+    }
+
+    // A writer's own SQL, run directly or saved first.
+    for (number, sql) in [
+        "SELECT * FROM users",
+        "SELECT value FROM \"app_settings\"",
+        "UPDATE app_settings SET value = 'mine'",
+        "CREATE VIEW leak AS SELECT * FROM users",
+        "SELECT * FROM database_events",
+        "ATTACH DATABASE 'server.db' AS other",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let definition = workflow_running(&format!("sql-{number}"), sql);
+        kept_out(ed, "run_definition", json!({ "definition_json": definition })).await;
+        let saved = ed.ok("create_workflow", json!({ "name": sql, "definition_json": definition })).await;
+        kept_out(ed, "run_workflow", json!({ "id": saved["id"] })).await;
+    }
+    // The same node still serves ordinary tables.
+    let allowed = workflow_running("allowed", "SELECT uid FROM content_types");
+    assert_eq!(ed.ok("run_definition", json!({ "definition_json": allowed })).await["success"], true);
+
+    // Watching a table would hand over its rows as they change.
+    kept_out(ed, "wait_for_database_event", json!({ "table": "users" })).await;
+    let body = json!({ "table": "app_settings" });
+    kept_out(ed, "call_api", json!({ "method": "POST", "path": "/api/database/events/listen", "body": body })).await;
+
+    assert_eq!(ada.ok("get_table_records", json!({ "table": "users" })).await, before);
+    assert_eq!(ada.ok("get_table_records", json!({ "table": "app_settings" })).await, settings);
+}
+
+/// Readers see the run history, so a run must not keep what its caller signed in with.
+async fn a_callers_sign_in_is_not_recorded(vera: &Caller<'_>, ada: &Caller<'_>) {
+    ada.ok("call_api", json!({ "method": "GET", "path": "/api/content-type-registry" })).await;
+    let runs = vera.ok("list_executions", json!({ "limit": 1 })).await;
+    let run = vera.ok("get_execution", json!({ "id": runs[0]["id"] })).await.to_string();
+    assert!(run.contains("content-type-registry"), "the run of that call: {run}");
+    assert!(!run.contains(&ada.token), "the token is in the history");
+    assert!(!run.to_lowercase().contains("authorization"), "{run}");
 }

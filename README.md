@@ -146,11 +146,14 @@ requires to identify it (`ferrisflow:read`) gets `403`. Built-in users have read
 provider names the scopes differently, set `OAUTH_READ_SCOPE`, `OAUTH_WRITE_SCOPE`
 and `OAUTH_ADMIN_SCOPE` here as on the server.
 
-The rows of the `users` and `app_settings` tables, which hold password hashes,
-need `ferrisflow:admin`, through the API as well.
+Browsing the rows of those tables needs `ferrisflow:admin`, through the API as
+well.
 
-Write access is a high level of trust: a workflow can read and change the
-server's own database.
+Workflows can use the server's own database, except the `users`, `app_settings`,
+`credentials`, `variables` and `database_events` tables: SQL that names one is
+refused, and so are database triggers on them. On SQLite that is complete. On
+PostgreSQL the known ways around it are refused too, but treat write access as a
+high level of trust there, and don't run Ferrisflow as a database superuser.
 
 **For your own on-device store** there is one user, so set a token:
 
@@ -259,6 +262,9 @@ and `email` scopes, create the Ferrisflow API scopes (`ferrisflow:read`,
 `ferrisflow:write`, and `ferrisflow:admin`) and add them to the client as
 default scopes. Then create realm roles with the same three names, give each
 user the roles they should have, and set `OAUTH_REQUIRE_ROLES=true`.
+
+Ferrisflow reads the roles from the introspection reply, or from the access token
+the provider has just confirmed as active when the reply has none.
 
 **Set `OAUTH_REQUIRE_ROLES=true` with FerrisKey.** It hands a client's scopes to
 any user who asks for them, including `ferrisflow:admin`, so without the role
@@ -568,15 +574,16 @@ JSON view remains available for the full specification surface.
 
 ## Verification
 
-The MCP server's authorization is tested end to end against
-[FerrisKey](https://github.com/ferriskey/ferriskey). The test starts it and its
-database in containers, so it needs Docker or Podman:
+Authorization is tested end to end against
+[FerrisKey](https://github.com/ferriskey/ferriskey) 0.12.1: access tokens through
+the MCP server, and browser sign-in. The tests start FerrisKey and its database in
+containers, so they need Docker or Podman, and `openssl`:
 
 ```sh
-cargo test -p ferrisflow-mcp --test ferriskey -- --ignored
+cargo test -p ferrisflow-mcp --test ferriskey --test ferriskey_browser -- --ignored
 # rootless Podman
 DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock \
-  cargo test -p ferrisflow-mcp --test ferriskey -- --ignored
+  cargo test -p ferrisflow-mcp --test ferriskey --test ferriskey_browser -- --ignored
 ```
 
 ```sh
