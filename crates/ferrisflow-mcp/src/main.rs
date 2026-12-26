@@ -1,16 +1,19 @@
 use ferrisflow_client::{Backend, HttpBackend};
 use ferrisflow_local::{LocalStore, default_data_dir};
-use ferrisflow_mcp::Server;
+use ferrisflow_mcp::{Server, check_exposure};
 use std::{path::PathBuf, process::ExitCode, rc::Rc};
 use tracing_subscriber::EnvFilter;
 
-const USAGE: &str = "ferrisflow-mcp [--data-dir DIR | --url SERVER] [--read-only] [--schedules]
+const USAGE: &str = "ferrisflow-mcp [--data-dir DIR | --url SERVER] [--http ADDRESS] [--read-only] [--schedules]
 
-Serves the Model Context Protocol on stdin and stdout.
+Serves the Model Context Protocol on stdin and stdout, or over HTTP.
 
   --data-dir DIR  On-device store to use (default: the desktop app's).
   --url SERVER    Use a running Ferrisflow server instead. Sign in with
                   FERRISFLOW_TOKEN, or FERRISFLOW_USERNAME and FERRISFLOW_PASSWORD.
+  --http ADDRESS  Serve http://ADDRESS/mcp instead, such as 127.0.0.1:8765. Clients
+                  send FERRISFLOW_MCP_TOKEN as a bearer token when it is set, which
+                  an address other than loopback requires.
   --read-only     Offer only tools that change nothing.
   --schedules     Also fire workflow schedules from this process (on-device store).";
 
@@ -18,6 +21,7 @@ Serves the Model Context Protocol on stdin and stdout.
 struct Options {
     data_dir: Option<PathBuf>,
     url: Option<String>,
+    http: Option<String>,
     read_only: bool,
     schedules: bool,
 }
@@ -29,6 +33,7 @@ fn options() -> Result<Option<Options>, String> {
         match arg.as_str() {
             "--data-dir" => options.data_dir = Some(args.next().ok_or("--data-dir needs a folder")?.into()),
             "--url" => options.url = Some(args.next().ok_or("--url needs an address")?),
+            "--http" => options.http = Some(args.next().ok_or("--http needs an address, such as 127.0.0.1:8765")?),
             "--read-only" => options.read_only = true,
             "--schedules" => options.schedules = true,
             "--help" | "-h" => return Ok(None),
@@ -68,6 +73,19 @@ fn run() -> Result<(), String> {
         .enable_all()
         .build()
         .map_err(|error| error.to_string())?;
+    // Bind first, so a bad or unsafe address stops before any data is opened.
+    let token = std::env::var("FERRISFLOW_MCP_TOKEN").ok().filter(|token| !token.is_empty());
+    let listener = match &options.http {
+        Some(address) => {
+            let listener = runtime
+                .block_on(tokio::net::TcpListener::bind(address))
+                .map_err(|error| format!("can’t listen on {address}: {error}"))?;
+            let bound = listener.local_addr().map_err(|error| error.to_string())?;
+            check_exposure(bound, token.as_deref()).map_err(|error| error.to_string())?;
+            Some((listener, bound))
+        }
+        None => None,
+    };
     // The store owns its own runtime, so it is opened and dropped outside this one.
     let mut store = None;
     let backend: Rc<dyn Backend> = match &options.url {
@@ -84,7 +102,13 @@ fn run() -> Result<(), String> {
         }
     };
     let server = Server::new(backend, options.read_only);
-    let result = runtime.block_on(server.serve(tokio::io::BufReader::new(tokio::io::stdin()), tokio::io::stdout()));
+    let result = match listener {
+        Some((listener, bound)) => {
+            eprintln!("ferrisflow-mcp: listening on http://{bound}/mcp");
+            runtime.block_on(server.serve_http(listener, token))
+        }
+        None => runtime.block_on(server.serve(tokio::io::BufReader::new(tokio::io::stdin()), tokio::io::stdout())),
+    };
     drop(store);
     result.map_err(|error| error.to_string())
 }

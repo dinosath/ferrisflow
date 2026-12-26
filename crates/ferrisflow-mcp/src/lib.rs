@@ -1,9 +1,12 @@
-//! A Model Context Protocol server over newline-delimited JSON-RPC (the stdio transport).
+//! A Model Context Protocol server over stdio or Streamable HTTP.
 //!
 //! Every tool goes through [`Backend`], so the server works on the on-device store or on a
 //! running Ferrisflow server, the same way the apps do.
 
+mod http;
 mod tools;
+
+pub use http::check_exposure;
 
 pub use tools::{Access, Tool, tools};
 

@@ -102,7 +102,7 @@ key is currently stored unencrypted at rest in that database.
 ## MCP server
 
 `ferrisflow-mcp` lets an AI assistant use Ferrisflow over the
-[Model Context Protocol](https://modelcontextprotocol.io) (stdio): workflows and
+[Model Context Protocol](https://modelcontextprotocol.io) (stdio or HTTP): workflows and
 runs, content types and records, database tables, views, plugins, connections,
 credentials, variables, encryption, AI providers, users and appearance.
 
@@ -116,6 +116,20 @@ another one, or `--url http://localhost:8080` (or `FERRISFLOW_URL`) for a runnin
 server. Sign in to a server with `FERRISFLOW_TOKEN`, or `FERRISFLOW_USERNAME` and
 `FERRISFLOW_PASSWORD`; the server's usual permissions apply. Appearance settings
 exist only in the on-device store.
+
+To serve over HTTP (the Streamable HTTP transport) instead of stdio:
+
+```sh
+export FERRISFLOW_MCP_TOKEN="$(openssl rand -hex 32)"
+target/release/ferrisflow-mcp --http 127.0.0.1:8765
+claude mcp add --transport http ferrisflow http://127.0.0.1:8765/mcp \
+  --header "Authorization: Bearer $FERRISFLOW_MCP_TOKEN"
+```
+
+The token is optional on loopback and required on any other address. Everyone
+holding it acts with the same access. The server speaks plain HTTP, so put a TLS
+proxy in front of it before using it across a network. Browser requests are only
+accepted from pages on the same machine.
 
 Other options:
 

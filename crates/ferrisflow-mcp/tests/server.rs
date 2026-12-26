@@ -236,3 +236,72 @@ fn serves_lines_until_the_input_closes() {
     assert!(replies.iter().any(|reply| reply["id"] == 7 && reply["result"] == json!({})));
     assert!(replies.iter().any(|reply| reply["error"]["code"] == -32700));
 }
+
+/// Run `client` against the server listening on a free loopback port.
+fn over_http<F: Future<Output = ()>>(token: Option<&str>, client: impl FnOnce(String) -> F) {
+    let harness = Harness::new();
+    harness.runtime.block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+        let server = harness.server.clone().serve_http(listener, token.map(str::to_owned));
+        tokio::select! {
+            stopped = server => panic!("the server stopped: {stopped:?}"),
+            () = client(url) => {}
+        }
+    });
+}
+
+#[test]
+fn http_answers_requests_and_acknowledges_notifications() {
+    over_http(None, |url| async move {
+        let client = reqwest::Client::new();
+        let call = json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": { "name": "create_workflow", "arguments": { "name": "Greet", "definition_json": DEFINITION } } });
+        let reply = client.post(&url).json(&call).send().await.unwrap();
+        assert_eq!(reply.status(), 200);
+        let body: Value = reply.json().await.unwrap();
+        assert_eq!((body["id"].as_i64(), body["result"]["isError"].as_bool()), (Some(3), Some(false)), "{body}");
+
+        let notification = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+        assert_eq!(client.post(&url).json(&notification).send().await.unwrap().status(), 202);
+        assert_eq!(client.get(&url).send().await.unwrap().status(), 405);
+        let batch = client.post(&url).json(&json!([call])).send().await.unwrap();
+        assert_eq!(batch.status(), 400);
+    });
+}
+
+#[test]
+fn http_refuses_foreign_origins_and_other_content() {
+    over_http(None, |url| async move {
+        let client = reqwest::Client::new();
+        let ping = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" });
+        for (origin, status) in [("https://evil.example", 403), ("null", 403), ("http://localhost:3000", 200)] {
+            let reply = client.post(&url).header("origin", origin).json(&ping).send().await.unwrap();
+            assert_eq!(reply.status(), status, "{origin}");
+        }
+        let plain = client.post(&url).header("content-type", "text/plain").body(ping.to_string());
+        assert_eq!(plain.send().await.unwrap().status(), 415);
+        let version = client.post(&url).header("mcp-protocol-version", "1999-01-01").json(&ping);
+        assert_eq!(version.send().await.unwrap().status(), 400);
+    });
+}
+
+#[test]
+fn http_with_a_token_needs_it() {
+    over_http(Some("open-sesame"), |url| async move {
+        let client = reqwest::Client::new();
+        let ping = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" });
+        assert_eq!(client.post(&url).json(&ping).send().await.unwrap().status(), 401);
+        assert_eq!(client.post(&url).bearer_auth("wrong").json(&ping).send().await.unwrap().status(), 401);
+        assert_eq!(client.post(&url).bearer_auth("open-sesame").json(&ping).send().await.unwrap().status(), 200);
+    });
+}
+
+#[test]
+fn a_port_others_can_reach_needs_a_token() {
+    let public = "0.0.0.0:8765".parse().unwrap();
+    assert!(ferrisflow_mcp::check_exposure(public, None).is_err());
+    assert!(ferrisflow_mcp::check_exposure(public, Some("")).is_err());
+    assert!(ferrisflow_mcp::check_exposure(public, Some("t")).is_ok());
+    assert!(ferrisflow_mcp::check_exposure("[::1]:8765".parse().unwrap(), None).is_ok());
+}
