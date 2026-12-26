@@ -132,8 +132,8 @@ claude mcp add --transport http ferrisflow http://127.0.0.1:8765/mcp \
 
 Each caller signs in as themselves, with an OAuth access token or
 `Authorization: Basic …` for a built-in account. The Ferrisflow server checks it
-on every request and applies its own rules, so a removed user or revoked token
-stops working at once. A caller is offered only the tools their access covers:
+on every request and applies its own rules, so a disabled user or revoked token
+stops working at once. A changed role applies to tokens issued afterwards. A caller is offered only the tools their access covers:
 
 | Access | Tools |
 | --- | --- |
@@ -255,9 +255,14 @@ Podman users can run the same profile with `podman compose`. Open
 `http://localhost:5555` (admin/admin), create a `ferrisflow` realm, and create
 an enabled confidential OpenID Connect client with PKCE required and redirect
 URI `http://localhost:8080/auth/oidc/callback`. Assign the `openid`, `profile`,
-and `email` scopes, and create the Ferrisflow API scopes used by this service
-(`ferrisflow:read`, `ferrisflow:write`, and `ferrisflow:admin`) if the API is to
-enforce those permissions. Copy the client secret into both OIDC and OAuth
+and `email` scopes, create the Ferrisflow API scopes (`ferrisflow:read`,
+`ferrisflow:write`, and `ferrisflow:admin`) and add them to the client as
+default scopes. Then create realm roles with the same three names, give each
+user the roles they should have, and set `OAUTH_REQUIRE_ROLES=true`.
+
+**Set `OAUTH_REQUIRE_ROLES=true` with FerrisKey.** It hands a client's scopes to
+any user who asks for them, including `ferrisflow:admin`, so without the role
+check every user of the realm can be an administrator. Copy the client secret into both OIDC and OAuth
 client-secret variables in `.env` and set `OIDC_ENABLED=true`. Run the
 Ferrisflow web app on the host with the `.env` values exported:
 
@@ -562,6 +567,17 @@ as `set`, `call`, `wait`, `emit`, `switch`, `for`, `do`, and `try`, while the
 JSON view remains available for the full specification surface.
 
 ## Verification
+
+The MCP server's authorization is tested end to end against
+[FerrisKey](https://github.com/ferriskey/ferriskey). The test starts it and its
+database in containers, so it needs Docker or Podman:
+
+```sh
+cargo test -p ferrisflow-mcp --test ferriskey -- --ignored
+# rootless Podman
+DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock \
+  cargo test -p ferrisflow-mcp --test ferriskey -- --ignored
+```
 
 ```sh
 cargo check --offline
