@@ -717,6 +717,36 @@ pub fn is_secrets_path(path: &str) -> bool {
         .any(|base| path == *base || path.strip_prefix(base).is_some_and(|rest| rest.starts_with('/')))
 }
 
+/// The rows of the tables that hold password hashes. Reading them needs the same access as
+/// managing accounts, whichever way the table name is spelled.
+pub fn is_account_table_path(path: &str) -> bool {
+    let Some(table) = path
+        .strip_prefix("/api/database/tables/")
+        .and_then(|rest| rest.strip_suffix("/records"))
+    else {
+        return false;
+    };
+    let table = percent_decoded(table);
+    let table = table.strip_prefix(b"public.").unwrap_or(&table);
+    [b"users".as_slice(), b"app_settings"].iter().any(|name| table.eq_ignore_ascii_case(name))
+}
+
+fn percent_decoded(text: &str) -> Vec<u8> {
+    let mut bytes = text.bytes();
+    let mut decoded = Vec::with_capacity(text.len());
+    while let Some(byte) = bytes.next() {
+        let escaped = (byte == b'%').then(|| {
+            let mut rest = bytes.clone();
+            let digit = |byte: u8| (byte as char).to_digit(16);
+            let value = digit(rest.next()?)? * 16 + digit(rest.next()?)?;
+            bytes = rest;
+            Some(value as u8)
+        });
+        decoded.push(escaped.flatten().unwrap_or(byte));
+    }
+    decoded
+}
+
 pub async fn authorize_request(
     State(state): State<AuthMiddlewareState>, mut request: Request<axum::body::Body>, next: Next,
 ) -> Response {
@@ -729,7 +759,7 @@ pub async fn authorize_request(
         return next.run(request).await;
     }
     let users_endpoint = path == "/api/users" || path.starts_with("/api/users/");
-    let admin_endpoint = users_endpoint || is_secrets_path(path);
+    let admin_endpoint = users_endpoint || is_secrets_path(path) || is_account_table_path(path);
     if users_endpoint && !state.internal_auth_enabled {
         return (
             StatusCode::NOT_FOUND,
@@ -1650,5 +1680,20 @@ mod tests {
             response.headers()["permissions-policy"],
             "camera=(), microphone=(), geolocation=()"
         );
+    }
+}
+
+#[cfg(test)]
+mod account_table_tests {
+    use super::is_account_table_path;
+
+    #[test]
+    fn account_tables_are_recognised_however_they_are_spelled() {
+        for table in ["users", "app_settings", "public.users", "%75sers", "app%5Fsettings", "USERS"] {
+            assert!(is_account_table_path(&format!("/api/database/tables/{table}/records")), "{table}");
+        }
+        for path in ["/api/database/tables", "/api/database/tables/workflow/records", "/api/content/users"] {
+            assert!(!is_account_table_path(path), "{path}");
+        }
     }
 }
