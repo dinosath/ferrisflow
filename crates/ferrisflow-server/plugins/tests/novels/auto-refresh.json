@@ -19,10 +19,19 @@
   "do": [
     {
       "seedResponses": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database.batch",
-          "operations": "${ .packages.httpResponses | map({operation:\"upsert\",table:\"test_http_responses\",primaryKey:\"url\",jsonFields:{response:\"response_json\"},input:.}) }"
+          "operation": "transaction",
+          "statements": [
+            {
+              "operation": "upsert",
+              "table": "test_http_responses",
+              "columnsToMatchOn": [
+                "url"
+              ],
+              "items": "${ .packages.httpResponses | map(. + {response_json: (.response|tojson)} | del(.response)) }"
+            }
+          ]
         },
         "output": {
           "as": "${ $input + {seed:$output} }"
@@ -31,76 +40,66 @@
     },
     {
       "setHttpResponse": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database",
           "operation": "upsert",
           "table": "test_http_responses",
-          "primaryKey": "url",
-          "jsonFields": {
-            "response": "response_json"
-          },
-          "input": {
+          "dataMode": "defineBelow",
+          "columnsToMatchOn": [
+            "url"
+          ],
+          "valuesToSend": {
             "url": "https://brightnovels.com/series/dune/chapters",
-            "response": {
-              "chapters": [
-                {
-                  "chapter_number": 1,
-                  "slug": "chapter-1",
-                  "name": "Chapter 1",
-                  "is_premium": false
-                },
-                {
-                  "number": 2,
-                  "slug": "chapter-2",
-                  "name": "Chapter 2",
-                  "is_premium": false
-                }
-              ]
-            },
+            "response_json": "{\"chapters\": [{\"chapter_number\": 1, \"slug\": \"chapter-1\", \"name\": \"Chapter 1\", \"is_premium\": false}, {\"number\": 2, \"slug\": \"chapter-2\", \"name\": \"Chapter 2\", \"is_premium\": false}]}",
             "fail": false
           }
         },
         "output": {
-          "as": "${ $input + {fixture:$output} }"
+          "as": "${ $input + {fixture:({success: true, key: .[0].url, record: $input})} }"
         }
       }
     },
     {
       "seedNovels": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database.batch",
-          "operations": [
+          "operation": "transaction",
+          "statements": [
             {
-              "operation": "create",
+              "operation": "insert",
               "table": "local_novels_novel",
-              "input": {
-                "title": "Broken",
-                "source": "bad-url",
-                "source_site": "brightnovels.com",
-                "auto_update": true
-              }
+              "items": [
+                {
+                  "title": "Broken",
+                  "source": "bad-url",
+                  "source_site": "brightnovels.com",
+                  "auto_update": true
+                }
+              ]
             },
             {
-              "operation": "create",
+              "operation": "insert",
               "table": "local_novels_novel",
-              "input": {
-                "title": "Dune",
-                "source": "https://brightnovels.com/series/dune",
-                "source_site": "brightnovels.com",
-                "auto_update": true
-              }
+              "items": [
+                {
+                  "title": "Dune",
+                  "source": "https://brightnovels.com/series/dune",
+                  "source_site": "brightnovels.com",
+                  "auto_update": true
+                }
+              ]
             },
             {
-              "operation": "create",
+              "operation": "insert",
               "table": "local_novels_novel",
-              "input": {
-                "title": "Disabled",
-                "source": "https://brightnovels.com/series/disabled",
-                "source_site": "brightnovels.com",
-                "auto_update": false
-              }
+              "items": [
+                {
+                  "title": "Disabled",
+                  "source": "https://brightnovels.com/series/disabled",
+                  "source_site": "brightnovels.com",
+                  "auto_update": false
+                }
+              ]
             }
           ]
         },
@@ -126,11 +125,11 @@
     },
     {
       "read_requests": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database",
-          "operation": "list",
-          "table": "test_http_requests"
+          "operation": "select",
+          "table": "test_http_requests",
+          "returnAll": true
         },
         "output": {
           "as": "${ $input + {requests:$output} }"
@@ -139,11 +138,11 @@
     },
     {
       "read_chapters": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database",
-          "operation": "list",
-          "table": "local_novels_chapter"
+          "operation": "select",
+          "table": "local_novels_chapter",
+          "returnAll": true
         },
         "output": {
           "as": "${ $input + {chapters:$output} }"

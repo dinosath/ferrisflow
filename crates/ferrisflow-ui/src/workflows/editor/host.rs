@@ -80,8 +80,9 @@ impl WorkflowEditor {
                 }
             }
             EditorEvent::ListenDatabaseEvent(table) => self.listen(table.clone(), cx),
-            // The editor shows these itself; sending a single request is not offered.
-            EditorEvent::Announce(_) | EditorEvent::SendRequest { .. } => {}
+            // The editor shows these itself. Sending a single request and looking up database
+            // names are not offered, so their buttons are never enabled.
+            EditorEvent::Announce(_) | EditorEvent::SendRequest { .. } | EditorEvent::ListDatabase { .. } => {}
         }
     }
 

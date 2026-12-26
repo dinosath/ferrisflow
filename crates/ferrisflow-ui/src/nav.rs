@@ -45,6 +45,7 @@ pub enum SettingsTab {
     Appearance,
     AiProviders,
     /// Typed, encrypted connection details workflows read as `$secrets`.
+    Connections,
     Credentials,
     /// Workspace values, secret or plain, that workflows read as `$secrets`.
     Variables,
@@ -87,6 +88,7 @@ impl Route {
             ["credentials"] | ["keys"] | ["settings", "credentials"] => {
                 Some(Self::Settings(SettingsTab::Credentials))
             }
+            ["connections"] | ["settings", "connections"] => Some(Self::Settings(SettingsTab::Connections)),
             ["variables"] | ["settings", "variables"] => Some(Self::Settings(SettingsTab::Variables)),
             ["settings"] => Some(Self::Settings(SettingsTab::General)),
             ["settings", "appearance"] => Some(Self::Settings(SettingsTab::Appearance)),

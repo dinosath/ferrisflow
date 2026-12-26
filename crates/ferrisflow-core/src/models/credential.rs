@@ -18,6 +18,8 @@ pub struct Model {
     pub scope: String,
     /// The plugin, namespace or `namespace/name` the scope names. Empty for the workspace.
     pub scope_target: Option<String>,
+    /// Tags, MIME types, schemas and default slots, as JSON.
+    pub labels_json: String,
     pub created_at: DateTime,
     pub updated_at: DateTime,
 }

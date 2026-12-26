@@ -2,6 +2,7 @@
 //! services every front end uses. No HTTP and no UI live here, so the desktop
 //! and mobile apps embed it and work fully offline.
 
+mod app_database;
 pub mod db_triggers;
 pub mod error;
 pub mod migration;

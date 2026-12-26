@@ -9,7 +9,7 @@ repository.workspace = true
 
 [dependencies]
 ferrisflow-client = { path = "../ferrisflow-client" }
-ows-gpui-editor = { git = "https://github.com/dinosath/ows-rs", rev = "b64362eff05860735ef3a0156104788747015c23" }
+ows-gpui-editor = { git = "https://github.com/dinosath/ows-rs", rev = "b5d7ecacb6c1a824156e1b90737cfe4b6e927174" }
 gpui-kit = { version = "1", default-features = false, features = ["gpui-pre", "component", "assets"] }
 serde_json.workspace = true
 

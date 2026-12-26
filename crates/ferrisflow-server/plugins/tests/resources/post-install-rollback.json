@@ -50,10 +50,9 @@
                 "do": [
                   {
                     "table": {
-                      "call": "ferrisflow.primitive",
+                      "call": "core.database",
                       "with": {
-                        "primitive": "database",
-                        "operation": "ensure",
+                        "operation": "createTable",
                         "table": "rolled_back_settings",
                         "columns": [
                           {
@@ -65,40 +64,35 @@
                             "name": "value",
                             "type": "string"
                           }
-                        ],
-                        "input": "${ . }",
-                        "returnInput": true
+                        ]
+                      },
+                      "output": {
+                        "as": "${ $input }"
                       }
                     }
                   },
                   {
                     "record": {
-                      "call": "ferrisflow.primitive",
+                      "call": "core.database",
                       "with": {
-                        "primitive": "database",
-                        "operation": "create",
+                        "operation": "insert",
                         "table": "rolled_back_settings",
-                        "input": "${ .definition }"
+                        "dataMode": "defineBelow",
+                        "valuesToSend": "${ (.definition) }"
                       }
                     }
                   },
                   {
                     "register": {
-                      "call": "ferrisflow.primitive",
+                      "call": "core.database",
                       "with": {
-                        "primitive": "database",
-                        "operation": "create",
+                        "operation": "insert",
                         "table": "content_types",
-                        "primaryKey": "uid",
-                        "jsonFields": {
-                          "schema": "schema_json"
-                        },
-                        "input": {
+                        "dataMode": "defineBelow",
+                        "valuesToSend": {
                           "uid": "rolled_back_settings",
                           "display_name": "Rollback",
-                          "schema": {
-                            "fields": []
-                          }
+                          "schema_json": "{\"fields\": []}"
                         }
                       }
                     }
@@ -238,11 +232,11 @@
     },
     {
       "read_plugins": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database",
-          "operation": "list",
-          "table": "plugins"
+          "operation": "select",
+          "table": "plugins",
+          "returnAll": true
         },
         "output": {
           "as": "${ $input + {plugins:$output} }"
@@ -251,11 +245,11 @@
     },
     {
       "read_workflows": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database",
-          "operation": "list",
-          "table": "workflows"
+          "operation": "select",
+          "table": "workflows",
+          "returnAll": true
         },
         "output": {
           "as": "${ $input + {workflows:$output} }"
@@ -264,14 +258,17 @@
     },
     {
       "registry": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database",
-          "operation": "list",
+          "operation": "select",
           "table": "content_types",
-          "filter": {
-            "uid": "rolled_back_settings"
-          }
+          "returnAll": true,
+          "where": [
+            {
+              "column": "uid",
+              "value": "rolled_back_settings"
+            }
+          ]
         },
         "output": {
           "as": "${ $input + {registry:$output} }"

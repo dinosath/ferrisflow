@@ -262,6 +262,29 @@ refused with a message naming where it is allowed. Only declared names are
 opened, a name nothing defines fails the run with a message that names it, and
 every secret value is replaced with `***` in the run's output, error and step log.
 
+### Connections
+
+Settings → Connections holds databases (SQLite, PostgreSQL, MySQL), SMTP servers, Redis, Kafka and
+MongoDB. They are credentials, so passwords are encrypted and scopes apply. A connection (and a
+variable) can carry tags, MIME types and schemas, and can be the default for one or more slots:
+`database`, an engine (`sqlite`, `postgres`, `mysql`), a kind (`redis`, `kafka`, `mongodb`, `smtp`),
+or one of its own labels. Each slot has one holder; giving it to another takes it from the first.
+
+`core.postgres`, `core.mysql`, `core.sqlite`, `core.redis`, `core.mongodb` and `core.database`
+nodes take `with.connection`:
+
+```json
+"connection": "reporting"                 // by name
+"connection": "default"                   // the default for the node's engine
+"connection": { "tag": "audit" }          // or "mimeType", "schema"
+```
+
+A selector that matches several connections takes the one that is a default, and fails if none is.
+Without `connection`, a node with no settings of its own uses the default for its engine, and
+`core.database` keeps working on Ferrisflow's own database. Elsewhere in a workflow,
+`${ $secrets.default_<slot> }` reads the holder of a slot. There is no Kafka node yet, so Kafka
+connections can only be read through `$secrets`.
+
 ### Plugin-defined content types
 
 Content type screens, REST routes, and CRUD workflow definitions are declared

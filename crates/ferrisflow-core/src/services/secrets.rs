@@ -6,6 +6,7 @@
 //! field. Only the names a workflow declares are opened, and every value that was opened is
 //! blanked out of the run's output, error and step log before they are stored or returned.
 
+use crate::services::labels::Labels;
 use super::credential_kinds::{self, FieldType, KindSpec};
 use super::credential_scope::{Context, Scope};
 use crate::{
@@ -76,6 +77,8 @@ pub struct CredentialInput {
     /// The plugin id, namespace, or `namespace/name` the scope names.
     #[serde(default)]
     pub scope_target: Option<String>,
+    #[serde(default)]
+    pub labels: Labels,
 }
 
 /// A credential as clients see it: the readable fields, and which secret fields are set.
@@ -89,6 +92,7 @@ pub struct CredentialResponse {
     pub secrets_set: Vec<String>,
     pub scope: String,
     pub scope_target: Option<String>,
+    pub labels: Labels,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -103,6 +107,8 @@ pub struct VariableInput {
     pub secret: bool,
     #[serde(default)]
     pub description: Option<String>,
+    #[serde(default)]
+    pub labels: Labels,
 }
 
 /// A variable as clients see it. A secret's value is never included.
@@ -113,6 +119,7 @@ pub struct VariableResponse {
     pub value: Option<String>,
     pub secret: bool,
     pub description: Option<String>,
+    pub labels: Labels,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -196,10 +203,12 @@ impl<'a> Secrets<'a> {
         let spec = kind_of(&input.kind)?;
         let (public, secret) = split_fields(&spec, &input.fields, &Map::new(), &Map::new())?;
         let scope = self.checked_scope(&input).await?;
+        let labels = input.labels.clone().checked(&kind_slots(&spec.id, &public))?;
         let now = Utc::now().naive_utc();
         // The seal is bound to the row id, which exists only once the row does, so both writes
         // happen together.
         let tx = self.core.db.begin().await?;
+        take_slots(&tx, &labels.default_for, Own::None).await?;
         let row = credential::ActiveModel {
             id: sea_orm::NotSet,
             name: Set(name),
@@ -209,6 +218,7 @@ impl<'a> Secrets<'a> {
             secret: Set(String::new()),
             scope: Set(scope.parts().0.to_owned()),
             scope_target: Set(scope.parts().1.map(str::to_owned)),
+            labels_json: Set(labels.to_json()),
             created_at: Set(now),
             updated_at: Set(now),
         }
@@ -236,7 +246,11 @@ impl<'a> Secrets<'a> {
         let (old_public, old_secret) = self.stored_fields(&row)?;
         let (public, secret) = split_fields(&spec, &input.fields, &old_public, &old_secret)?;
         let scope = self.checked_scope(&input).await?;
+        let labels = input.labels.clone().checked(&kind_slots(&spec.id, &public))?;
+        let tx = self.core.db.begin().await?;
+        take_slots(&tx, &labels.default_for, Own::Credential(id)).await?;
         let mut active = row.into_active_model();
+        active.labels_json = Set(labels.to_json());
         active.name = Set(name);
         active.scope = Set(scope.parts().0.to_owned());
         active.scope_target = Set(scope.parts().1.map(str::to_owned));
@@ -244,7 +258,9 @@ impl<'a> Secrets<'a> {
         active.public_json = Set(Value::Object(public).to_string());
         active.secret = Set(vault.seal_str(&Value::Object(secret).to_string(), &bound(CREDENTIAL_COLUMN, id)));
         active.updated_at = Set(Utc::now().naive_utc());
-        self.credential_response(active.update(&self.core.db).await?)
+        let row = active.update(&tx).await?;
+        tx.commit().await?;
+        self.credential_response(row)
     }
 
     /// The scope a person chose, if it makes sense: a plugin has to be installed.
@@ -281,13 +297,16 @@ impl<'a> Secrets<'a> {
             self.core.vault()?;
         }
         let now = Utc::now().naive_utc();
+        let labels = input.labels.checked(&[])?;
         let tx = self.core.db.begin().await?;
+        take_slots(&tx, &labels.default_for, Own::None).await?;
         let mut row = variable::ActiveModel {
             id: sea_orm::NotSet,
             name: Set(name),
             value: Set(if input.secret { String::new() } else { value.clone() }),
             secret: Set(input.secret),
             description: Set(clean_description(input.description)),
+            labels_json: Set(labels.to_json()),
             created_at: Set(now),
             updated_at: Set(now),
         }
@@ -319,13 +338,19 @@ impl<'a> Secrets<'a> {
             }
             (None, false) => row.value.clone(),
         };
+        let labels = input.labels.checked(&[])?;
+        let tx = self.core.db.begin().await?;
+        take_slots(&tx, &labels.default_for, Own::Variable(id)).await?;
         let mut active = row.into_active_model();
+        active.labels_json = Set(labels.to_json());
         active.name = Set(name);
         active.value = Set(stored);
         active.secret = Set(input.secret);
         active.description = Set(clean_description(input.description));
         active.updated_at = Set(Utc::now().naive_utc());
-        Ok(variable_response(active.update(&self.core.db).await?))
+        let row = active.update(&tx).await?;
+        tx.commit().await?;
+        Ok(variable_response(row))
     }
 
     pub async fn delete_variable(&self, id: i32) -> CoreResult<()> {
@@ -345,6 +370,39 @@ impl<'a> Secrets<'a> {
     /// plugin, group or workflow is read only by workflows in it. OAuth 2 tokens that are about
     /// to run out are renewed first.
     pub async fn resolve_for(&self, declarations: &[Declared]) -> CoreResult<Resolved> {
+        // `default_<slot>` stands for whatever holds the slot now.
+        let holders = default_holders(&self.core.db).await?;
+        let mut aliases: Vec<(String, String)> = Vec::new();
+        let mut renamed = declarations.to_vec();
+        for name in renamed.iter_mut().flat_map(|declared| declared.names.iter_mut()) {
+            let Some(rest) = name.strip_prefix(DEFAULT_PREFIX) else {
+                continue;
+            };
+            let found = holders
+                .iter()
+                .filter(|(slot, _)| {
+                    rest.strip_prefix(slot.as_str()).is_some_and(|tail| tail.is_empty() || tail.starts_with('_'))
+                })
+                .max_by_key(|(slot, _)| slot.len());
+            let Some((slot, holder)) = found else {
+                return Err(CoreError::Invalid(format!(
+                    "The workflow uses `{name}`, but nothing is the default for it. Set one under Settings, in Connections or Variables."
+                )));
+            };
+            let real = format!("{holder}{}", &rest[slot.len()..]);
+            aliases.push((name.clone(), real.clone()));
+            *name = real;
+        }
+        let mut resolved = self.resolve_named(&renamed).await?;
+        for (alias, real) in aliases {
+            if let Some(value) = resolved.values.get(&real).cloned() {
+                resolved.values.insert(alias, value);
+            }
+        }
+        Ok(resolved)
+    }
+
+    async fn resolve_named(&self, declarations: &[Declared]) -> CoreResult<Resolved> {
         let mut declared = declarations.iter().flat_map(|d| d.names.clone()).collect::<Vec<_>>();
         declared.sort();
         declared.dedup();
@@ -677,6 +735,7 @@ impl<'a> Secrets<'a> {
             secrets_set,
             scope: row.scope,
             scope_target: row.scope_target,
+            labels: Labels::parse(&row.labels_json),
             created_at: row.created_at.to_string(),
             updated_at: row.updated_at.to_string(),
         })
@@ -722,9 +781,12 @@ impl<'a> Secrets<'a> {
             }
             _ => {}
         }
+        if spec.connection {
+            fields.insert("connection".into(), connection_json(&spec.id, &fields));
+        }
         // Secret fields, and values built from them, are hidden from what a run records.
         let hidden = |name: &str| {
-            secret.contains_key(name) || matches!(name, "url" | "authorization")
+            secret.contains_key(name) || matches!(name, "url" | "authorization" | "connection")
         };
         let mut out = Vec::new();
         if let Some(primary) = fields.get(&spec.primary) {
@@ -873,9 +935,97 @@ fn kind_of(id: &str) -> CoreResult<KindSpec> {
     credential_kinds::kind(id).ok_or_else(|| CoreError::Invalid(format!("`{id}` is not a kind of credential.")))
 }
 
+/// What a workflow writes before a slot to read its default.
+const DEFAULT_PREFIX: &str = "default_";
+
+/// The slots a connection of this kind can be the default for, besides those of its labels.
+pub(crate) fn kind_slots(kind: &str, public: &Map<String, Value>) -> Vec<String> {
+    match kind {
+        "database" => {
+            let engine = public.get("engine").and_then(Value::as_str).unwrap_or("postgres");
+            vec!["database".to_owned(), engine.to_owned()]
+        }
+        "smtp" | "redis" | "kafka" | "mongodb" => vec![kind.to_owned()],
+        _ => Vec::new(),
+    }
+}
+
+/// Every taken slot and the name of its holder.
+async fn default_holders<C: sea_orm::ConnectionTrait>(db: &C) -> CoreResult<Vec<(String, String)>> {
+    let credentials = credential::Entity::find().all(db).await?.into_iter().map(|row| (row.name, row.labels_json));
+    let variables = variable::Entity::find().all(db).await?.into_iter().map(|row| (row.name, row.labels_json));
+    Ok(credentials
+        .chain(variables)
+        .flat_map(|(name, labels)| {
+            Labels::parse(&labels).default_for.into_iter().map(move |slot| (slot, name.clone()))
+        })
+        .collect())
+}
+
+/// A slot has one holder, so whoever takes it takes it from the others.
+async fn take_slots<C: sea_orm::ConnectionTrait>(db: &C, slots: &[String], keeper: Own) -> CoreResult<()> {
+    if slots.is_empty() {
+        return Ok(());
+    }
+    let release = |json: &str| {
+        let mut labels = Labels::parse(json);
+        let before = labels.default_for.len();
+        labels.default_for.retain(|slot| !slots.contains(slot));
+        (labels.default_for.len() != before).then(|| labels.to_json())
+    };
+    for row in credential::Entity::find().all(db).await? {
+        if keeper != Own::Credential(row.id)
+            && let Some(labels) = release(&row.labels_json)
+        {
+            let mut active = row.into_active_model();
+            active.labels_json = Set(labels);
+            active.update(db).await?;
+        }
+    }
+    for row in variable::Entity::find().all(db).await? {
+        if keeper != Own::Variable(row.id)
+            && let Some(labels) = release(&row.labels_json)
+        {
+            let mut active = row.into_active_model();
+            active.labels_json = Set(labels);
+            active.update(db).await?;
+        }
+    }
+    Ok(())
+}
+
+/// A connection's settings under the names the workflow nodes read, as JSON text.
+fn connection_json(kind: &str, fields: &BTreeMap<String, String>) -> String {
+    let mut out = Map::new();
+    for (from, to) in [
+        ("host", "host"),
+        ("port", "port"),
+        ("database", "database"),
+        ("username", "user"),
+        ("password", "password"),
+        ("brokers", "brokers"),
+        ("security", "security"),
+        ("connection_string", "connectionString"),
+    ] {
+        if let Some(value) = fields.get(from).filter(|value| !value.is_empty()) {
+            let value = match value.parse::<u64>() {
+                Ok(number) if to == "port" || (kind == "redis" && to == "database") => Value::from(number),
+                _ => Value::String(value.clone()),
+            };
+            out.insert(to.to_owned(), value);
+        }
+    }
+    Value::Object(out).to_string()
+}
+
 /// A name a workflow can write after `$secrets.`.
 pub fn clean_name(name: &str) -> CoreResult<String> {
     let name = name.trim();
+    if name.starts_with(DEFAULT_PREFIX) {
+        return Err(CoreError::Invalid(format!(
+            "Names cannot start with `{DEFAULT_PREFIX}`: workflows use that for whatever is the default."
+        )));
+    }
     let valid = !name.is_empty()
         && name.len() <= 64
         && name.starts_with(|c: char| c.is_ascii_alphabetic())
@@ -995,6 +1145,7 @@ fn variable_response(row: variable::Model) -> VariableResponse {
         value: (!row.secret).then_some(row.value),
         secret: row.secret,
         description: row.description,
+        labels: Labels::parse(&row.labels_json),
         created_at: row.created_at.to_string(),
         updated_at: row.updated_at.to_string(),
     }

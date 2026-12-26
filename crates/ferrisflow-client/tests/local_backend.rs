@@ -237,7 +237,7 @@ async fn plugin_tables_read_rest_workflows_and_views_save_their_config_offline()
     let (backend, path) = backend().await;
 
     // The bundled content-types plugin serves its registry through a workflow-exposed REST route.
-    // The workflow uses the database primitive, which fails if the runtime outlives its database handle.
+    // The workflow uses the database node, which fails if the runtime outlives its database handle.
     let rows = backend.api_get("/api/content-type-registry").await.unwrap();
     assert_eq!(rows["success"], true, "{rows}");
     assert!(rows["output"].is_array(), "{rows}");
@@ -443,7 +443,7 @@ async fn credentials_and_variables_round_trip_offline_without_returning_secrets(
     let kinds = backend.credential_kinds().await.unwrap();
     assert_eq!(
         kinds.iter().map(|kind| kind.id.as_str()).collect::<Vec<_>>(),
-        ["api_key", "bearer", "basic", "oauth2", "smtp", "database"]
+        ["api_key", "bearer", "basic", "oauth2", "smtp", "database", "redis", "kafka", "mongodb"]
     );
     assert!(kinds.iter().any(|kind| kind.fields.iter().any(|field| field.secret)));
 
@@ -457,6 +457,7 @@ async fn credentials_and_variables_round_trip_offline_without_returning_secrets(
             .collect(),
         scope: None,
         scope_target: None,
+        labels: Default::default(),
     };
     let created = backend.create_credential(&draft).await.unwrap();
     assert_eq!(created.fields["host"], "smtp.example.com");
@@ -470,12 +471,12 @@ async fn credentials_and_variables_round_trip_offline_without_returning_secrets(
     assert_eq!(backend.credentials().await.unwrap().len(), 1);
 
     let secret = backend
-        .create_variable(&VariableDraft { name: "token".into(), value: Some("abc".into()), secret: true, description: None })
+        .create_variable(&VariableDraft { name: "token".into(), value: Some("abc".into()), secret: true, description: None, labels: Default::default() })
         .await
         .unwrap();
     assert_eq!(secret.value, None);
     let plain = backend
-        .create_variable(&VariableDraft { name: "region".into(), value: Some("eu".into()), secret: false, description: None })
+        .create_variable(&VariableDraft { name: "region".into(), value: Some("eu".into()), secret: false, description: None, labels: Default::default() })
         .await
         .unwrap();
     assert_eq!(plain.value.as_deref(), Some("eu"));

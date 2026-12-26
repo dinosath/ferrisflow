@@ -3,7 +3,8 @@
 use ferrisflow_local::LocalStore;
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Bounds, MouseButton, Role, TestAppContext, Window, WindowBounds,
+    AnyWindowHandle, App, AppContext as _, Bounds, MouseButton, PlatformInput, Role, ScrollDelta, ScrollEvent,
+    TestAppContext, Window, WindowBounds,
     WindowOptions, point, px, size,
 };
 use std::time::{Duration, Instant};
@@ -161,6 +162,24 @@ impl<'a> Ui<'a> {
             window.pointer_move(at, None, cx);
             window.pointer_down(at, MouseButton::Left, cx);
             window.pointer_up(at, MouseButton::Left, cx);
+        });
+        self.settle();
+    }
+
+    /// Turn the wheel over the right of the window, where a sheet's long form scrolls.
+    pub fn scroll_sheet(&mut self, pixels: f32) {
+        self.settle();
+        self.with(|window, cx| {
+            let at = point(window.viewport_size().width - px(200.), window.viewport_size().height / 2.);
+            window.pointer_move(at, None, cx);
+            window.dispatch_event(
+                PlatformInput::Scroll(ScrollEvent {
+                    position: at,
+                    delta: ScrollDelta::Pixels(point(px(0.), px(-pixels))),
+                    ..Default::default()
+                }),
+                cx,
+            );
         });
         self.settle();
     }

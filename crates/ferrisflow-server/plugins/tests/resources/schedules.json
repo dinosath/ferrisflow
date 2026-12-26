@@ -19,10 +19,9 @@
   "do": [
     {
       "tickTable": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database",
-          "operation": "ensure",
+          "operation": "createTable",
           "table": "test_ticks",
           "columns": [
             {
@@ -37,7 +36,7 @@
           ]
         },
         "output": {
-          "as": "${ $input + {table:$output} }"
+          "as": "${ $input + {table:({table: (\"test_ticks\")})} }"
         }
       }
     },
@@ -77,12 +76,12 @@
                 "do": [
                   {
                     "tick": {
-                      "call": "ferrisflow.primitive",
+                      "call": "core.database",
                       "with": {
-                        "primitive": "database",
-                        "operation": "create",
+                        "operation": "insert",
                         "table": "test_ticks",
-                        "input": {
+                        "dataMode": "defineBelow",
+                        "valuesToSend": {
                           "value": 1
                         }
                       }
@@ -103,16 +102,18 @@
         "wait": {
           "seconds": 7
         },
-        "output": { "as": "$input" }
+        "output": {
+          "as": "$input"
+        }
       }
     },
     {
       "read_ticks": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database",
-          "operation": "list",
-          "table": "test_ticks"
+          "operation": "select",
+          "table": "test_ticks",
+          "returnAll": true
         },
         "output": {
           "as": "${ $input + {ticks:$output} }"
@@ -148,16 +149,18 @@
         "wait": {
           "seconds": 7
         },
-        "output": { "as": "$input" }
+        "output": {
+          "as": "$input"
+        }
       }
     },
     {
       "read_before": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database",
-          "operation": "list",
-          "table": "test_ticks"
+          "operation": "select",
+          "table": "test_ticks",
+          "returnAll": true
         },
         "output": {
           "as": "${ $input + {before:$output} }"
@@ -169,16 +172,18 @@
         "wait": {
           "milliseconds": 300
         },
-        "output": { "as": "$input" }
+        "output": {
+          "as": "$input"
+        }
       }
     },
     {
       "read_after": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database",
-          "operation": "list",
-          "table": "test_ticks"
+          "operation": "select",
+          "table": "test_ticks",
+          "returnAll": true
         },
         "output": {
           "as": "${ $input + {after:$output} }"
@@ -214,16 +219,18 @@
         "wait": {
           "seconds": 7
         },
-        "output": { "as": "$input" }
+        "output": {
+          "as": "$input"
+        }
       }
     },
     {
       "read_resumed": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database",
-          "operation": "list",
-          "table": "test_ticks"
+          "operation": "select",
+          "table": "test_ticks",
+          "returnAll": true
         },
         "output": {
           "as": "${ $input + {resumed:$output} }"
@@ -256,16 +263,18 @@
         "wait": {
           "seconds": 7
         },
-        "output": { "as": "$input" }
+        "output": {
+          "as": "$input"
+        }
       }
     },
     {
       "read_beforeRemoval": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database",
-          "operation": "list",
-          "table": "test_ticks"
+          "operation": "select",
+          "table": "test_ticks",
+          "returnAll": true
         },
         "output": {
           "as": "${ $input + {beforeRemoval:$output} }"
@@ -277,16 +286,18 @@
         "wait": {
           "milliseconds": 300
         },
-        "output": { "as": "$input" }
+        "output": {
+          "as": "$input"
+        }
       }
     },
     {
       "read_afterRemoval": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database",
-          "operation": "list",
-          "table": "test_ticks"
+          "operation": "select",
+          "table": "test_ticks",
+          "returnAll": true
         },
         "output": {
           "as": "${ $input + {afterRemoval:$output} }"

@@ -44,6 +44,9 @@ pub struct KindSpec {
     /// The field a workflow gets for the bare credential name, as `$secrets.<name>`.
     pub primary: String,
     pub fields: Vec<FieldSpec>,
+    /// A server or store workflows connect to; Settings lists these under Connections.
+    #[serde(default)]
+    pub connection: bool,
 }
 
 impl KindSpec {
@@ -102,6 +105,7 @@ pub fn kinds() -> Vec<KindSpec> {
             label: "API key".into(),
             summary: "A key sent in a header or the query string.".into(),
             primary: "key".into(),
+            connection: false,
             fields: vec![
                 field("key", "Key", Text).secret().required(),
                 field("name", "Header or parameter name", Text).default("X-API-Key"),
@@ -113,6 +117,7 @@ pub fn kinds() -> Vec<KindSpec> {
             label: "Bearer token".into(),
             summary: "A token sent as `Authorization: Bearer …`.".into(),
             primary: "token".into(),
+            connection: false,
             fields: vec![field("token", "Token", Text).secret().required()],
         },
         KindSpec {
@@ -120,6 +125,7 @@ pub fn kinds() -> Vec<KindSpec> {
             label: "Basic auth".into(),
             summary: "A user name and password.".into(),
             primary: "password".into(),
+            connection: false,
             fields: vec![
                 field("username", "User name", Text).required(),
                 field("password", "Password", Text).secret().required(),
@@ -130,6 +136,7 @@ pub fn kinds() -> Vec<KindSpec> {
             label: "OAuth 2".into(),
             summary: "Access tokens that are renewed for you before they expire.".into(),
             primary: "access_token".into(),
+            connection: false,
             fields: vec![
                 field("grant", "Grant", Choice)
                     .options(&["client_credentials", "refresh_token"])
@@ -153,6 +160,7 @@ pub fn kinds() -> Vec<KindSpec> {
             label: "SMTP".into(),
             summary: "A mail server to send email through.".into(),
             primary: "password".into(),
+            connection: true,
             fields: vec![
                 field("host", "Host", Text).required(),
                 field("port", "Port", Number).default("587").required(),
@@ -167,6 +175,7 @@ pub fn kinds() -> Vec<KindSpec> {
             label: "Database".into(),
             summary: "A connection to a database. Workflows also get it as one URL.".into(),
             primary: "url".into(),
+            connection: true,
             fields: vec![
                 field("engine", "Engine", Choice).options(&["postgres", "mysql", "sqlite"]).default("postgres").required(),
                 field("host", "Host", Text),
@@ -174,6 +183,46 @@ pub fn kinds() -> Vec<KindSpec> {
                 field("database", "Database or file", Text).required(),
                 field("username", "User name", Text),
                 field("password", "Password", Text).secret(),
+            ],
+        },
+        KindSpec {
+            id: "redis".into(),
+            label: "Redis".into(),
+            summary: "A Redis server.".into(),
+            primary: "password".into(),
+            connection: true,
+            fields: vec![
+                field("host", "Host", Text).required(),
+                field("port", "Port", Number).default("6379"),
+                field("username", "User name", Text),
+                field("password", "Password", Text).secret(),
+                field("database", "Database number", Text),
+            ],
+        },
+        KindSpec {
+            id: "kafka".into(),
+            label: "Kafka".into(),
+            summary: "A Kafka cluster. Workflows read it through `$secrets`; there is no Kafka node yet.".into(),
+            primary: "brokers".into(),
+            connection: true,
+            fields: vec![
+                field("brokers", "Brokers", Text).required().help("host:port, separated by commas."),
+                field("security", "Security", Choice)
+                    .options(&["plaintext", "ssl", "sasl_plaintext", "sasl_ssl"])
+                    .default("plaintext"),
+                field("username", "User name", Text),
+                field("password", "Password", Text).secret(),
+            ],
+        },
+        KindSpec {
+            id: "mongodb".into(),
+            label: "MongoDB".into(),
+            summary: "A MongoDB server.".into(),
+            primary: "connection_string".into(),
+            connection: true,
+            fields: vec![
+                field("connection_string", "Connection string", Text).secret().required(),
+                field("database", "Database", Text),
             ],
         },
     ]
