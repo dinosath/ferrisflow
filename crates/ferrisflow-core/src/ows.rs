@@ -64,6 +64,15 @@ pub fn normalize_ows_json(raw: &str) -> Result<String, String> {
     if let Some(metadata) = source.get("document").and_then(|document| document.get("metadata")) {
         normalized["document"]["metadata"] = metadata.clone();
     }
+    // The parser copies `document.metadata` to the root, so only keep what was written there.
+    match source.get("metadata") {
+        Some(metadata) => normalized["metadata"] = metadata.clone(),
+        None => {
+            if let Some(root) = normalized.as_object_mut() {
+                root.remove("metadata");
+            }
+        }
+    }
     serde_json::to_string_pretty(&normalized)
         .map_err(|error| format!("could not serialize OWS definition: {error}"))
 }
@@ -247,6 +256,18 @@ pub fn starter_ows_json(name: &str, description: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalizing_keeps_metadata_where_it_was_written() {
+        let raw = r#"{"document":{"dsl":"1.0.0","namespace":"default","name":"m","version":"1.0.0","metadata":{"ferrisflow":{"canvas":{}}}},"do":[{"a":{"set":{"x":1}}}]}"#;
+        let normalized: Value = serde_json::from_str(&normalize_ows_json(raw).unwrap()).unwrap();
+        assert!(normalized.get("metadata").is_none());
+        assert_eq!(normalized, serde_json::from_str::<Value>(raw).unwrap());
+
+        let raw = r#"{"document":{"dsl":"1.0.0","namespace":"default","name":"m","version":"1.0.0"},"metadata":{"owner":"a"},"do":[{"a":{"set":{"x":1}}}]}"#;
+        let normalized: Value = serde_json::from_str(&normalize_ows_json(raw).unwrap()).unwrap();
+        assert_eq!(normalized["metadata"]["owner"], "a");
+    }
 
     #[test]
     fn accepts_canonical_ows() {

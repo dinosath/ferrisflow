@@ -1,7 +1,7 @@
 //! What the credentials and variables screens say, without a window: how a credential reads in a
 //! list, what a form sends, and how a workflow uses a name.
 
-use crate::{Credential, CredentialDraft, CredentialKind, EncryptionStatus, Plugin, Variable, VariableDraft, Workflow};
+use crate::{Labels, Credential, CredentialDraft, CredentialKind, EncryptionStatus, Plugin, Variable, VariableDraft, Workflow};
 use std::collections::BTreeMap;
 
 /// The label of a kind, or its id when the server did not list it.
@@ -128,6 +128,7 @@ pub fn credential_draft(
             .filter(|(_, value)| !value.trim().is_empty())
             .map(|(name, value)| (name.clone(), value.clone()))
             .collect(),
+        labels: Labels::default(),
     }
 }
 
@@ -139,7 +140,36 @@ pub fn variable_draft(name: &str, value: &str, secret: bool, description: &str) 
         value: Some(value.to_owned()).filter(|text| !text.is_empty()),
         secret,
         description: Some(description.trim().to_owned()).filter(|text| !text.is_empty()),
+        labels: Labels::default(),
     }
+}
+
+/// Labels as typed: each list separated by commas.
+pub fn labels(tags: &str, mime_types: &str, schemas: &str, default_for: &str) -> Labels {
+    let list = |text: &str| {
+        text.split(',').map(str::trim).filter(|item| !item.is_empty()).map(str::to_owned).collect::<Vec<_>>()
+    };
+    Labels {
+        tags: list(tags),
+        mime_types: list(mime_types),
+        schemas: list(schemas),
+        default_for: list(default_for),
+    }
+}
+
+/// The line that shows a row's labels. `None` when it has none.
+pub fn labels_line(labels: &Labels) -> Option<String> {
+    let parts = [
+        ("Default for", &labels.default_for),
+        ("Tags", &labels.tags),
+        ("MIME", &labels.mime_types),
+        ("Schema", &labels.schemas),
+    ]
+    .into_iter()
+    .filter(|(_, list)| !list.is_empty())
+    .map(|(title, list)| format!("{title}: {}", list.join(", ")))
+    .collect::<Vec<_>>();
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
 /// The value column of a variable: the value, or a mask for a secret.
@@ -189,6 +219,7 @@ mod tests {
 
     fn smtp() -> CredentialKind {
         CredentialKind {
+            connection: false,
             id: "smtp".into(),
             label: "SMTP".into(),
             summary: String::new(),
@@ -204,6 +235,7 @@ mod tests {
 
     fn credential(fields: &[(&str, &str)], secrets: &[&str]) -> Credential {
         Credential {
+            labels: Default::default(),
             id: 1,
             name: "mail".into(),
             kind: "smtp".into(),
@@ -259,6 +291,7 @@ mod tests {
     #[test]
     fn a_secret_variable_never_shows_its_value_in_a_list() {
         let variable = |secret, value: Option<&str>| Variable {
+            labels: Default::default(),
             id: 1,
             name: "a".into(),
             value: value.map(str::to_owned),

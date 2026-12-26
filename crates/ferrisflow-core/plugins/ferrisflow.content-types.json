@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "ferrisflow.content-types",
   "name": "Content types",
-  "version": "1.1.2",
+  "version": "1.2.0",
   "description": "Define content schemas, manage records, and create CRUD workflows.",
   "builtin": true,
   "database": {
@@ -42,19 +42,14 @@
       "do": [
         {
           "registry": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "list",
+              "operation": "select",
               "table": "content_types",
-              "primaryKey": "uid",
-              "jsonFields": {
-                "schema": "schema_json"
-              },
-              "input": "${ . }"
+              "returnAll": true
             },
             "output": {
-              "as": "${ map(select(.uid != \"core.page\")) }"
+              "as": "${ (. | map(if has(\"schema_json\") then (. + {schema: (.schema_json | if type==\"string\" then fromjson else (.) end)} | del(.schema_json)) else (.) end)) | (map(select(.uid != \"core.page\"))) }"
             }
           }
         }
@@ -123,13 +118,10 @@
         },
         {
           "createTable": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "ensure",
+              "operation": "createTable",
               "table": "${ .definition.uid }",
-              "input": "${ . }",
-              "returnInput": true,
               "columns": "${ [{name: \"id\", type: \"integer\", primaryKey: true}] + (.definition.schema.fields | map({name: .name, type: (if .type == \"integer\" then \"integer\" else if .type == \"number\" then \"number\" else if .type == \"boolean\" then \"boolean\" else \"string\" end end end), required: (.required // false), unique: (.unique // false)})) }"
             },
             "input": {
@@ -205,22 +197,26 @@
                   }
                 }
               }
+            },
+            "output": {
+              "as": "${ $input }"
             }
           }
         },
         {
           "registerType": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
               "operation": "upsert",
               "table": "content_types",
-              "primaryKey": "uid",
-              "jsonFields": {
-                "schema": "schema_json"
-              },
-              "input": "${ {uid: .definition.uid, display_name: .definition.display_name, schema: .definition.schema} }",
-              "returnInput": true
+              "dataMode": "defineBelow",
+              "columnsToMatchOn": [
+                "uid"
+              ],
+              "valuesToSend": "${ ({uid: .definition.uid, display_name: .definition.display_name, schema: .definition.schema}) | (if (type==\"object\" and has(\"schema\")) then (. + {schema_json: (.schema|tojson)} | del(.schema)) else (.) end) }"
+            },
+            "output": {
+              "as": "${ $input }"
             }
           }
         },
@@ -271,16 +267,21 @@
       "do": [
         {
           "registry": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "read",
+              "operation": "select",
               "table": "content_types",
-              "primaryKey": "uid",
-              "jsonFields": {
-                "schema": "schema_json"
-              },
-              "input": "${ . }"
+              "returnAll": true,
+              "requireRows": true,
+              "where": [
+                {
+                  "column": "uid",
+                  "value": "${ ((.) | .uid) }"
+                }
+              ]
+            },
+            "output": {
+              "as": "${ (. | map(if has(\"schema_json\") then (. + {schema: (.schema_json | if type==\"string\" then fromjson else (.) end)} | del(.schema_json)) else (.) end) | .[0]) }"
             }
           }
         }
@@ -342,16 +343,19 @@
       "do": [
         {
           "registry": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
               "operation": "update",
               "table": "content_types",
-              "primaryKey": "uid",
-              "jsonFields": {
-                "schema": "schema_json"
-              },
-              "input": "${ . }"
+              "dataMode": "defineBelow",
+              "columnsToMatchOn": [
+                "uid"
+              ],
+              "requireRows": true,
+              "valuesToSend": "${ (((.) | (if (type==\"object\" and has(\"schema\")) then (. + {schema_json: (.schema|tojson)} | del(.schema)) else (.) end)) + {uid: ((.) | .uid)}) }"
+            },
+            "output": {
+              "as": "${ {success: true, key: .[0].uid, record: $input} }"
             }
           }
         }
@@ -390,16 +394,21 @@
       "do": [
         {
           "registry": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "delete",
+              "operation": "deleteTable",
               "table": "content_types",
-              "primaryKey": "uid",
-              "jsonFields": {
-                "schema": "schema_json"
-              },
-              "input": "${ . }"
+              "deleteCommand": "delete",
+              "requireRows": true,
+              "where": [
+                {
+                  "column": "uid",
+                  "value": "${ ((.) | .uid) }"
+                }
+              ]
+            },
+            "output": {
+              "as": "${ {success: true, key: .[0].uid, record: $input} }"
             }
           }
         }
@@ -437,18 +446,68 @@
       },
       "do": [
         {
-          "records": {
-            "call": "ferrisflow.primitive",
+          "findTable": {
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "list",
-              "table": "${ .request.params.uid // .uid }",
-              "input": "${ . }",
-              "ignoreFields": [
-                "uid"
-              ],
-              "keyType": "integer",
-              "fallback": "${ {\"primitive\": \"database\", \"operation\": \"list\", \"table\": \"content_entries\", \"keyType\": \"integer\", \"filter\": {\"content_type_uid\": (.request.params.uid // .uid)}, \"jsonFields\": {\"data\": \"data_json\"}, \"input\": (.)} }"
+              "operation": "listColumns",
+              "table": "${ (.request.params.uid // .uid) }"
+            },
+            "output": {
+              "as": "${ $input + {hasTable: (length > 0)} }"
+            }
+          }
+        },
+        {
+          "route": {
+            "switch": [
+              {
+                "ownTable": {
+                  "when": "${ .hasTable }",
+                  "then": "records"
+                }
+              },
+              {
+                "entries": {
+                  "then": "entries"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "records": {
+            "call": "core.database",
+            "with": {
+              "operation": "select",
+              "table": "${ (.request.params.uid // .uid) }",
+              "returnAll": true
+            },
+            "then": "end",
+            "input": {
+              "from": "${ del(.hasTable) }"
+            }
+          }
+        },
+        {
+          "entries": {
+            "call": "core.database",
+            "with": {
+              "operation": "select",
+              "table": "content_entries",
+              "returnAll": true,
+              "where": [
+                {
+                  "column": "content_type_uid",
+                  "value": "${ (.request.params.uid // .uid) }"
+                }
+              ]
+            },
+            "then": "end",
+            "output": {
+              "as": "${ . | map(if has(\"data_json\") then (. + {data: (.data_json | if type==\"string\" then fromjson else (.) end)} | del(.data_json)) else (.) end) }"
+            },
+            "input": {
+              "from": "${ del(.hasTable) }"
             }
           }
         }
@@ -486,18 +545,67 @@
       },
       "do": [
         {
-          "records": {
-            "call": "ferrisflow.primitive",
+          "findTable": {
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "create",
-              "table": "${ .request.params.uid // .uid }",
-              "input": "${ . }",
-              "ignoreFields": [
-                "uid"
-              ],
-              "keyType": "integer",
-              "fallback": "${ {\"primitive\": \"database\", \"operation\": \"create\", \"table\": \"content_entries\", \"keyType\": \"integer\", \"filter\": {\"content_type_uid\": (.request.params.uid // .uid)}, \"jsonFields\": {\"data\": \"data_json\"}, \"input\": ({content_type_uid: (.request.params.uid // .uid), data: (.request.body.data // .data // .request.body // .), published: (.request.body.published // .published // false)})} }"
+              "operation": "listColumns",
+              "table": "${ (.request.params.uid // .uid) }"
+            },
+            "output": {
+              "as": "${ $input + {hasTable: (length > 0)} }"
+            }
+          }
+        },
+        {
+          "route": {
+            "switch": [
+              {
+                "ownTable": {
+                  "when": "${ .hasTable }",
+                  "then": "records"
+                }
+              },
+              {
+                "entries": {
+                  "then": "entries"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "records": {
+            "call": "core.database",
+            "with": {
+              "operation": "insert",
+              "table": "${ (.request.params.uid // .uid) }",
+              "dataMode": "defineBelow",
+              "valuesToSend": "${ ((.) | (if (type==\"object\" and has(\"request\")) then (((.request.body|objects) // {}) + ((.request.params|objects) // {})) else (.) end) | del(.uid)) }"
+            },
+            "then": "end",
+            "output": {
+              "as": "${ {success: true, key: .[0].id, record: $input} }"
+            },
+            "input": {
+              "from": "${ del(.hasTable) }"
+            }
+          }
+        },
+        {
+          "entries": {
+            "call": "core.database",
+            "with": {
+              "operation": "insert",
+              "table": "content_entries",
+              "dataMode": "defineBelow",
+              "valuesToSend": "${ ({content_type_uid: (.request.params.uid // .uid), data: (.request.body.data // .data // .request.body // .), published: (.request.body.published // .published // false)}) | (if (type==\"object\" and has(\"data\")) then (. + {data_json: (.data|tojson)} | del(.data)) else (.) end) }"
+            },
+            "then": "end",
+            "output": {
+              "as": "${ {success: true, key: .[0].id, record: $input} }"
+            },
+            "input": {
+              "from": "${ del(.hasTable) }"
             }
           }
         }
@@ -535,18 +643,83 @@
       },
       "do": [
         {
-          "records": {
-            "call": "ferrisflow.primitive",
+          "findTable": {
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "read",
-              "table": "${ .request.params.uid // .uid }",
-              "input": "${ . }",
-              "ignoreFields": [
-                "uid"
-              ],
-              "keyType": "integer",
-              "fallback": "${ {\"primitive\": \"database\", \"operation\": \"read\", \"table\": \"content_entries\", \"keyType\": \"integer\", \"filter\": {\"content_type_uid\": (.request.params.uid // .uid)}, \"jsonFields\": {\"data\": \"data_json\"}, \"input\": (.)} }"
+              "operation": "listColumns",
+              "table": "${ (.request.params.uid // .uid) }"
+            },
+            "output": {
+              "as": "${ $input + {hasTable: (length > 0)} }"
+            }
+          }
+        },
+        {
+          "route": {
+            "switch": [
+              {
+                "ownTable": {
+                  "when": "${ .hasTable }",
+                  "then": "records"
+                }
+              },
+              {
+                "entries": {
+                  "then": "entries"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "records": {
+            "call": "core.database",
+            "with": {
+              "operation": "select",
+              "table": "${ (.request.params.uid // .uid) }",
+              "returnAll": true,
+              "requireRows": true,
+              "where": [
+                {
+                  "column": "id",
+                  "value": "${ ((((.) | (if (type==\"object\" and has(\"request\")) then (((.request.body|objects) // {}) + ((.request.params|objects) // {})) else (.) end) | del(.uid)) | .id) | (if type==\"string\" then tonumber else (.) end)) }"
+                }
+              ]
+            },
+            "then": "end",
+            "output": {
+              "as": "${ (. | .[0]) }"
+            },
+            "input": {
+              "from": "${ del(.hasTable) }"
+            }
+          }
+        },
+        {
+          "entries": {
+            "call": "core.database",
+            "with": {
+              "operation": "select",
+              "table": "content_entries",
+              "returnAll": true,
+              "requireRows": true,
+              "where": [
+                {
+                  "column": "id",
+                  "value": "${ ((.request.params.id // .id) | (if type==\"string\" then tonumber else (.) end)) }"
+                },
+                {
+                  "column": "content_type_uid",
+                  "value": "${ (.request.params.uid // .uid) }"
+                }
+              ]
+            },
+            "then": "end",
+            "output": {
+              "as": "${ (. | map(if has(\"data_json\") then (. + {data: (.data_json | if type==\"string\" then fromjson else (.) end)} | del(.data_json)) else (.) end) | .[0]) }"
+            },
+            "input": {
+              "from": "${ del(.hasTable) }"
             }
           }
         }
@@ -584,18 +757,76 @@
       },
       "do": [
         {
-          "records": {
-            "call": "ferrisflow.primitive",
+          "findTable": {
+            "call": "core.database",
             "with": {
-              "primitive": "database",
+              "operation": "listColumns",
+              "table": "${ (.request.params.uid // .uid) }"
+            },
+            "output": {
+              "as": "${ $input + {hasTable: (length > 0)} }"
+            }
+          }
+        },
+        {
+          "route": {
+            "switch": [
+              {
+                "ownTable": {
+                  "when": "${ .hasTable }",
+                  "then": "records"
+                }
+              },
+              {
+                "entries": {
+                  "then": "entries"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "records": {
+            "call": "core.database",
+            "with": {
               "operation": "update",
-              "table": "${ .request.params.uid // .uid }",
-              "input": "${ . }",
-              "ignoreFields": [
-                "uid"
+              "table": "${ (.request.params.uid // .uid) }",
+              "dataMode": "defineBelow",
+              "columnsToMatchOn": [
+                "id"
               ],
-              "keyType": "integer",
-              "fallback": "${ {\"primitive\": \"database\", \"operation\": \"update\", \"table\": \"content_entries\", \"keyType\": \"integer\", \"filter\": {\"content_type_uid\": (.request.params.uid // .uid)}, \"jsonFields\": {\"data\": \"data_json\"}, \"input\": ({content_type_uid: (.request.params.uid // .uid), data: (.request.body.data // .data // .request.body // .), published: (.request.body.published // .published // false)}), \"key\": (.request.params.id // .id)} }"
+              "requireRows": true,
+              "valuesToSend": "${ ((((.) | (if (type==\"object\" and has(\"request\")) then (((.request.body|objects) // {}) + ((.request.params|objects) // {})) else (.) end) | del(.uid))) + {id: ((((.) | (if (type==\"object\" and has(\"request\")) then (((.request.body|objects) // {}) + ((.request.params|objects) // {})) else (.) end) | del(.uid)) | .id) | (if type==\"string\" then tonumber else (.) end))}) }"
+            },
+            "then": "end",
+            "output": {
+              "as": "${ {success: true, key: .[0].id, record: $input} }"
+            },
+            "input": {
+              "from": "${ del(.hasTable) }"
+            }
+          }
+        },
+        {
+          "entries": {
+            "call": "core.database",
+            "with": {
+              "operation": "update",
+              "table": "content_entries",
+              "dataMode": "defineBelow",
+              "columnsToMatchOn": [
+                "id",
+                "content_type_uid"
+              ],
+              "requireRows": true,
+              "valuesToSend": "${ ((((({content_type_uid: (.request.params.uid // .uid), data: (.request.body.data // .data // .request.body // .), published: (.request.body.published // .published // false)}) | (if (type==\"object\" and has(\"request\")) then (((.request.body|objects) // {}) + ((.request.params|objects) // {})) else (.) end)) | (if (type==\"object\" and has(\"data\")) then (. + {data_json: (.data|tojson)} | del(.data)) else (.) end)) + {id: ((.request.params.id // .id) | (if type==\"string\" then tonumber else (.) end))}) + {content_type_uid: ((.request.params.uid // .uid))}) }"
+            },
+            "then": "end",
+            "output": {
+              "as": "${ {success: true, key: .[0].id, record: $input} }"
+            },
+            "input": {
+              "from": "${ del(.hasTable) }"
             }
           }
         }
@@ -633,18 +864,83 @@
       },
       "do": [
         {
-          "records": {
-            "call": "ferrisflow.primitive",
+          "findTable": {
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "delete",
-              "table": "${ .request.params.uid // .uid }",
-              "input": "${ . }",
-              "ignoreFields": [
-                "uid"
-              ],
-              "keyType": "integer",
-              "fallback": "${ {\"primitive\": \"database\", \"operation\": \"delete\", \"table\": \"content_entries\", \"keyType\": \"integer\", \"filter\": {\"content_type_uid\": (.request.params.uid // .uid)}, \"jsonFields\": {\"data\": \"data_json\"}, \"input\": (.)} }"
+              "operation": "listColumns",
+              "table": "${ (.request.params.uid // .uid) }"
+            },
+            "output": {
+              "as": "${ $input + {hasTable: (length > 0)} }"
+            }
+          }
+        },
+        {
+          "route": {
+            "switch": [
+              {
+                "ownTable": {
+                  "when": "${ .hasTable }",
+                  "then": "records"
+                }
+              },
+              {
+                "entries": {
+                  "then": "entries"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "records": {
+            "call": "core.database",
+            "with": {
+              "operation": "deleteTable",
+              "table": "${ (.request.params.uid // .uid) }",
+              "deleteCommand": "delete",
+              "requireRows": true,
+              "where": [
+                {
+                  "column": "id",
+                  "value": "${ ((((.) | (if (type==\"object\" and has(\"request\")) then (((.request.body|objects) // {}) + ((.request.params|objects) // {})) else (.) end) | del(.uid)) | .id) | (if type==\"string\" then tonumber else (.) end)) }"
+                }
+              ]
+            },
+            "then": "end",
+            "output": {
+              "as": "${ {success: true, key: .[0].id, record: $input} }"
+            },
+            "input": {
+              "from": "${ del(.hasTable) }"
+            }
+          }
+        },
+        {
+          "entries": {
+            "call": "core.database",
+            "with": {
+              "operation": "deleteTable",
+              "table": "content_entries",
+              "deleteCommand": "delete",
+              "requireRows": true,
+              "where": [
+                {
+                  "column": "id",
+                  "value": "${ ((.request.params.id // .id) | (if type==\"string\" then tonumber else (.) end)) }"
+                },
+                {
+                  "column": "content_type_uid",
+                  "value": "${ (.request.params.uid // .uid) }"
+                }
+              ]
+            },
+            "then": "end",
+            "output": {
+              "as": "${ {success: true, key: .[0].id, record: $input} }"
+            },
+            "input": {
+              "from": "${ del(.hasTable) }"
             }
           }
         }
@@ -672,13 +968,10 @@
         },
         {
           "createTable": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "ensure",
+              "operation": "createTable",
               "table": "${ .definition.uid }",
-              "input": "${ . }",
-              "returnInput": true,
               "columns": "${ [{name: \"id\", type: \"integer\", primaryKey: true}] + (.definition.schema.fields | map({name: .name, type: (if .type == \"integer\" then \"integer\" else if .type == \"number\" then \"number\" else if .type == \"boolean\" then \"boolean\" else \"string\" end end end), required: (.required // false), unique: (.unique // false)})) }"
             },
             "input": {
@@ -754,22 +1047,26 @@
                   }
                 }
               }
+            },
+            "output": {
+              "as": "${ $input }"
             }
           }
         },
         {
           "registerType": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
               "operation": "upsert",
               "table": "content_types",
-              "primaryKey": "uid",
-              "jsonFields": {
-                "schema": "schema_json"
-              },
-              "input": "${ {uid: .definition.uid, display_name: .definition.display_name, schema: .definition.schema} }",
-              "returnInput": true
+              "dataMode": "defineBelow",
+              "columnsToMatchOn": [
+                "uid"
+              ],
+              "valuesToSend": "${ ({uid: .definition.uid, display_name: .definition.display_name, schema: .definition.schema}) | (if (type==\"object\" and has(\"schema\")) then (. + {schema_json: (.schema|tojson)} | del(.schema)) else (.) end) }"
+            },
+            "output": {
+              "as": "${ $input }"
             }
           }
         }
@@ -937,13 +1234,11 @@
         "do": [
           {
             "record": {
-              "call": "ferrisflow.primitive",
+              "call": "core.database",
               "with": {
-                "primitive": "database",
-                "operation": "list",
+                "operation": "select",
                 "table": "{{uid}}",
-                "input": "${ . }",
-                "keyType": "integer"
+                "returnAll": true
               }
             }
           }
@@ -985,13 +1280,12 @@
           },
           {
             "record": {
-              "call": "ferrisflow.primitive",
+              "call": "core.database",
               "with": {
-                "primitive": "database",
-                "operation": "create",
+                "operation": "insert",
                 "table": "{{uid}}",
-                "input": "${ . }",
-                "keyType": "integer"
+                "dataMode": "defineBelow",
+                "valuesToSend": "${ ((.) | (if (type==\"object\" and has(\"request\")) then (((.request.body|objects) // {}) + ((.request.params|objects) // {})) else (.) end)) }"
               },
               "input": {
                 "schema": {
@@ -1000,6 +1294,9 @@
                     "$parameter": "inputSchema"
                   }
                 }
+              },
+              "output": {
+                "as": "${ {success: true, key: .[0].id, record: $input} }"
               }
             }
           }
@@ -1038,13 +1335,21 @@
         "do": [
           {
             "record": {
-              "call": "ferrisflow.primitive",
+              "call": "core.database",
               "with": {
-                "primitive": "database",
-                "operation": "read",
+                "operation": "select",
                 "table": "{{uid}}",
-                "input": "${ . }",
-                "keyType": "integer"
+                "returnAll": true,
+                "requireRows": true,
+                "where": [
+                  {
+                    "column": "id",
+                    "value": "${ ((((.) | (if (type==\"object\" and has(\"request\")) then (((.request.body|objects) // {}) + ((.request.params|objects) // {})) else (.) end)) | .id) | (if type==\"string\" then tonumber else (.) end)) }"
+                  }
+                ]
+              },
+              "output": {
+                "as": "${ (. | .[0]) }"
               }
             }
           }
@@ -1086,13 +1391,16 @@
           },
           {
             "record": {
-              "call": "ferrisflow.primitive",
+              "call": "core.database",
               "with": {
-                "primitive": "database",
                 "operation": "update",
                 "table": "{{uid}}",
-                "input": "${ . }",
-                "keyType": "integer"
+                "dataMode": "defineBelow",
+                "columnsToMatchOn": [
+                  "id"
+                ],
+                "requireRows": true,
+                "valuesToSend": "${ ((((.) | (if (type==\"object\" and has(\"request\")) then (((.request.body|objects) // {}) + ((.request.params|objects) // {})) else (.) end))) + {id: ((((.) | (if (type==\"object\" and has(\"request\")) then (((.request.body|objects) // {}) + ((.request.params|objects) // {})) else (.) end)) | .id) | (if type==\"string\" then tonumber else (.) end))}) }"
               },
               "input": {
                 "schema": {
@@ -1101,6 +1409,9 @@
                     "$parameter": "updateSchema"
                   }
                 }
+              },
+              "output": {
+                "as": "${ {success: true, key: .[0].id, record: $input} }"
               }
             }
           }
@@ -1136,13 +1447,21 @@
         "do": [
           {
             "record": {
-              "call": "ferrisflow.primitive",
+              "call": "core.database",
               "with": {
-                "primitive": "database",
-                "operation": "delete",
+                "operation": "deleteTable",
                 "table": "{{uid}}",
-                "input": "${ . }",
-                "keyType": "integer"
+                "deleteCommand": "delete",
+                "requireRows": true,
+                "where": [
+                  {
+                    "column": "id",
+                    "value": "${ ((((.) | (if (type==\"object\" and has(\"request\")) then (((.request.body|objects) // {}) + ((.request.params|objects) // {})) else (.) end)) | .id) | (if type==\"string\" then tonumber else (.) end)) }"
+                  }
+                ]
+              },
+              "output": {
+                "as": "${ {success: true, key: .[0].id, record: $input} }"
               }
             }
           }

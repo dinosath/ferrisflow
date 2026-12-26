@@ -1,6 +1,6 @@
 //! Workspace variables. A secret one is stored encrypted and its value never comes back.
 
-use super::encryption::EncryptionBar;
+use super::{encryption::EncryptionBar, labels::LabelInputs};
 use crate::parts;
 use ferrisflow_client::{Backend, Remote, Variable, secrets};
 use gpui_kit::assets::IconName;
@@ -8,7 +8,7 @@ use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
+    App, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
     SharedString, Styled as _, Task, Window, div,
     component::{
         ActiveTheme as _, Sizable as _, WindowExt as _,
@@ -66,7 +66,9 @@ impl Variables {
         })
         .detach();
         let title = if variable.is_some() { "Edit variable" } else { "New variable" };
-        window.open_sheet(cx, move |sheet, _, _| sheet.title(title).child(form.clone()));
+        window.open_sheet(cx, move |sheet, _, cx| {
+            sheet.title(title).child(form.clone()).footer(VariableForm::footer(&form, cx))
+        });
     }
 
     fn confirm_delete(&mut self, variable: &Variable, window: &mut Window, cx: &mut Context<Self>) {
@@ -124,7 +126,16 @@ impl Variables {
                     .child(
                         TableCell::new()
                             .w_56()
-                            .child(div().child(variable.name.clone()).test_text(variable.name.clone())),
+                            .child(div().child(variable.name.clone()).test_text(variable.name.clone()))
+                            .when_some(secrets::labels_line(&variable.labels), |cell, line| {
+                                cell.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(line.clone())
+                                        .test_text(line),
+                                )
+                            }),
                     )
                     .child(
                         TableCell::new()
@@ -234,6 +245,7 @@ struct VariableForm {
     name: Entity<InputState>,
     value: Entity<InputState>,
     description: Entity<InputState>,
+    labels: LabelInputs,
     secret: bool,
     saving: bool,
     error: Option<SharedString>,
@@ -261,19 +273,21 @@ impl VariableForm {
                 .default_value(existing.as_ref().filter(|v| !v.secret).and_then(|v| v.value.clone()).unwrap_or_default())
                 .masked(secret)
         });
-        Self { backend, existing, name, value, description, secret, saving: false, error: None }
+        let labels = LabelInputs::new(existing.as_ref().map(|v| &v.labels), window, cx);
+        Self { backend, existing, name, value, description, labels, secret, saving: false, error: None }
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.saving {
             return;
         }
-        let draft = secrets::variable_draft(
+        let mut draft = secrets::variable_draft(
             self.name.read(cx).value().as_ref(),
             self.value.read(cx).value().as_ref(),
             self.secret,
             self.description.read(cx).value().as_ref(),
         );
+        draft.labels = self.labels.read(cx);
         self.saving = true;
         self.error = None;
         cx.notify();
@@ -298,15 +312,45 @@ impl VariableForm {
     }
 }
 
+impl VariableForm {
+    /// The error and the buttons, which stay in view however long the form is.
+    fn footer(form: &Entity<Self>, cx: &App) -> impl IntoElement + use<> {
+        let this = form.read(cx);
+        let (saving, error) = (this.saving, this.error.clone());
+        let (save, cancel) = (form.clone(), form.clone());
+        v_flex()
+            .w_full()
+            .gap_2()
+            .when_some(error, |column, message| {
+                column.child(div().text_sm().text_color(cx.theme().danger).child(message.clone()).test_text(message))
+            })
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        Button::new("save-variable")
+                            .primary()
+                            .label("Save")
+                            .loading(saving)
+                            .disabled(saving)
+                            .on_click(move |_, window, cx| save.update(cx, |this, cx| this.save(window, cx))),
+                    )
+                    .child(
+                        Button::new("cancel-variable")
+                            .label("Cancel")
+                            .on_click(move |_, _, cx| cancel.update(cx, |_, cx| cx.emit(FormEvent::Cancelled))),
+                    ),
+            )
+    }
+}
+
 impl Render for VariableForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
             .gap_4()
-            .when_some(self.error.clone(), |column, message| {
-                column.child(div().text_sm().text_color(cx.theme().danger).child(message.clone()).test_text(message))
-            })
             .child(
-                Form::new()
+                self.labels
+                    .add_to(Form::new()
                     .child(Field::new().label("Name").child(Input::new(&self.name).aria_label("Name")))
                     .child(Field::new().label("Value").child(Input::new(&self.value).mask_toggle().aria_label("Value")))
                     .child(
@@ -322,22 +366,7 @@ impl Render for VariableForm {
                         ),
                     )
                     .child(Field::new().label("Description").child(Input::new(&self.description).aria_label("Description"))),
-            )
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        Button::new("save-variable")
-                            .primary()
-                            .label("Save")
-                            .loading(self.saving)
-                            .disabled(self.saving)
-                            .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
-                    )
-                    .child(
-                        Button::new("cancel-variable")
-                            .label("Cancel")
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(FormEvent::Cancelled))),
+                        "One of this variable's tags, MIME types or schemas. Read it as $secrets.default_<name>.",
                     ),
             )
     }

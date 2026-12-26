@@ -12,6 +12,8 @@ pub struct Model {
     pub value: String,
     pub secret: bool,
     pub description: Option<String>,
+    /// Tags, MIME types, schemas and default slots, as JSON.
+    pub labels_json: String,
     pub created_at: DateTime,
     pub updated_at: DateTime,
 }

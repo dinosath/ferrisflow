@@ -31,7 +31,7 @@ pub use remote::Remote;
 pub use local::LocalBackend;
 pub use types::{
     AiProvider, AiProviderDraft, AuthOptions, ChatReply, Credential, CredentialDraft, CredentialField,
-    CredentialFieldType, CredentialKind, EncryptionStatus, KeyRotation, Variable, VariableDraft, ChatTurn, ContentView, DatabaseTables, Execution,
+    CredentialFieldType, CredentialKind, EncryptionStatus, KeyRotation, Variable, VariableDraft, ChatTurn, ContentView, Labels, DatabaseTables, Execution,
     ExecutionStep, ListQuery, MenuItem, NextRuns, Page, Plugin, Principal, PublicContent, PublicWorkflow, RunOutcome, TableRecords, User, UserDraft, Validation, Workflow, WorkflowDraft,
 };
 

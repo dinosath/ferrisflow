@@ -4,6 +4,8 @@
 //! rules (validation, normalisation, trigger reconciliation). The REST server
 //! maps these calls to HTTP; the desktop and mobile apps call them directly.
 
+pub mod connections;
+pub mod labels;
 pub mod ai;
 pub mod content_views;
 pub mod credential_kinds;

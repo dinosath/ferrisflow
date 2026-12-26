@@ -422,6 +422,7 @@ fn credential_input(draft: &CredentialDraft) -> CredentialInput {
         fields: draft.fields.clone(),
         scope: draft.scope.clone(),
         scope_target: draft.scope_target.clone(),
+        labels: core_labels(&draft.labels),
     }
 }
 
@@ -431,6 +432,16 @@ fn variable_input(draft: &VariableDraft) -> VariableInput {
         value: draft.value.clone(),
         secret: draft.secret,
         description: draft.description.clone(),
+        labels: core_labels(&draft.labels),
+    }
+}
+
+fn core_labels(labels: &crate::Labels) -> ferrisflow_core::services::labels::Labels {
+    ferrisflow_core::services::labels::Labels {
+        tags: labels.tags.clone(),
+        mime_types: labels.mime_types.clone(),
+        schemas: labels.schemas.clone(),
+        default_for: labels.default_for.clone(),
     }
 }
 

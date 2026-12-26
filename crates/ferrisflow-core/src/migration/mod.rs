@@ -14,6 +14,7 @@ mod m20261118_000011_user_passwords;
 mod m20261219_000012_execution_acknowledgements;
 mod m20261221_000013_credentials_and_variables;
 mod m20261222_000014_credential_scopes;
+mod m20261226_000015_labels;
 mod m20261226_000016_plugin_visibility;
 
 pub struct Migrator;
@@ -36,6 +37,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261219_000012_execution_acknowledgements::Migration),
             Box::new(m20261221_000013_credentials_and_variables::Migration),
             Box::new(m20261222_000014_credential_scopes::Migration),
+            Box::new(m20261226_000015_labels::Migration),
             Box::new(m20261226_000016_plugin_visibility::Migration),
         ]
     }

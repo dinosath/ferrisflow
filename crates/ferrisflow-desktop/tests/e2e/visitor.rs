@@ -137,9 +137,6 @@ async fn a_visitor_reads_a_novel_and_gets_the_editing_actions_after_signing_in(c
     ui.assert_no_load_error("the novel");
     ui.click("Novels");
     ui.wait_for_label("Dune");
-    ui.click("Chapters");
-    ui.wait_for_label("Refresh");
-    ui.assert_no_load_error("the chapters");
 
     ui.click("Sign in");
     ui.wait_for_label("Username");
@@ -211,6 +208,5 @@ async fn a_narrow_window_keeps_the_public_menu_and_the_sign_in_button(cx: &mut T
     let _runtime = server.runtime.enter();
     let mut ui = Ui::open(cx, 390., server.backend()).await;
     ui.wait_for_label("Novels");
-    ui.wait_for_label("Chapters");
     ui.wait_for_label("Sign in");
 }

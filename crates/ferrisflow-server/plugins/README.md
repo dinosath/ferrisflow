@@ -30,15 +30,18 @@ private. A page, a view or a workflow (in `document.metadata`) may set its own
 in `createAction`, `actions`, `rowAction` and `rowActions`. An administrator can
 override the manifest on the plugin's screen.
 
-Workflows call `ferrisflow.primitive` with a `primitive` argument:
+Workflows reach Ferrisflow's own database with the `core.database` node of
+`ows-core-nodes`. It needs no connection settings, works on SQLite and PostgreSQL,
+and inside an install hook it belongs to the install transaction. `operation` is
+`select`, `insert`, `update`, `upsert`, `deleteTable`, `executeQuery`,
+`listColumns`, `createTable` or `transaction` (its `statements` are written all
+together or not at all). `requireRows` fails when no row matches, and an upsert
+takes `keepColumns` and `greatestColumns`. `select` returns 50 rows unless
+`returnAll` or `limit` says otherwise.
 
-- `database`: `ensure`, `list`, `read`, `create`, `update`, `upsert`, or `delete` on
-  a named `table`. `ensure` takes typed `columns`; record operations take `input`
-  and optionally `primaryKey` and `key`. `jsonFields` maps JSON properties to text
-  columns. `filter` binds equality conditions; `fallback` selects another database
-  operation if the requested table does not exist. This lets plugin workflows
-  keep access to records in older storage layouts. `ignoreFields` removes routing fields. `returnInput` preserves input
-  for the next task. Identifiers are checked and values are bound parameters.
+For everything else, workflows call `ferrisflow.primitive` with a `primitive` argument:
+
+- `clock.now`: the current time.
 - `workflow.save`: validate and save an OWS `definition`.
 - `workflow.instantiate`: load a named `template` from an installed `plugin`'s
   `workflowTemplates`, substitute `parameters`, then validate and save each
@@ -48,7 +51,7 @@ Workflows call `ferrisflow.primitive` with a `primitive` argument:
 Data tables lists actual database tables and displays their records using the
 shared DataTable component. Plugin datatable views can use the generated REST
 routes at `/api/collections/<content-type-uid>` and the generated workflow names.
-The current database list primitive returns at most 1,000 records.
+Browsing a table shows at most 1,000 records.
 
 ## Novels plugin
 
@@ -63,7 +66,8 @@ registers the bundled provider automatically. Then update the existing
 example with its own `novels` collection; installing both packages is supported.
 
 The Novels page provides **Import novel**, **Refresh**, **Edit**, and **Delete**
-actions. Chapters provides **Read**, **Edit**, and **Delete**. Read displays
+actions. Only Novels is in the navigation; chapters are read from their novel.
+The Chapters page provides **Read**, **Edit**, and **Delete**. Read displays
 sanitized chapter HTML in the workflow dialog. Record creation and editing use
 forms generated from the collection schema; rich text uses a multiline input.
 Workflow results and failures stay visible until the dialog is closed.

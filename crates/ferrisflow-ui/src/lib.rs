@@ -42,6 +42,8 @@ pub fn init(cx: &mut App) {
     cx.text_system().add_fonts(theme::bundled_fonts()).expect("the bundled fonts are valid");
     // Until the stored choice is read, the theme follows the system.
     theme::apply(ferrisflow_client::theme_palette::ThemeChoice::System, cx);
+    // The node editor is drawn in the same theme as the rest of the app.
+    ows_gpui_editor::follow_app_theme(cx);
     palette::bind_keys(cx);
     executions::bind_keys(cx);
 }

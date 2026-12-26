@@ -439,11 +439,10 @@ impl<'a> Workflows<'a> {
     /// Runs a definition without touching the history. Secrets are already taken out of the result.
     async fn execute(&self, definition_json: &str, input: &Value) -> Finished {
         let db = &self.core.db;
-        // The runtime's database primitive holds only a weak reference, so this handle must outlive the run.
+        // The runtime's database node holds only a weak reference, so this handle must outlive the run.
         let database = Arc::new(db.clone());
         let result = async {
-            let definition = parse_ows_document(definition_json)?;
-            let (runtime, secrets) = primitives::runtime_with_secrets(
+            let (runtime, secrets, root) = primitives::runtime_with_secrets(
                 database.clone(),
                 serde_json::from_str(&normalize_ows_json(definition_json)?)
                     .map_err(|error| error.to_string())?,
@@ -452,6 +451,7 @@ impl<'a> Workflows<'a> {
                 },
             )
             .await?;
+            let definition = parse_ows_document(&root.to_string())?;
             let workflow = runtime
                 .register_definition(&definition)
                 .map_err(|error| format!("could not compile OWS workflow: {error}"))?;
@@ -510,12 +510,9 @@ impl<'a> Workflows<'a> {
         if !tables.iter().any(|name| name == table || name == table_name) {
             return Err(CoreError::NotFound("Table not found".to_owned()));
         }
-        let rows = primitives::database(
-            &self.core.db,
-            &json!({ "table": table_name, "operation": "list" }),
-        )
-        .await
-        .map_err(CoreError::Invalid)?;
+        let rows = primitives::records(&self.core.db, table_name)
+            .await
+            .map_err(CoreError::Invalid)?;
         let columns =
             primitives::columns(&self.core.db, table_name).await.map_err(CoreError::Invalid)?;
         Ok(json!({ "columns": columns, "rows": rows }))

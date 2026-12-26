@@ -4,6 +4,7 @@
 //! fetched from `<origin>/assets/icons/`, which the web build ships alongside the wasm.
 
 use gpui_kit::{AssetSource, Result, SharedString};
+use ows_gpui_editor::EditorAssets;
 use std::borrow::Cow;
 
 /// Icons used by Ferrisflow's own views that the component set does not include.
@@ -36,13 +37,13 @@ impl AppAssets {
     /// Component icons compiled into the binary (macOS, Windows, Linux, iOS).
     #[cfg(not(target_family = "wasm"))]
     pub fn embedded() -> Self {
-        Self { components: Box::new(gpui_kit::assets::Assets) }
+        Self { components: Box::new(EditorAssets::new(gpui_kit::assets::Assets)) }
     }
 
     /// Component icons fetched from `endpoint` (the browser). `endpoint` is the page origin.
     #[cfg(target_family = "wasm")]
     pub fn fetched(endpoint: impl Into<SharedString>) -> Self {
-        Self { components: Box::new(gpui_kit::assets::Assets::new(endpoint)) }
+        Self { components: Box::new(EditorAssets::new(gpui_kit::assets::Assets::new(endpoint))) }
     }
 }
 

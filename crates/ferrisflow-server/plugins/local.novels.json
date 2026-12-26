@@ -7,12 +7,6 @@
       "path": "/plugins/local.novels/pages/local_novels_novel",
       "icon": "table",
       "page": "local_novels_novel"
-    },
-    {
-      "label": "Chapters",
-      "path": "/plugins/local.novels/pages/local_novels_chapter",
-      "icon": "table",
-      "page": "local_novels_chapter"
     }
   ],
   "name": "Novels",
@@ -29,7 +23,7 @@
     }
   ],
   "schemaVersion": 1,
-  "version": "0.9.35",
+  "version": "0.10.1",
   "visibility": "public",
   "views": [
     {
@@ -266,13 +260,17 @@
         },
         {
           "loadStoredNovel": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "list",
+              "operation": "select",
               "table": "local_novels_novel",
-              "filter": "${ {source:.novel_url} }",
-              "input": "${ . }"
+              "returnAll": true,
+              "where": [
+                {
+                  "column": "source",
+                  "value": "${ .novel_url }"
+                }
+              ]
             },
             "output": {
               "as": "${ $input + {stored:($output | first)} }"
@@ -487,13 +485,17 @@
         },
         {
           "loadStoredNovel": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "list",
+              "operation": "select",
               "table": "local_novels_novel",
-              "filter": "${ {source:.novel_url} }",
-              "input": "${ . }"
+              "returnAll": true,
+              "where": [
+                {
+                  "column": "source",
+                  "value": "${ .novel_url }"
+                }
+              ]
             },
             "output": {
               "as": "${ $input + {stored:($output | first)} }"
@@ -753,12 +755,35 @@
         },
         {
           "persist": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database.batch",
-              "operations": "${ [{operation:\"upsert\",table:\"local_novels_novel\",conflictKey:\"source\",maxFields:[\"last_downloaded_chapter\"],preserveFields:(if .auto_update_explicit == true then [] else [\"auto_update\"] end),input:{title:.title,author:(.author // \"\"),synopsis:(.synopsis // \"\"),cover:(.cover // \"\"),source:.source,source_site:(.source_site // \"brightnovels.com\"),last_downloaded_chapter:.last_downloaded_chapter,auto_update:(.auto_update == true),last_checked_at:.checkedAt}}] + (.chapters | map({operation:\"upsert\",table:\"local_novels_chapter\",conflictKey:\"source_url\",input:{novel_source:$input.source,number:.number,title:.name,source_url:.url,body:.body,downloaded_at:$input.checkedAt}})) }",
-              "input": "${ . }",
-              "returnInput": true
+              "operation": "transaction",
+              "statements": [
+                {
+                  "operation": "upsert",
+                  "table": "local_novels_novel",
+                  "dataMode": "defineBelow",
+                  "columnsToMatchOn": [
+                    "source"
+                  ],
+                  "greatestColumns": [
+                    "last_downloaded_chapter"
+                  ],
+                  "keepColumns": "${ if .auto_update_explicit == true then [] else [\"auto_update\"] end }",
+                  "valuesToSend": "${ {title:.title,author:(.author // \"\"),synopsis:(.synopsis // \"\"),cover:(.cover // \"\"),source:.source,source_site:(.source_site // \"brightnovels.com\"),last_downloaded_chapter:.last_downloaded_chapter,auto_update:(.auto_update == true),last_checked_at:.checkedAt} }"
+                },
+                {
+                  "operation": "upsert",
+                  "table": "local_novels_chapter",
+                  "columnsToMatchOn": [
+                    "source_url"
+                  ],
+                  "items": "${ .chapters | map({novel_source:$input.source,number:.number,title:.name,source_url:.url,body:.body,downloaded_at:$input.checkedAt}) }"
+                }
+              ]
+            },
+            "output": {
+              "as": "${ $input }"
             }
           }
         }
@@ -890,7 +915,7 @@
       "do": [
         {
           "validateSource": {
-            "set": "${ if (.source_site|ascii_downcase) != \"azurechronicles.com\" then error(\"This crawler only accepts azurechronicles.com sources\") else . end }"
+            "set": "${ if (.source_site|ascii_downcase) != \"azurechronicles.com\" then error(\"This crawler only accepts azurechronicles.com sources\") else (.) end }"
           }
         },
         {
@@ -928,7 +953,7 @@
       "do": [
         {
           "validateSource": {
-            "set": "${ if (.source_site|ascii_downcase) != \"daotranslate.com\" then error(\"This crawler only accepts daotranslate.com sources\") else . end }"
+            "set": "${ if (.source_site|ascii_downcase) != \"daotranslate.com\" then error(\"This crawler only accepts daotranslate.com sources\") else (.) end }"
           }
         },
         {
@@ -966,7 +991,7 @@
       "do": [
         {
           "validateSource": {
-            "set": "${ if (.source_site|ascii_downcase) != \"dragonsheaven.com\" then error(\"This crawler only accepts dragonsheaven.com sources\") else . end }"
+            "set": "${ if (.source_site|ascii_downcase) != \"dragonsheaven.com\" then error(\"This crawler only accepts dragonsheaven.com sources\") else (.) end }"
           }
         },
         {
@@ -1004,7 +1029,7 @@
       "do": [
         {
           "validateSource": {
-            "set": "${ if (.source_site|ascii_downcase) != \"falnarnovels.com\" then error(\"This crawler only accepts falnarnovels.com sources\") else . end }"
+            "set": "${ if (.source_site|ascii_downcase) != \"falnarnovels.com\" then error(\"This crawler only accepts falnarnovels.com sources\") else (.) end }"
           }
         },
         {
@@ -1042,7 +1067,7 @@
       "do": [
         {
           "validateSource": {
-            "set": "${ if (.source_site|ascii_downcase) != \"fenrirealm.com\" then error(\"This crawler only accepts fenrirealm.com sources\") else . end }"
+            "set": "${ if (.source_site|ascii_downcase) != \"fenrirealm.com\" then error(\"This crawler only accepts fenrirealm.com sources\") else (.) end }"
           }
         },
         {
@@ -1080,7 +1105,7 @@
       "do": [
         {
           "validateSource": {
-            "set": "${ if (.source_site|ascii_downcase) != \"hangulplanet.com\" then error(\"This crawler only accepts hangulplanet.com sources\") else . end }"
+            "set": "${ if (.source_site|ascii_downcase) != \"hangulplanet.com\" then error(\"This crawler only accepts hangulplanet.com sources\") else (.) end }"
           }
         },
         {
@@ -1118,7 +1143,7 @@
       "do": [
         {
           "validateSource": {
-            "set": "${ if (.source_site|ascii_downcase) != \"jadescrolls.com\" then error(\"This crawler only accepts jadescrolls.com sources\") else . end }"
+            "set": "${ if (.source_site|ascii_downcase) != \"jadescrolls.com\" then error(\"This crawler only accepts jadescrolls.com sources\") else (.) end }"
           }
         },
         {
@@ -1219,7 +1244,7 @@
       "do": [
         {
           "validateSource": {
-            "set": "${ if (.source_site|ascii_downcase) != \"noveldex.io\" then error(\"This crawler only accepts noveldex.io sources\") else . end }"
+            "set": "${ if (.source_site|ascii_downcase) != \"noveldex.io\" then error(\"This crawler only accepts noveldex.io sources\") else (.) end }"
           }
         },
         {
@@ -1257,7 +1282,7 @@
       "do": [
         {
           "validateSource": {
-            "set": "${ if (.source_site|ascii_downcase) != \"novelupdates.com\" then error(\"This crawler only accepts novelupdates.com sources\") else . end }"
+            "set": "${ if (.source_site|ascii_downcase) != \"novelupdates.com\" then error(\"This crawler only accepts novelupdates.com sources\") else (.) end }"
           }
         },
         {
@@ -1295,7 +1320,7 @@
       "do": [
         {
           "validateSource": {
-            "set": "${ if (.source_site|ascii_downcase) != \"raeinovels.com\" then error(\"This crawler only accepts raeinovels.com sources\") else . end }"
+            "set": "${ if (.source_site|ascii_downcase) != \"raeinovels.com\" then error(\"This crawler only accepts raeinovels.com sources\") else (.) end }"
           }
         },
         {
@@ -1333,7 +1358,7 @@
       "do": [
         {
           "validateSource": {
-            "set": "${ if (.source_site|ascii_downcase) != \"translatinotaku.net\" then error(\"This crawler only accepts translatinotaku.net sources\") else . end }"
+            "set": "${ if (.source_site|ascii_downcase) != \"translatinotaku.net\" then error(\"This crawler only accepts translatinotaku.net sources\") else (.) end }"
           }
         },
         {
@@ -1371,7 +1396,7 @@
       "do": [
         {
           "validateSource": {
-            "set": "${ if (.source_site|ascii_downcase) != \"wetriedtls.com\" then error(\"This crawler only accepts wetriedtls.com sources\") else . end }"
+            "set": "${ if (.source_site|ascii_downcase) != \"wetriedtls.com\" then error(\"This crawler only accepts wetriedtls.com sources\") else (.) end }"
           }
         },
         {
@@ -1409,7 +1434,7 @@
       "do": [
         {
           "validateSource": {
-            "set": "${ if (.source_site|ascii_downcase) != \"wuxiaworld.eu\" then error(\"This crawler only accepts wuxiaworld.eu sources\") else . end }"
+            "set": "${ if (.source_site|ascii_downcase) != \"wuxiaworld.eu\" then error(\"This crawler only accepts wuxiaworld.eu sources\") else (.) end }"
           }
         },
         {
@@ -1499,13 +1524,17 @@
         },
         {
           "loadStoredNovel": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "list",
+              "operation": "select",
               "table": "local_novels_novel",
-              "filter": "${ {source:.novel_url} }",
-              "input": "${ . }"
+              "returnAll": true,
+              "where": [
+                {
+                  "column": "source",
+                  "value": "${ .novel_url }"
+                }
+              ]
             },
             "output": {
               "as": "${ $input + {stored:($output|first)} }"
@@ -1699,13 +1728,17 @@
         },
         {
           "loadStoredNovel": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "list",
+              "operation": "select",
               "table": "local_novels_novel",
-              "filter": "${ {source:.novel_url} }",
-              "input": "${ . }"
+              "returnAll": true,
+              "where": [
+                {
+                  "column": "source",
+                  "value": "${ .novel_url }"
+                }
+              ]
             },
             "output": {
               "as": "${ $input + {stored:($output | first)} }"
@@ -1913,13 +1946,17 @@
         },
         {
           "loadStoredNovel": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "list",
+              "operation": "select",
               "table": "local_novels_novel",
-              "filter": "${ {source:.novel_url} }",
-              "input": "${ . }"
+              "returnAll": true,
+              "where": [
+                {
+                  "column": "source",
+                  "value": "${ .novel_url }"
+                }
+              ]
             },
             "output": {
               "as": "${ $input + {stored:($output|first),nextChapter:(($output|first).last_downloaded_chapter // 0)+1} }"
@@ -2473,14 +2510,17 @@
       "do": [
         {
           "novels": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "list",
+              "operation": "select",
               "table": "local_novels_novel",
-              "filter": {
-                "auto_update": true
-              }
+              "returnAll": true,
+              "where": [
+                {
+                  "column": "auto_update",
+                  "value": true
+                }
+              ]
             },
             "output": {
               "as": "${ {novels:$output} }"
@@ -2510,17 +2550,19 @@
                     },
                     {
                       "recordCheckTime": {
-                        "call": "ferrisflow.primitive",
+                        "call": "core.database",
                         "with": {
-                          "primitive": "database",
                           "operation": "update",
                           "table": "local_novels_novel",
-                          "key": "${ $novel.id }",
-                          "input": "${ {last_checked_at:.checkedAt} }",
-                          "returnInput": true
+                          "dataMode": "defineBelow",
+                          "columnsToMatchOn": [
+                            "id"
+                          ],
+                          "requireRows": true,
+                          "valuesToSend": "${ ((({last_checked_at:.checkedAt})) + {id: ($novel.id)}) }"
                         },
                         "output": {
-                          "as": "${ $input + {checkTimestampSaved:$output} }"
+                          "as": "${ $input + {checkTimestampSaved:($input)} }"
                         }
                       }
                     },
@@ -2627,17 +2669,19 @@
                     },
                     {
                       "recordCheckTime": {
-                        "call": "ferrisflow.primitive",
+                        "call": "core.database",
                         "with": {
-                          "primitive": "database",
                           "operation": "update",
                           "table": "local_novels_novel",
-                          "key": "${ $novel.id }",
-                          "input": "${ {last_checked_at:.checkedAt} }",
-                          "returnInput": true
+                          "dataMode": "defineBelow",
+                          "columnsToMatchOn": [
+                            "id"
+                          ],
+                          "requireRows": true,
+                          "valuesToSend": "${ ((({last_checked_at:.checkedAt})) + {id: ($novel.id)}) }"
                         },
                         "output": {
-                          "as": "${ $input + {checkTimestampSaved:$output} }"
+                          "as": "${ $input + {checkTimestampSaved:($input)} }"
                         }
                       }
                     },
@@ -2744,17 +2788,19 @@
                     },
                     {
                       "recordCheckTime": {
-                        "call": "ferrisflow.primitive",
+                        "call": "core.database",
                         "with": {
-                          "primitive": "database",
                           "operation": "update",
                           "table": "local_novels_novel",
-                          "key": "${ $novel.id }",
-                          "input": "${ {last_checked_at:.checkedAt} }",
-                          "returnInput": true
+                          "dataMode": "defineBelow",
+                          "columnsToMatchOn": [
+                            "id"
+                          ],
+                          "requireRows": true,
+                          "valuesToSend": "${ ((({last_checked_at:.checkedAt})) + {id: ($novel.id)}) }"
                         },
                         "output": {
-                          "as": "${ $input + {checkTimestampSaved:$output} }"
+                          "as": "${ $input + {checkTimestampSaved:($input)} }"
                         }
                       }
                     },
@@ -2861,17 +2907,19 @@
                     },
                     {
                       "recordCheckTime": {
-                        "call": "ferrisflow.primitive",
+                        "call": "core.database",
                         "with": {
-                          "primitive": "database",
                           "operation": "update",
                           "table": "local_novels_novel",
-                          "key": "${ $novel.id }",
-                          "input": "${ {last_checked_at:.checkedAt} }",
-                          "returnInput": true
+                          "dataMode": "defineBelow",
+                          "columnsToMatchOn": [
+                            "id"
+                          ],
+                          "requireRows": true,
+                          "valuesToSend": "${ ((({last_checked_at:.checkedAt})) + {id: ($novel.id)}) }"
                         },
                         "output": {
-                          "as": "${ $input + {checkTimestampSaved:$output} }"
+                          "as": "${ $input + {checkTimestampSaved:($input)} }"
                         }
                       }
                     },
@@ -2978,17 +3026,19 @@
                     },
                     {
                       "recordCheckTime": {
-                        "call": "ferrisflow.primitive",
+                        "call": "core.database",
                         "with": {
-                          "primitive": "database",
                           "operation": "update",
                           "table": "local_novels_novel",
-                          "key": "${ $novel.id }",
-                          "input": "${ {last_checked_at:.checkedAt} }",
-                          "returnInput": true
+                          "dataMode": "defineBelow",
+                          "columnsToMatchOn": [
+                            "id"
+                          ],
+                          "requireRows": true,
+                          "valuesToSend": "${ ((({last_checked_at:.checkedAt})) + {id: ($novel.id)}) }"
                         },
                         "output": {
-                          "as": "${ $input + {checkTimestampSaved:$output} }"
+                          "as": "${ $input + {checkTimestampSaved:($input)} }"
                         }
                       }
                     },
@@ -3095,17 +3145,19 @@
                     },
                     {
                       "recordCheckTime": {
-                        "call": "ferrisflow.primitive",
+                        "call": "core.database",
                         "with": {
-                          "primitive": "database",
                           "operation": "update",
                           "table": "local_novels_novel",
-                          "key": "${ $novel.id }",
-                          "input": "${ {last_checked_at:.checkedAt} }",
-                          "returnInput": true
+                          "dataMode": "defineBelow",
+                          "columnsToMatchOn": [
+                            "id"
+                          ],
+                          "requireRows": true,
+                          "valuesToSend": "${ ((({last_checked_at:.checkedAt})) + {id: ($novel.id)}) }"
                         },
                         "output": {
-                          "as": "${ $input + {checkTimestampSaved:$output} }"
+                          "as": "${ $input + {checkTimestampSaved:($input)} }"
                         }
                       }
                     },
@@ -3212,17 +3264,19 @@
                     },
                     {
                       "recordCheckTime": {
-                        "call": "ferrisflow.primitive",
+                        "call": "core.database",
                         "with": {
-                          "primitive": "database",
                           "operation": "update",
                           "table": "local_novels_novel",
-                          "key": "${ $novel.id }",
-                          "input": "${ {last_checked_at:.checkedAt} }",
-                          "returnInput": true
+                          "dataMode": "defineBelow",
+                          "columnsToMatchOn": [
+                            "id"
+                          ],
+                          "requireRows": true,
+                          "valuesToSend": "${ ((({last_checked_at:.checkedAt})) + {id: ($novel.id)}) }"
                         },
                         "output": {
-                          "as": "${ $input + {checkTimestampSaved:$output} }"
+                          "as": "${ $input + {checkTimestampSaved:($input)} }"
                         }
                       }
                     },
@@ -3329,17 +3383,19 @@
                     },
                     {
                       "recordCheckTime": {
-                        "call": "ferrisflow.primitive",
+                        "call": "core.database",
                         "with": {
-                          "primitive": "database",
                           "operation": "update",
                           "table": "local_novels_novel",
-                          "key": "${ $novel.id }",
-                          "input": "${ {last_checked_at:.checkedAt} }",
-                          "returnInput": true
+                          "dataMode": "defineBelow",
+                          "columnsToMatchOn": [
+                            "id"
+                          ],
+                          "requireRows": true,
+                          "valuesToSend": "${ ((({last_checked_at:.checkedAt})) + {id: ($novel.id)}) }"
                         },
                         "output": {
-                          "as": "${ $input + {checkTimestampSaved:$output} }"
+                          "as": "${ $input + {checkTimestampSaved:($input)} }"
                         }
                       }
                     },
@@ -3446,17 +3502,19 @@
                     },
                     {
                       "recordCheckTime": {
-                        "call": "ferrisflow.primitive",
+                        "call": "core.database",
                         "with": {
-                          "primitive": "database",
                           "operation": "update",
                           "table": "local_novels_novel",
-                          "key": "${ $novel.id }",
-                          "input": "${ {last_checked_at:.checkedAt} }",
-                          "returnInput": true
+                          "dataMode": "defineBelow",
+                          "columnsToMatchOn": [
+                            "id"
+                          ],
+                          "requireRows": true,
+                          "valuesToSend": "${ ((({last_checked_at:.checkedAt})) + {id: ($novel.id)}) }"
                         },
                         "output": {
-                          "as": "${ $input + {checkTimestampSaved:$output} }"
+                          "as": "${ $input + {checkTimestampSaved:($input)} }"
                         }
                       }
                     },
@@ -3563,17 +3621,19 @@
                     },
                     {
                       "recordCheckTime": {
-                        "call": "ferrisflow.primitive",
+                        "call": "core.database",
                         "with": {
-                          "primitive": "database",
                           "operation": "update",
                           "table": "local_novels_novel",
-                          "key": "${ $novel.id }",
-                          "input": "${ {last_checked_at:.checkedAt} }",
-                          "returnInput": true
+                          "dataMode": "defineBelow",
+                          "columnsToMatchOn": [
+                            "id"
+                          ],
+                          "requireRows": true,
+                          "valuesToSend": "${ ((({last_checked_at:.checkedAt})) + {id: ($novel.id)}) }"
                         },
                         "output": {
-                          "as": "${ $input + {checkTimestampSaved:$output} }"
+                          "as": "${ $input + {checkTimestampSaved:($input)} }"
                         }
                       }
                     },
@@ -3680,17 +3740,19 @@
                     },
                     {
                       "recordCheckTime": {
-                        "call": "ferrisflow.primitive",
+                        "call": "core.database",
                         "with": {
-                          "primitive": "database",
                           "operation": "update",
                           "table": "local_novels_novel",
-                          "key": "${ $novel.id }",
-                          "input": "${ {last_checked_at:.checkedAt} }",
-                          "returnInput": true
+                          "dataMode": "defineBelow",
+                          "columnsToMatchOn": [
+                            "id"
+                          ],
+                          "requireRows": true,
+                          "valuesToSend": "${ ((({last_checked_at:.checkedAt})) + {id: ($novel.id)}) }"
                         },
                         "output": {
-                          "as": "${ $input + {checkTimestampSaved:$output} }"
+                          "as": "${ $input + {checkTimestampSaved:($input)} }"
                         }
                       }
                     },
@@ -3797,17 +3859,19 @@
                     },
                     {
                       "recordCheckTime": {
-                        "call": "ferrisflow.primitive",
+                        "call": "core.database",
                         "with": {
-                          "primitive": "database",
                           "operation": "update",
                           "table": "local_novels_novel",
-                          "key": "${ $novel.id }",
-                          "input": "${ {last_checked_at:.checkedAt} }",
-                          "returnInput": true
+                          "dataMode": "defineBelow",
+                          "columnsToMatchOn": [
+                            "id"
+                          ],
+                          "requireRows": true,
+                          "valuesToSend": "${ ((({last_checked_at:.checkedAt})) + {id: ($novel.id)}) }"
                         },
                         "output": {
-                          "as": "${ $input + {checkTimestampSaved:$output} }"
+                          "as": "${ $input + {checkTimestampSaved:($input)} }"
                         }
                       }
                     },
@@ -3914,17 +3978,19 @@
                     },
                     {
                       "recordCheckTime": {
-                        "call": "ferrisflow.primitive",
+                        "call": "core.database",
                         "with": {
-                          "primitive": "database",
                           "operation": "update",
                           "table": "local_novels_novel",
-                          "key": "${ $novel.id }",
-                          "input": "${ {last_checked_at:.checkedAt} }",
-                          "returnInput": true
+                          "dataMode": "defineBelow",
+                          "columnsToMatchOn": [
+                            "id"
+                          ],
+                          "requireRows": true,
+                          "valuesToSend": "${ ((({last_checked_at:.checkedAt})) + {id: ($novel.id)}) }"
                         },
                         "output": {
-                          "as": "${ $input + {checkTimestampSaved:$output} }"
+                          "as": "${ $input + {checkTimestampSaved:($input)} }"
                         }
                       }
                     },
@@ -4031,17 +4097,19 @@
                     },
                     {
                       "recordCheckTime": {
-                        "call": "ferrisflow.primitive",
+                        "call": "core.database",
                         "with": {
-                          "primitive": "database",
                           "operation": "update",
                           "table": "local_novels_novel",
-                          "key": "${ $novel.id }",
-                          "input": "${ {last_checked_at:.checkedAt} }",
-                          "returnInput": true
+                          "dataMode": "defineBelow",
+                          "columnsToMatchOn": [
+                            "id"
+                          ],
+                          "requireRows": true,
+                          "valuesToSend": "${ ((({last_checked_at:.checkedAt})) + {id: ($novel.id)}) }"
                         },
                         "output": {
-                          "as": "${ $input + {checkTimestampSaved:$output} }"
+                          "as": "${ $input + {checkTimestampSaved:($input)} }"
                         }
                       }
                     },
@@ -4148,17 +4216,19 @@
                     },
                     {
                       "recordCheckTime": {
-                        "call": "ferrisflow.primitive",
+                        "call": "core.database",
                         "with": {
-                          "primitive": "database",
                           "operation": "update",
                           "table": "local_novels_novel",
-                          "key": "${ $novel.id }",
-                          "input": "${ {last_checked_at:.checkedAt} }",
-                          "returnInput": true
+                          "dataMode": "defineBelow",
+                          "columnsToMatchOn": [
+                            "id"
+                          ],
+                          "requireRows": true,
+                          "valuesToSend": "${ ((({last_checked_at:.checkedAt})) + {id: ($novel.id)}) }"
                         },
                         "output": {
-                          "as": "${ $input + {checkTimestampSaved:$output} }"
+                          "as": "${ $input + {checkTimestampSaved:($input)} }"
                         }
                       }
                     },
@@ -4265,15 +4335,21 @@
       "do": [
         {
           "novels": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "list",
+              "operation": "select",
               "table": "local_novels_novel",
-              "filter": {
-                "auto_update": true,
-                "source_site": "azurechronicles.com"
-              }
+              "returnAll": true,
+              "where": [
+                {
+                  "column": "auto_update",
+                  "value": true
+                },
+                {
+                  "column": "source_site",
+                  "value": "azurechronicles.com"
+                }
+              ]
             },
             "output": {
               "as": "${ {novels:$output} }"
@@ -4303,17 +4379,19 @@
                     },
                     {
                       "recordCheckTime": {
-                        "call": "ferrisflow.primitive",
+                        "call": "core.database",
                         "with": {
-                          "primitive": "database",
                           "operation": "update",
                           "table": "local_novels_novel",
-                          "key": "${ $novel.id }",
-                          "input": "${ {last_checked_at:.checkedAt} }",
-                          "returnInput": true
+                          "dataMode": "defineBelow",
+                          "columnsToMatchOn": [
+                            "id"
+                          ],
+                          "requireRows": true,
+                          "valuesToSend": "${ ((({last_checked_at:.checkedAt})) + {id: ($novel.id)}) }"
                         },
                         "output": {
-                          "as": "${ $input + {checkTimestampSaved:$output} }"
+                          "as": "${ $input + {checkTimestampSaved:($input)} }"
                         }
                       }
                     },
@@ -4420,15 +4498,21 @@
       "do": [
         {
           "novels": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "list",
+              "operation": "select",
               "table": "local_novels_novel",
-              "filter": {
-                "auto_update": true,
-                "source_site": "daotranslate.com"
-              }
+              "returnAll": true,
+              "where": [
+                {
+                  "column": "auto_update",
+                  "value": true
+                },
+                {
+                  "column": "source_site",
+                  "value": "daotranslate.com"
+                }
+              ]
             },
             "output": {
               "as": "${ {novels:$output} }"
@@ -4458,17 +4542,19 @@
                     },
                     {
                       "recordCheckTime": {
-                        "call": "ferrisflow.primitive",
+                        "call": "core.database",
                         "with": {
-                          "primitive": "database",
                           "operation": "update",
                           "table": "local_novels_novel",
-                          "key": "${ $novel.id }",
-                          "input": "${ {last_checked_at:.checkedAt} }",
-                          "returnInput": true
+                          "dataMode": "defineBelow",
+                          "columnsToMatchOn": [
+                            "id"
+                          ],
+                          "requireRows": true,
+                          "valuesToSend": "${ ((({last_checked_at:.checkedAt})) + {id: ($novel.id)}) }"
                         },
                         "output": {
-                          "as": "${ $input + {checkTimestampSaved:$output} }"
+                          "as": "${ $input + {checkTimestampSaved:($input)} }"
                         }
                       }
                     },
@@ -4575,15 +4661,21 @@
       "do": [
         {
           "novels": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "list",
+              "operation": "select",
               "table": "local_novels_novel",
-              "filter": {
-                "auto_update": true,
-                "source_site": "dragonsheaven.com"
-              }
+              "returnAll": true,
+              "where": [
+                {
+                  "column": "auto_update",
+                  "value": true
+                },
+                {
+                  "column": "source_site",
+                  "value": "dragonsheaven.com"
+                }
+              ]
             },
             "output": {
               "as": "${ {novels:$output} }"
@@ -4613,17 +4705,19 @@
                     },
                     {
                       "recordCheckTime": {
-                        "call": "ferrisflow.primitive",
+                        "call": "core.database",
                         "with": {
-                          "primitive": "database",
                           "operation": "update",
                           "table": "local_novels_novel",
-                          "key": "${ $novel.id }",
-                          "input": "${ {last_checked_at:.checkedAt} }",
-                          "returnInput": true
+                          "dataMode": "defineBelow",
+                          "columnsToMatchOn": [
+                            "id"
+                          ],
+                          "requireRows": true,
+                          "valuesToSend": "${ ((({last_checked_at:.checkedAt})) + {id: ($novel.id)}) }"
                         },
                         "output": {
-                          "as": "${ $input + {checkTimestampSaved:$output} }"
+                          "as": "${ $input + {checkTimestampSaved:($input)} }"
                         }
                       }
                     },
@@ -4730,15 +4824,21 @@
       "do": [
         {
           "novels": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "list",
+              "operation": "select",
               "table": "local_novels_novel",
-              "filter": {
-                "auto_update": true,
-                "source_site": "falnarnovels.com"
-              }
+              "returnAll": true,
+              "where": [
+                {
+                  "column": "auto_update",
+                  "value": true
+                },
+                {
+                  "column": "source_site",
+                  "value": "falnarnovels.com"
+                }
+              ]
             },
             "output": {
               "as": "${ {novels:$output} }"
@@ -4768,17 +4868,19 @@
                     },
                     {
                       "recordCheckTime": {
-                        "call": "ferrisflow.primitive",
+                        "call": "core.database",
                         "with": {
-                          "primitive": "database",
                           "operation": "update",
                           "table": "local_novels_novel",
-                          "key": "${ $novel.id }",
-                          "input": "${ {last_checked_at:.checkedAt} }",
-                          "returnInput": true
+                          "dataMode": "defineBelow",
+                          "columnsToMatchOn": [
+                            "id"
+                          ],
+                          "requireRows": true,
+                          "valuesToSend": "${ ((({last_checked_at:.checkedAt})) + {id: ($novel.id)}) }"
                         },
                         "output": {
-                          "as": "${ $input + {checkTimestampSaved:$output} }"
+                          "as": "${ $input + {checkTimestampSaved:($input)} }"
                         }
                       }
                     },
@@ -4885,15 +4987,21 @@
       "do": [
         {
           "novels": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "list",
+              "operation": "select",
               "table": "local_novels_novel",
-              "filter": {
-                "auto_update": true,
-                "source_site": "fenrirealm.com"
-              }
+              "returnAll": true,
+              "where": [
+                {
+                  "column": "auto_update",
+                  "value": true
+                },
+                {
+                  "column": "source_site",
+                  "value": "fenrirealm.com"
+                }
+              ]
             },
             "output": {
               "as": "${ {novels:$output} }"
@@ -4923,17 +5031,19 @@
                     },
                     {
                       "recordCheckTime": {
-                        "call": "ferrisflow.primitive",
+                        "call": "core.database",
                         "with": {
-                          "primitive": "database",
                           "operation": "update",
                           "table": "local_novels_novel",
-                          "key": "${ $novel.id }",
-                          "input": "${ {last_checked_at:.checkedAt} }",
-                          "returnInput": true
+                          "dataMode": "defineBelow",
+                          "columnsToMatchOn": [
+                            "id"
+                          ],
+                          "requireRows": true,
+                          "valuesToSend": "${ ((({last_checked_at:.checkedAt})) + {id: ($novel.id)}) }"
                         },
                         "output": {
-                          "as": "${ $input + {checkTimestampSaved:$output} }"
+                          "as": "${ $input + {checkTimestampSaved:($input)} }"
                         }
                       }
                     },
@@ -5040,15 +5150,21 @@
       "do": [
         {
           "novels": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "list",
+              "operation": "select",
               "table": "local_novels_novel",
-              "filter": {
-                "auto_update": true,
-                "source_site": "hangulplanet.com"
-              }
+              "returnAll": true,
+              "where": [
+                {
+                  "column": "auto_update",
+                  "value": true
+                },
+                {
+                  "column": "source_site",
+                  "value": "hangulplanet.com"
+                }
+              ]
             },
             "output": {
               "as": "${ {novels:$output} }"
@@ -5078,17 +5194,19 @@
                     },
                     {
                       "recordCheckTime": {
-                        "call": "ferrisflow.primitive",
+                        "call": "core.database",
                         "with": {
-                          "primitive": "database",
                           "operation": "update",
                           "table": "local_novels_novel",
-                          "key": "${ $novel.id }",
-                          "input": "${ {last_checked_at:.checkedAt} }",
-                          "returnInput": true
+                          "dataMode": "defineBelow",
+                          "columnsToMatchOn": [
+                            "id"
+                          ],
+                          "requireRows": true,
+                          "valuesToSend": "${ ((({last_checked_at:.checkedAt})) + {id: ($novel.id)}) }"
                         },
                         "output": {
-                          "as": "${ $input + {checkTimestampSaved:$output} }"
+                          "as": "${ $input + {checkTimestampSaved:($input)} }"
                         }
                       }
                     },
@@ -5195,15 +5313,21 @@
       "do": [
         {
           "novels": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "list",
+              "operation": "select",
               "table": "local_novels_novel",
-              "filter": {
-                "auto_update": true,
-                "source_site": "jadescrolls.com"
-              }
+              "returnAll": true,
+              "where": [
+                {
+                  "column": "auto_update",
+                  "value": true
+                },
+                {
+                  "column": "source_site",
+                  "value": "jadescrolls.com"
+                }
+              ]
             },
             "output": {
               "as": "${ {novels:$output} }"
@@ -5233,17 +5357,19 @@
                     },
                     {
                       "recordCheckTime": {
-                        "call": "ferrisflow.primitive",
+                        "call": "core.database",
                         "with": {
-                          "primitive": "database",
                           "operation": "update",
                           "table": "local_novels_novel",
-                          "key": "${ $novel.id }",
-                          "input": "${ {last_checked_at:.checkedAt} }",
-                          "returnInput": true
+                          "dataMode": "defineBelow",
+                          "columnsToMatchOn": [
+                            "id"
+                          ],
+                          "requireRows": true,
+                          "valuesToSend": "${ ((({last_checked_at:.checkedAt})) + {id: ($novel.id)}) }"
                         },
                         "output": {
-                          "as": "${ $input + {checkTimestampSaved:$output} }"
+                          "as": "${ $input + {checkTimestampSaved:($input)} }"
                         }
                       }
                     },
@@ -5350,15 +5476,21 @@
       "do": [
         {
           "novels": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "list",
+              "operation": "select",
               "table": "local_novels_novel",
-              "filter": {
-                "auto_update": true,
-                "source_site": "mistminthaven.com"
-              }
+              "returnAll": true,
+              "where": [
+                {
+                  "column": "auto_update",
+                  "value": true
+                },
+                {
+                  "column": "source_site",
+                  "value": "mistminthaven.com"
+                }
+              ]
             },
             "output": {
               "as": "${ {novels:$output} }"
@@ -5388,17 +5520,19 @@
                     },
                     {
                       "recordCheckTime": {
-                        "call": "ferrisflow.primitive",
+                        "call": "core.database",
                         "with": {
-                          "primitive": "database",
                           "operation": "update",
                           "table": "local_novels_novel",
-                          "key": "${ $novel.id }",
-                          "input": "${ {last_checked_at:.checkedAt} }",
-                          "returnInput": true
+                          "dataMode": "defineBelow",
+                          "columnsToMatchOn": [
+                            "id"
+                          ],
+                          "requireRows": true,
+                          "valuesToSend": "${ ((({last_checked_at:.checkedAt})) + {id: ($novel.id)}) }"
                         },
                         "output": {
-                          "as": "${ $input + {checkTimestampSaved:$output} }"
+                          "as": "${ $input + {checkTimestampSaved:($input)} }"
                         }
                       }
                     },
@@ -5505,15 +5639,21 @@
       "do": [
         {
           "novels": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "list",
+              "operation": "select",
               "table": "local_novels_novel",
-              "filter": {
-                "auto_update": true,
-                "source_site": "noveldex.io"
-              }
+              "returnAll": true,
+              "where": [
+                {
+                  "column": "auto_update",
+                  "value": true
+                },
+                {
+                  "column": "source_site",
+                  "value": "noveldex.io"
+                }
+              ]
             },
             "output": {
               "as": "${ {novels:$output} }"
@@ -5543,17 +5683,19 @@
                     },
                     {
                       "recordCheckTime": {
-                        "call": "ferrisflow.primitive",
+                        "call": "core.database",
                         "with": {
-                          "primitive": "database",
                           "operation": "update",
                           "table": "local_novels_novel",
-                          "key": "${ $novel.id }",
-                          "input": "${ {last_checked_at:.checkedAt} }",
-                          "returnInput": true
+                          "dataMode": "defineBelow",
+                          "columnsToMatchOn": [
+                            "id"
+                          ],
+                          "requireRows": true,
+                          "valuesToSend": "${ ((({last_checked_at:.checkedAt})) + {id: ($novel.id)}) }"
                         },
                         "output": {
-                          "as": "${ $input + {checkTimestampSaved:$output} }"
+                          "as": "${ $input + {checkTimestampSaved:($input)} }"
                         }
                       }
                     },
@@ -5660,15 +5802,21 @@
       "do": [
         {
           "novels": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "list",
+              "operation": "select",
               "table": "local_novels_novel",
-              "filter": {
-                "auto_update": true,
-                "source_site": "novelupdates.com"
-              }
+              "returnAll": true,
+              "where": [
+                {
+                  "column": "auto_update",
+                  "value": true
+                },
+                {
+                  "column": "source_site",
+                  "value": "novelupdates.com"
+                }
+              ]
             },
             "output": {
               "as": "${ {novels:$output} }"
@@ -5698,17 +5846,19 @@
                     },
                     {
                       "recordCheckTime": {
-                        "call": "ferrisflow.primitive",
+                        "call": "core.database",
                         "with": {
-                          "primitive": "database",
                           "operation": "update",
                           "table": "local_novels_novel",
-                          "key": "${ $novel.id }",
-                          "input": "${ {last_checked_at:.checkedAt} }",
-                          "returnInput": true
+                          "dataMode": "defineBelow",
+                          "columnsToMatchOn": [
+                            "id"
+                          ],
+                          "requireRows": true,
+                          "valuesToSend": "${ ((({last_checked_at:.checkedAt})) + {id: ($novel.id)}) }"
                         },
                         "output": {
-                          "as": "${ $input + {checkTimestampSaved:$output} }"
+                          "as": "${ $input + {checkTimestampSaved:($input)} }"
                         }
                       }
                     },
@@ -5815,15 +5965,21 @@
       "do": [
         {
           "novels": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "list",
+              "operation": "select",
               "table": "local_novels_novel",
-              "filter": {
-                "auto_update": true,
-                "source_site": "raeinovels.com"
-              }
+              "returnAll": true,
+              "where": [
+                {
+                  "column": "auto_update",
+                  "value": true
+                },
+                {
+                  "column": "source_site",
+                  "value": "raeinovels.com"
+                }
+              ]
             },
             "output": {
               "as": "${ {novels:$output} }"
@@ -5853,17 +6009,19 @@
                     },
                     {
                       "recordCheckTime": {
-                        "call": "ferrisflow.primitive",
+                        "call": "core.database",
                         "with": {
-                          "primitive": "database",
                           "operation": "update",
                           "table": "local_novels_novel",
-                          "key": "${ $novel.id }",
-                          "input": "${ {last_checked_at:.checkedAt} }",
-                          "returnInput": true
+                          "dataMode": "defineBelow",
+                          "columnsToMatchOn": [
+                            "id"
+                          ],
+                          "requireRows": true,
+                          "valuesToSend": "${ ((({last_checked_at:.checkedAt})) + {id: ($novel.id)}) }"
                         },
                         "output": {
-                          "as": "${ $input + {checkTimestampSaved:$output} }"
+                          "as": "${ $input + {checkTimestampSaved:($input)} }"
                         }
                       }
                     },
@@ -5970,15 +6128,21 @@
       "do": [
         {
           "novels": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "list",
+              "operation": "select",
               "table": "local_novels_novel",
-              "filter": {
-                "auto_update": true,
-                "source_site": "translatinotaku.net"
-              }
+              "returnAll": true,
+              "where": [
+                {
+                  "column": "auto_update",
+                  "value": true
+                },
+                {
+                  "column": "source_site",
+                  "value": "translatinotaku.net"
+                }
+              ]
             },
             "output": {
               "as": "${ {novels:$output} }"
@@ -6008,17 +6172,19 @@
                     },
                     {
                       "recordCheckTime": {
-                        "call": "ferrisflow.primitive",
+                        "call": "core.database",
                         "with": {
-                          "primitive": "database",
                           "operation": "update",
                           "table": "local_novels_novel",
-                          "key": "${ $novel.id }",
-                          "input": "${ {last_checked_at:.checkedAt} }",
-                          "returnInput": true
+                          "dataMode": "defineBelow",
+                          "columnsToMatchOn": [
+                            "id"
+                          ],
+                          "requireRows": true,
+                          "valuesToSend": "${ ((({last_checked_at:.checkedAt})) + {id: ($novel.id)}) }"
                         },
                         "output": {
-                          "as": "${ $input + {checkTimestampSaved:$output} }"
+                          "as": "${ $input + {checkTimestampSaved:($input)} }"
                         }
                       }
                     },
@@ -6125,15 +6291,21 @@
       "do": [
         {
           "novels": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "list",
+              "operation": "select",
               "table": "local_novels_novel",
-              "filter": {
-                "auto_update": true,
-                "source_site": "wetriedtls.com"
-              }
+              "returnAll": true,
+              "where": [
+                {
+                  "column": "auto_update",
+                  "value": true
+                },
+                {
+                  "column": "source_site",
+                  "value": "wetriedtls.com"
+                }
+              ]
             },
             "output": {
               "as": "${ {novels:$output} }"
@@ -6163,17 +6335,19 @@
                     },
                     {
                       "recordCheckTime": {
-                        "call": "ferrisflow.primitive",
+                        "call": "core.database",
                         "with": {
-                          "primitive": "database",
                           "operation": "update",
                           "table": "local_novels_novel",
-                          "key": "${ $novel.id }",
-                          "input": "${ {last_checked_at:.checkedAt} }",
-                          "returnInput": true
+                          "dataMode": "defineBelow",
+                          "columnsToMatchOn": [
+                            "id"
+                          ],
+                          "requireRows": true,
+                          "valuesToSend": "${ ((({last_checked_at:.checkedAt})) + {id: ($novel.id)}) }"
                         },
                         "output": {
-                          "as": "${ $input + {checkTimestampSaved:$output} }"
+                          "as": "${ $input + {checkTimestampSaved:($input)} }"
                         }
                       }
                     },
@@ -6280,15 +6454,21 @@
       "do": [
         {
           "novels": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "list",
+              "operation": "select",
               "table": "local_novels_novel",
-              "filter": {
-                "auto_update": true,
-                "source_site": "wuxiaworld.eu"
-              }
+              "returnAll": true,
+              "where": [
+                {
+                  "column": "auto_update",
+                  "value": true
+                },
+                {
+                  "column": "source_site",
+                  "value": "wuxiaworld.eu"
+                }
+              ]
             },
             "output": {
               "as": "${ {novels:$output} }"
@@ -6318,17 +6498,19 @@
                     },
                     {
                       "recordCheckTime": {
-                        "call": "ferrisflow.primitive",
+                        "call": "core.database",
                         "with": {
-                          "primitive": "database",
                           "operation": "update",
                           "table": "local_novels_novel",
-                          "key": "${ $novel.id }",
-                          "input": "${ {last_checked_at:.checkedAt} }",
-                          "returnInput": true
+                          "dataMode": "defineBelow",
+                          "columnsToMatchOn": [
+                            "id"
+                          ],
+                          "requireRows": true,
+                          "valuesToSend": "${ ((({last_checked_at:.checkedAt})) + {id: ($novel.id)}) }"
                         },
                         "output": {
-                          "as": "${ $input + {checkTimestampSaved:$output} }"
+                          "as": "${ $input + {checkTimestampSaved:($input)} }"
                         }
                       }
                     },
@@ -6435,15 +6617,21 @@
       "do": [
         {
           "novels": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "list",
+              "operation": "select",
               "table": "local_novels_novel",
-              "filter": {
-                "auto_update": true,
-                "source_site": "brightnovels.com"
-              }
+              "returnAll": true,
+              "where": [
+                {
+                  "column": "auto_update",
+                  "value": true
+                },
+                {
+                  "column": "source_site",
+                  "value": "brightnovels.com"
+                }
+              ]
             },
             "output": {
               "as": "${ {novels:$output} }"
@@ -6473,17 +6661,19 @@
                     },
                     {
                       "recordCheckTime": {
-                        "call": "ferrisflow.primitive",
+                        "call": "core.database",
                         "with": {
-                          "primitive": "database",
                           "operation": "update",
                           "table": "local_novels_novel",
-                          "key": "${ $novel.id }",
-                          "input": "${ {last_checked_at:.checkedAt} }",
-                          "returnInput": true
+                          "dataMode": "defineBelow",
+                          "columnsToMatchOn": [
+                            "id"
+                          ],
+                          "requireRows": true,
+                          "valuesToSend": "${ ((({last_checked_at:.checkedAt})) + {id: ($novel.id)}) }"
                         },
                         "output": {
-                          "as": "${ $input + {checkTimestampSaved:$output} }"
+                          "as": "${ $input + {checkTimestampSaved:($input)} }"
                         }
                       }
                     },

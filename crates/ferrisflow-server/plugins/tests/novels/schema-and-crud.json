@@ -57,11 +57,11 @@
     },
     {
       "read_chapters": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database",
-          "operation": "list",
-          "table": "local_novels_chapter"
+          "operation": "select",
+          "table": "local_novels_chapter",
+          "returnAll": true
         },
         "output": {
           "as": "${ $input + {chapters:$output} }"
@@ -75,14 +75,17 @@
     },
     {
       "loadCreateWorkflow": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database",
-          "operation": "list",
+          "operation": "select",
           "table": "workflows",
-          "filter": {
-            "name": "local.novels \u00b7 local_novels_chapter-create"
-          }
+          "returnAll": true,
+          "where": [
+            {
+              "column": "name",
+              "value": "local.novels \u00b7 local_novels_chapter-create"
+            }
+          ]
         },
         "output": {
           "as": "${ $input + {createWorkflows:$output} }"
@@ -91,14 +94,17 @@
     },
     {
       "loadReadWorkflow": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database",
-          "operation": "list",
+          "operation": "select",
           "table": "workflows",
-          "filter": {
-            "name": "local.novels \u00b7 local_novels_chapter-read"
-          }
+          "returnAll": true,
+          "where": [
+            {
+              "column": "name",
+              "value": "local.novels \u00b7 local_novels_chapter-read"
+            }
+          ]
         },
         "output": {
           "as": "${ $input + {readWorkflows:$output} }"

@@ -37,6 +37,7 @@ pub fn entries(workflows: &[Workflow], plugins: &[Plugin], tables_found: &[Strin
         ("Settings".to_owned(), Route::Settings(SettingsTab::General)),
         ("New workflow".to_owned(), Route::NewWorkflow),
         ("Open settings".to_owned(), Route::Settings(SettingsTab::General)),
+        ("Connections".to_owned(), Route::Settings(SettingsTab::Connections)),
         ("Credentials".to_owned(), Route::Settings(SettingsTab::Credentials)),
         ("Variables".to_owned(), Route::Settings(SettingsTab::Variables)),
         ("Open account".to_owned(), Route::Settings(SettingsTab::Account)),

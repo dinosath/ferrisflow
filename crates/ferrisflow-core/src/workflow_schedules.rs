@@ -31,7 +31,7 @@ async fn watch(state: AppState, refresh: Duration) {
             for definition in
                 definitions.into_iter().filter(|definition| definition.get("schedule").is_some())
             {
-                let (runtime, _) = primitives::runtime_with_secrets(db.clone(), definition, async |declared| {
+                let (runtime, ..) = primitives::runtime_with_secrets(db.clone(), definition, async |declared| {
                     state.secrets().resolve_for(&declared).await.map_err(|error| error.to_string())
                 })
                 .await?;
@@ -49,7 +49,7 @@ async fn watch(state: AppState, refresh: Duration) {
     }
 }
 
-/// A digest of the secret values the scheduled workflows declare. Empty when they use none.
+/// A digest of the secret values and connections the scheduled workflows may use.
 async fn secrets_fingerprint(state: &AppState, definitions: &[Value]) -> String {
     use sha2::{Digest, Sha256};
     let scheduled = definitions
@@ -57,7 +57,12 @@ async fn secrets_fingerprint(state: &AppState, definitions: &[Value]) -> String 
         .filter(|definition| definition.get("schedule").is_some())
         .cloned()
         .collect::<Vec<_>>();
-    let declared = crate::services::secrets::declarations(&scheduled);
+    let mut bound = scheduled.clone();
+    if let Err(error) = crate::services::connections::bind(&state.db, &mut bound).await {
+        tracing::warn!(%error, "a scheduled workflow names a connection that is not there");
+        return "unbound".into();
+    }
+    let declared = crate::services::secrets::declarations(&bound);
     if declared.iter().all(|declared| declared.names.is_empty()) {
         return String::new();
     }

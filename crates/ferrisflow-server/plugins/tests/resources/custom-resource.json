@@ -55,11 +55,11 @@
     },
     {
       "read_settings": {
-        "call": "ferrisflow.primitive",
+        "call": "core.database",
         "with": {
-          "primitive": "database",
-          "operation": "list",
-          "table": "test_settings"
+          "operation": "select",
+          "table": "test_settings",
+          "returnAll": true
         },
         "output": {
           "as": "${ $input + {settings:$output} }"

@@ -127,7 +127,7 @@ mod tests {
         let app = app().await;
         let (status, kinds) = call(&app, "GET", "/api/credential-kinds", None).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(kinds["data"].as_array().unwrap().len(), 6);
+        assert_eq!(kinds["data"].as_array().unwrap().len(), 9);
 
         let (status, created) = call(
             &app,

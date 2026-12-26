@@ -40,7 +40,7 @@ fn fields(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 }
 
 fn credential_input(name: &str, kind: &str, pairs: &[(&str, &str)]) -> CredentialInput {
-    CredentialInput { name: name.into(), kind: kind.into(), description: None, fields: fields(pairs), scope: None, scope_target: None }
+    CredentialInput { name: name.into(), kind: kind.into(), description: None, fields: fields(pairs), scope: None, scope_target: None, labels: Default::default() }
 }
 
 fn scoped(name: &str, scope: &str, target: &str) -> CredentialInput {
@@ -62,7 +62,7 @@ fn named(namespace: &str, name: &str, secret_names: &[&str]) -> ExecuteRequest {
 }
 
 fn variable_input(name: &str, value: &str, secret: bool) -> VariableInput {
-    VariableInput { name: name.into(), value: Some(value.into()), secret, description: None }
+    VariableInput { name: name.into(), value: Some(value.into()), secret, description: None, labels: Default::default() }
 }
 
 fn echo(secret_names: &[&str], expression: &str) -> ExecuteRequest {

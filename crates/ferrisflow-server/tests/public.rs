@@ -116,7 +116,7 @@ async fn a_visitor_finds_the_novels_pages_without_the_editing_actions() {
     let (status, content) = visit(&app, "/api/public").await;
     assert_eq!(status, StatusCode::OK);
     let labels: Vec<_> = content["menu_items"].as_array().unwrap().iter().map(|item| &item["label"]).collect();
-    assert_eq!(labels, ["Novels", "Chapters"]);
+    assert_eq!(labels, ["Novels"]);
     assert_eq!(content["workflows"], json!([]), "the plugin's workflows are not listed");
 
     let (status, plugin) = visit(&app, "/api/plugins/local.novels").await;

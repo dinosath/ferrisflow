@@ -15,7 +15,7 @@ use gpui_kit::{
         alert::Alert,
         button::Button,
         h_flex,
-        input::{Input, InputEvent, InputState, TextareaState},
+        input::{Input, InputEvent, InputState},
         spinner::Spinner,
         v_flex,
     },
@@ -32,8 +32,8 @@ impl EventEmitter<AssistantEvent> for AssistantPanel {}
 
 pub struct AssistantPanel {
     backend: Rc<dyn Backend>,
-    /// The editor's definition field, read when a question is sent.
-    definition: Entity<TextareaState>,
+    /// The node editor, whose definition is read when a question is sent.
+    editor: Entity<ows_gpui_editor::WorkflowEditor>,
     prompt: Entity<InputState>,
     history: Vec<ChatTurn>,
     waiting: bool,
@@ -44,7 +44,7 @@ pub struct AssistantPanel {
 impl AssistantPanel {
     pub fn new(
         backend: Rc<dyn Backend>,
-        definition: Entity<TextareaState>,
+        editor: Entity<ows_gpui_editor::WorkflowEditor>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -54,7 +54,7 @@ impl AssistantPanel {
                 this.send(window, cx);
             }
         });
-        Self { backend, definition, prompt, history: Vec::new(), waiting: false, error: None, _enter: enter }
+        Self { backend, editor, prompt, history: Vec::new(), waiting: false, error: None, _enter: enter }
     }
 
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -62,7 +62,7 @@ impl AssistantPanel {
         if text.is_empty() || self.waiting {
             return;
         }
-        let definition = self.definition.read(cx).value().to_string();
+        let definition = self.editor.read(cx).definition().to_owned();
         let history = self.history.clone();
         self.history.push(ChatTurn { role: "user".into(), content: text.clone() });
         self.prompt.update(cx, |state, cx| state.set_value("", window, cx));

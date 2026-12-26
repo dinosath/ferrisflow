@@ -14,10 +14,9 @@
       "do": [
         {
           "responses": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "ensure",
+              "operation": "createTable",
               "table": "test_http_responses",
               "columns": [
                 {
@@ -34,15 +33,17 @@
                   "type": "boolean"
                 }
               ]
+            },
+            "output": {
+              "as": "${ {table: (\"test_http_responses\")} }"
             }
           }
         },
         {
           "requests": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "ensure",
+              "operation": "createTable",
               "table": "test_http_requests",
               "columns": [
                 {
@@ -55,6 +56,9 @@
                   "type": "string"
                 }
               ]
+            },
+            "output": {
+              "as": "${ {table: (\"test_http_requests\")} }"
             }
           }
         }
@@ -70,30 +74,35 @@
       "do": [
         {
           "recordRequest": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "create",
+              "operation": "insert",
               "table": "test_http_requests",
-              "input": "${ {endpoint:.endpoint} }"
+              "dataMode": "defineBelow",
+              "valuesToSend": "${ ({endpoint:.endpoint}) }"
             },
             "output": {
-              "as": "${ $input + {requestLog:$output} }"
+              "as": "${ $input + {requestLog:({success: true, key: .[0].id, record: $input})} }"
             }
           }
         },
         {
           "readResponse": {
-            "call": "ferrisflow.primitive",
+            "call": "core.database",
             "with": {
-              "primitive": "database",
-              "operation": "read",
+              "operation": "select",
               "table": "test_http_responses",
-              "primaryKey": "url",
-              "key": "${ .endpoint }",
-              "jsonFields": {
-                "response": "response_json"
-              }
+              "returnAll": true,
+              "requireRows": true,
+              "where": [
+                {
+                  "column": "url",
+                  "value": "${ (.endpoint) }"
+                }
+              ]
+            },
+            "output": {
+              "as": "${ (. | map(if has(\"response_json\") then (. + {response: (.response_json | if type==\"string\" then fromjson else (.) end)} | del(.response_json)) else (.) end) | .[0]) }"
             }
           }
         },

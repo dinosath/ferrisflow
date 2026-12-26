@@ -16,7 +16,7 @@ use gpui_kit::{
     Context, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
     Subscription, Task, Window, div,
     component::{
-        ActiveTheme as _, Sizable as _,
+        Sizable as _,
         button::{Button, ButtonVariants as _},
         empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle},
         h_flex,
@@ -258,7 +258,6 @@ impl Render for DataTableView {
                     .overflow_y_scrollbar()
                     .gap_3()
                     .p_6()
-                    .child(div().text_color(cx.theme().muted_foreground).child(format!("Data from {}.", self.loaded.plugin_name)))
                     .child(body),
             )
     }
