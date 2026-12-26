@@ -1,6 +1,6 @@
 //! Workflow primitives and the runtime workflows run on. Resource semantics belong to plugin
 //! workflows, which reach the database through the `core.database` node.
-use crate::app_database::HostDatabase;
+use crate::app_database::{CoreDatabase, HostDatabase};
 use crate::models::{plugin, workflow};
 use sea_orm::{
     ActiveModelTrait, ConnectionTrait, DatabaseBackend, EntityTrait, FromQueryResult,
@@ -266,7 +266,10 @@ pub async fn runtime_with_secrets<C: ConnectionTrait + TransactionTrait + Send +
             backend: db.get_database_backend(),
         }));
     let builder = ows::Runtime::builder().with_secrets(secrets.values).with_policy(policy);
-    let runtime = ows_core_nodes::register(builder, Arc::new(session), Arc::new(ows_core_nodes::host::Headless::default()))
+    let session = Arc::new(session);
+    let database = CoreDatabase { session: session.clone(), backend: db.get_database_backend() };
+    let runtime = ows_core_nodes::register(builder, session, Arc::new(ows_core_nodes::host::Headless::default()))
+        .register_function("core.database", Arc::new(database))
         .register_function("ferrisflow.primitive", Arc::new(Function(Arc::downgrade(&db))))
         .build()
         .map_err(err)?;

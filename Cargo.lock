@@ -3614,6 +3614,7 @@ dependencies = [
  "serde_yaml",
  "serverless_workflow_core",
  "sha2 0.10.9",
+ "testcontainers",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

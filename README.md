@@ -150,10 +150,44 @@ Browsing the rows of those tables needs `ferrisflow:admin`, through the API as
 well.
 
 Workflows can use the server's own database, except the `users`, `app_settings`,
-`credentials`, `variables` and `database_events` tables: SQL that names one is
-refused, and so are database triggers on them. On SQLite that is complete. On
-PostgreSQL the known ways around it are refused too, but treat write access as a
-high level of trust there, and don't run Ferrisflow as a database superuser.
+`credentials`, `variables`, `ai_providers`, `database_events`,
+`database_trigger_registry` and `seaql_migrations` tables: a statement that names
+one is refused, and so are database triggers on them.
+
+On SQLite that check is complete. On PostgreSQL it can't be, because functions
+such as `ts_stat` run SQL that arrives as a string. There, the node's `select`,
+`insert`, `update`, `upsert` and `deleteTable` operations run as before, but SQL a
+workflow writes itself (`executeQuery`) logs in as a second role that has no
+rights on those tables.
+
+Ferrisflow creates that role itself when the role in `DATABASE_URL` may create
+roles and a master key is set. Otherwise, create it and name it:
+
+```sql
+CREATE ROLE ferrisflow_workflow LOGIN PASSWORD '...';
+```
+
+```sh
+FERRISFLOW_WORKFLOW_DATABASE_URL=postgres://ferrisflow_workflow:...@host:5432/ferrisflow
+```
+
+Without a role, or with one that is a superuser or can reach a protected table,
+hand-written SQL is refused. It runs on its own connection, so it is not part of
+a plugin install's transaction and cannot create tables (use `createTable`).
+
+A workflow can also open a connection to any server it names, so **give every
+database a password** (no `trust` or password-less `peer` access from the
+Ferrisflow host), and don't run Ferrisflow as a database superuser.
+`docker-compose.yml` does neither, for local use. Add the hardened settings,
+which need four variables from `.env.example`, to do both:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.secure.yml --profile runtime up -d
+```
+
+It only creates the roles in a new data directory: for a PostgreSQL container
+from before, remove it and its volume, or create the roles and the `ferrisflow`
+database by hand.
 
 **For your own on-device store** there is one user, so set a token:
 
@@ -255,7 +289,7 @@ docker compose --profile oidc up -d postgres ferriskey-postgres ferriskey-migrat
 ```
 
 Podman users can run the same profile with `podman compose`. Open
-`http://localhost:5555` (admin/admin), create a `ferrisflow` realm, and create
+`http://localhost:5555` (admin/admin, unless `FERRISKEY_ADMIN_PASSWORD` is set), create a `ferrisflow` realm, and create
 an enabled confidential OpenID Connect client with PKCE required and redirect
 URI `http://localhost:8080/auth/oidc/callback`. Assign the `openid`, `profile`,
 and `email` scopes, create the Ferrisflow API scopes (`ferrisflow:read`,
@@ -581,6 +615,7 @@ containers, so they need Docker or Podman, and `openssl`:
 
 ```sh
 cargo test -p ferrisflow-mcp --test ferriskey --test ferriskey_browser -- --ignored
+cargo test -p ferrisflow-core --test postgres -- --ignored
 # rootless Podman
 DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock \
   cargo test -p ferrisflow-mcp --test ferriskey --test ferriskey_browser -- --ignored

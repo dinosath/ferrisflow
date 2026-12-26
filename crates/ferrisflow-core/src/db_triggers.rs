@@ -215,10 +215,14 @@ async fn install_trigger(
             let function =
                 format!("{}.{}", quoted_identifier(schema), quoted_identifier(&function_name));
             let sql = format!(
-                "CREATE OR REPLACE FUNCTION {function}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO database_events (source_table, operation, old_row_json, new_row_json, occurred_at) VALUES ({}, TG_OP, CASE WHEN TG_OP = 'INSERT' THEN NULL ELSE to_jsonb(OLD)::text END, CASE WHEN TG_OP = 'DELETE' THEN NULL ELSE to_jsonb(NEW)::text END, CURRENT_TIMESTAMP); RETURN NULL; END; $$",
+                "CREATE OR REPLACE FUNCTION {function}() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$ BEGIN INSERT INTO database_events (source_table, operation, old_row_json, new_row_json, occurred_at) VALUES ({}, TG_OP, CASE WHEN TG_OP = 'INSERT' THEN NULL ELSE to_jsonb(OLD)::text END, CASE WHEN TG_OP = 'DELETE' THEN NULL ELSE to_jsonb(NEW)::text END, CURRENT_TIMESTAMP); RETURN NULL; END; $$",
                 sql_literal(&target.key)
             );
             db.execute_unprepared(&sql).await.map_err(|error| error.to_string())?;
+            // It runs with its owner's rights, so nobody else may attach it to a table.
+            db.execute_unprepared(&format!("REVOKE ALL ON FUNCTION {function}() FROM PUBLIC"))
+                .await
+                .map_err(|error| error.to_string())?;
             db.execute_unprepared(&format!(
                 "CREATE TRIGGER {} AFTER INSERT OR UPDATE OR DELETE ON {table} FOR EACH ROW EXECUTE FUNCTION {function}()",
                 quoted_identifier(&trigger_name)

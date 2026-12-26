@@ -7,8 +7,18 @@
 use sea_orm::DatabaseBackend;
 
 /// Accounts and their password hashes, the settings that hold the administrator's, stored
-/// secrets, and the rows that database triggers copied.
-pub const TABLES: [&str; 5] = ["users", "app_settings", "credentials", "variables", "database_events"];
+/// secrets, AI providers (whose key goes to whatever address they name), the rows that database triggers copied, and what the server itself relies on to
+/// manage those triggers and its own schema.
+pub const TABLES: [&str; 8] = [
+    "users",
+    "app_settings",
+    "credentials",
+    "variables",
+    "ai_providers",
+    "database_events",
+    "database_trigger_registry",
+    "seaql_migrations",
+];
 
 /// Whether `name`, with or without a schema, is one of [`TABLES`].
 pub fn is_protected_table(name: &str) -> bool {
@@ -21,7 +31,9 @@ pub fn is_protected_table(name: &str) -> bool {
 /// The text is not parsed: every word counts, whether it is an identifier, a string or a
 /// comment, so no way of quoting gets past. A column that shares a protected name is refused
 /// too. SQLite has no way to build a statement from a string, which makes this complete there.
-/// PostgreSQL has several; the known ones are refused.
+/// PostgreSQL has many, so there hand-written SQL runs as a role without rights on these tables
+/// (see `workflow_role`) and this checks the names in the statements the node writes. The other
+/// refusals are a second line of defence.
 pub(crate) fn check_sql(sql: &str, backend: DatabaseBackend) -> Result<(), String> {
     let lower = sql.to_ascii_lowercase();
     let words: Vec<&str> =
@@ -33,6 +45,8 @@ pub(crate) fn check_sql(sql: &str, backend: DatabaseBackend) -> Result<(), Strin
         // Unicode escapes spell a name indirectly, and comments hide how a statement starts.
         ["u&", "--", "/*"].iter().any(|text| lower.contains(text))
             || words.first().is_some_and(|first| ["do", "set", "reset", "copy", "call", "prepare", "execute"].contains(first))
+            // The workflow role could otherwise change its own password or session defaults.
+            || (words.first() == Some(&"alter") && words.get(1).is_some_and(|next| ["role", "user"].contains(next)))
             || (words.first() == Some(&"create")
                 && words.iter().take(4).any(|word| ["function", "procedure", "rule", "trigger"].contains(word)))
             || words.iter().any(|word| {
@@ -89,6 +103,7 @@ mod tests {
             "SELECT most_common_vals FROM pg_stats",
             "CREATE OR REPLACE FUNCTION f() RETURNS void",
             "SET ROLE postgres",
+            "ALTER ROLE current_user PASSWORD 'x'",
             "/* x */ DO 'y'",
         ] {
             assert!(check_sql(sql, Postgres).is_err(), "{sql}");
