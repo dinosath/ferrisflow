@@ -3581,6 +3581,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "web-sys",
@@ -3613,6 +3614,7 @@ dependencies = [
  "serde_yaml",
  "serverless_workflow_core",
  "sha2 0.10.9",
+ "testcontainers",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -3641,6 +3643,26 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "ferrisflow-mcp"
+version = "0.3.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "ferrisflow-client",
+ "ferrisflow-core",
+ "ferrisflow-local",
+ "ferrisflow-server",
+ "reqwest 0.13.5",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "testcontainers",
+ "tokio",
+ "tracing-subscriber",
+ "url",
 ]
 
 [[package]]

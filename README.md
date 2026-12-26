@@ -99,6 +99,117 @@ set its model and API key. Provider records are stored in the configured app
 database; API responses expose only whether a key is saved, never the key. The
 key is currently stored unencrypted at rest in that database.
 
+## MCP server
+
+`ferrisflow-mcp` lets an AI assistant use Ferrisflow over the
+[Model Context Protocol](https://modelcontextprotocol.io) (stdio or HTTP): workflows and
+runs, content types and records, database tables, views, plugins, connections,
+credentials, variables, encryption, AI providers, users and appearance.
+
+```sh
+cargo build --release -p ferrisflow-mcp
+claude mcp add ferrisflow -- "$PWD/target/release/ferrisflow-mcp"
+```
+
+By default it opens the desktop app's on-device store. Use `--data-dir DIR` for
+another one, or `--url http://localhost:8080` (or `FERRISFLOW_URL`) for a running
+server. Over stdio, sign in to a server with `FERRISFLOW_TOKEN`, or
+`FERRISFLOW_USERNAME` and `FERRISFLOW_PASSWORD`; the server's usual permissions apply. Appearance settings
+exist only in the on-device store.
+
+### Over HTTP
+
+`--http` serves the Streamable HTTP transport instead of stdio. Every request has
+to be authorized.
+
+**For several users**, put it in front of a Ferrisflow server:
+
+```sh
+target/release/ferrisflow-mcp --url http://localhost:8080 --http 127.0.0.1:8765
+claude mcp add --transport http ferrisflow http://127.0.0.1:8765/mcp \
+  --header "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+Each caller signs in as themselves, with an OAuth access token or
+`Authorization: Basic …` for a built-in account. The Ferrisflow server checks it
+on every request and applies its own rules, so a disabled user or revoked token
+stops working at once. A changed role applies to tokens issued afterwards. A caller is offered only the tools their access covers:
+
+| Access | Tools |
+| --- | --- |
+| `ferrisflow:read` | Reading workflows, runs, data, views, plugins and settings |
+| `ferrisflow:write` | Changing and running them |
+| `ferrisflow:admin` | Credentials, variables, the encryption key and users |
+
+A missing or invalid sign-in gets `401`; a sign-in without the access the server
+requires to identify it (`ferrisflow:read`) gets `403`. Built-in users have read and write, and `admin` has all three. If your
+provider names the scopes differently, set `OAUTH_READ_SCOPE`, `OAUTH_WRITE_SCOPE`
+and `OAUTH_ADMIN_SCOPE` here as on the server.
+
+Browsing the rows of those tables needs `ferrisflow:admin`, through the API as
+well.
+
+Workflows can use the server's own database, except the `users`, `app_settings`,
+`credentials`, `variables`, `ai_providers`, `database_events`,
+`database_trigger_registry` and `seaql_migrations` tables: a statement that names
+one is refused, and so are database triggers on them.
+
+On SQLite that check is complete. On PostgreSQL it can't be, because functions
+such as `ts_stat` run SQL that arrives as a string. There, the node's `select`,
+`insert`, `update`, `upsert` and `deleteTable` operations run as before, but SQL a
+workflow writes itself (`executeQuery`) logs in as a second role that has no
+rights on those tables.
+
+Ferrisflow creates that role itself when the role in `DATABASE_URL` may create
+roles and a master key is set. Otherwise, create it and name it:
+
+```sql
+CREATE ROLE ferrisflow_workflow LOGIN PASSWORD '...';
+```
+
+```sh
+FERRISFLOW_WORKFLOW_DATABASE_URL=postgres://ferrisflow_workflow:...@host:5432/ferrisflow
+```
+
+Without a role, or with one that is a superuser or can reach a protected table,
+hand-written SQL is refused. It runs on its own connection, so it is not part of
+a plugin install's transaction and cannot create tables (use `createTable`).
+
+A workflow can also open a connection to any server it names, so **give every
+database a password** (no `trust` or password-less `peer` access from the
+Ferrisflow host), and don't run Ferrisflow as a database superuser.
+`docker-compose.yml` does neither, for local use. Add the hardened settings,
+which need four variables from `.env.example`, to do both:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.secure.yml --profile runtime up -d
+```
+
+It only creates the roles in a new data directory: for a PostgreSQL container
+from before, remove it and its volume, or create the roles and the `ferrisflow`
+database by hand.
+
+**For your own on-device store** there is one user, so set a token:
+
+```sh
+export FERRISFLOW_MCP_TOKEN="$(openssl rand -hex 32)"
+target/release/ferrisflow-mcp --http 127.0.0.1:8765
+```
+
+The server speaks plain HTTP, so put a TLS proxy in front of it before using it
+across a network. Browser requests are only accepted from pages on the same
+machine.
+
+Other options:
+
+- `--read-only` offers only tools that change nothing.
+- `--schedules` also fires workflow schedules from this process. It is off so
+  that schedules do not fire twice while the desktop app is open.
+
+On the on-device store there is no sign-in: the assistant can do anything you can,
+including running workflows and deleting data. Secrets are never returned, but a
+secret you ask the assistant to save passes through it.
+
 ## API
 
 The service exposes the existing CRUD contract:
@@ -178,12 +289,20 @@ docker compose --profile oidc up -d postgres ferriskey-postgres ferriskey-migrat
 ```
 
 Podman users can run the same profile with `podman compose`. Open
-`http://localhost:5555` (admin/admin), create a `ferrisflow` realm, and create
+`http://localhost:5555` (admin/admin, unless `FERRISKEY_ADMIN_PASSWORD` is set), create a `ferrisflow` realm, and create
 an enabled confidential OpenID Connect client with PKCE required and redirect
 URI `http://localhost:8080/auth/oidc/callback`. Assign the `openid`, `profile`,
-and `email` scopes, and create the Ferrisflow API scopes used by this service
-(`ferrisflow:read`, `ferrisflow:write`, and `ferrisflow:admin`) if the API is to
-enforce those permissions. Copy the client secret into both OIDC and OAuth
+and `email` scopes, create the Ferrisflow API scopes (`ferrisflow:read`,
+`ferrisflow:write`, and `ferrisflow:admin`) and add them to the client as
+default scopes. Then create realm roles with the same three names, give each
+user the roles they should have, and set `OAUTH_REQUIRE_ROLES=true`.
+
+Ferrisflow reads the roles from the introspection reply, or from the access token
+the provider has just confirmed as active when the reply has none.
+
+**Set `OAUTH_REQUIRE_ROLES=true` with FerrisKey.** It hands a client's scopes to
+any user who asks for them, including `ferrisflow:admin`, so without the role
+check every user of the realm can be an administrator. Copy the client secret into both OIDC and OAuth
 client-secret variables in `.env` and set `OIDC_ENABLED=true`. Run the
 Ferrisflow web app on the host with the `.env` values exported:
 
@@ -488,6 +607,19 @@ as `set`, `call`, `wait`, `emit`, `switch`, `for`, `do`, and `try`, while the
 JSON view remains available for the full specification surface.
 
 ## Verification
+
+Authorization is tested end to end against
+[FerrisKey](https://github.com/ferriskey/ferriskey) 0.12.1: access tokens through
+the MCP server, and browser sign-in. The tests start FerrisKey and its database in
+containers, so they need Docker or Podman, and `openssl`:
+
+```sh
+cargo test -p ferrisflow-mcp --test ferriskey --test ferriskey_browser -- --ignored
+cargo test -p ferrisflow-core --test postgres -- --ignored
+# rootless Podman
+DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock \
+  cargo test -p ferrisflow-mcp --test ferriskey --test ferriskey_browser -- --ignored
+```
 
 ```sh
 cargo check --offline

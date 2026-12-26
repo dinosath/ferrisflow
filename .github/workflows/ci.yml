@@ -68,6 +68,12 @@ jobs:
       - name: Run tests
         run: cargo test --workspace --all-targets
 
+      - name: Check sign-in and MCP authorization against FerrisKey
+        run: cargo test -p ferrisflow-mcp --test ferriskey --test ferriskey_browser -- --ignored
+
+      - name: Check what workflows may do in PostgreSQL
+        run: cargo test -p ferrisflow-core --test postgres -- --ignored
+
       - name: Run plugin workflow tests
         run: cargo run --locked -p ferrisflow-server --bin test-workflows
 

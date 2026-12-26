@@ -23,6 +23,7 @@ services:
       - OAUTH_READ_SCOPE=${OAUTH_READ_SCOPE:-ferrisflow:read}
       - OAUTH_WRITE_SCOPE=${OAUTH_WRITE_SCOPE:-ferrisflow:write}
       - OAUTH_ADMIN_SCOPE=${OAUTH_ADMIN_SCOPE:-ferrisflow:admin}
+      - OAUTH_REQUIRE_ROLES=${OAUTH_REQUIRE_ROLES:-false}
     depends_on:
       - postgres
     profiles:
@@ -46,6 +47,7 @@ services:
       - OAUTH_READ_SCOPE=${OAUTH_READ_SCOPE:-ferrisflow:read}
       - OAUTH_WRITE_SCOPE=${OAUTH_WRITE_SCOPE:-ferrisflow:write}
       - OAUTH_ADMIN_SCOPE=${OAUTH_ADMIN_SCOPE:-ferrisflow:admin}
+      - OAUTH_REQUIRE_ROLES=${OAUTH_REQUIRE_ROLES:-false}
     depends_on:
       - postgres
     profiles:
@@ -78,6 +80,8 @@ services:
       POSTGRES_PASSWORD: ferriskey
     volumes:
       - ferriskey-data:/var/lib/postgresql
+    networks:
+      - identity-data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ferriskey -d ferriskey"]
       interval: 5s
@@ -96,6 +100,8 @@ services:
       ferriskey-postgres:
         condition: service_healthy
     restart: "no"
+    networks:
+      - identity-data
     profiles:
       - oidc
 
@@ -107,7 +113,7 @@ services:
       DATABASE_USER: ferriskey
       DATABASE_PASSWORD: ferriskey
       ADMIN_USERNAME: admin
-      ADMIN_PASSWORD: admin
+      ADMIN_PASSWORD: ${FERRISKEY_ADMIN_PASSWORD:-admin}
       ADMIN_EMAIL: admin@localhost
       ALLOWED_ORIGINS: http://localhost:5555
       WEBAPP_URL: http://localhost:5555
@@ -116,6 +122,9 @@ services:
     depends_on:
       ferriskey-migrate:
         condition: service_completed_successfully
+    networks:
+      - default
+      - identity-data
     profiles:
       - oidc
 
@@ -134,3 +143,7 @@ services:
 
 volumes:
   ferriskey-data:
+
+networks:
+  # Ferrisflow is not on it: a workflow must not reach the database that says who is who.
+  identity-data:

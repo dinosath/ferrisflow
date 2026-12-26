@@ -113,6 +113,49 @@ fn plugin_of(definition_json: &str) -> Option<String> {
     definition.pointer("/document/metadata/ferrisflow/plugin")?.as_str().map(str::to_owned)
 }
 
+/// Packs a plugin folder into one package: its `plugin.json` is the manifest, and every other
+/// file in the folder is bundled under its relative path. Hidden entries such as `.git` are left out.
+#[cfg(not(target_family = "wasm"))]
+pub fn read_plugin_folder(root: &std::path::Path) -> Result<String, String> {
+    let manifest = std::fs::read_to_string(root.join("plugin.json"))
+        .map_err(|_| "The folder has no plugin.json at its top level.".to_owned())?;
+    let mut package = match serde_json::from_str::<Value>(&manifest) {
+        Ok(Value::Object(map)) => map,
+        _ => return Err("plugin.json must be a JSON object.".to_owned()),
+    };
+    let mut files = serde_json::Map::new();
+    collect_plugin_files(root, root, &mut files)?;
+    package.insert("files".to_owned(), Value::Object(files));
+    serde_json::to_string(&package).map_err(|error| error.to_string())
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn collect_plugin_files(
+    root: &std::path::Path, dir: &std::path::Path, files: &mut serde_json::Map<String, Value>,
+) -> Result<(), String> {
+    let entries = std::fs::read_dir(dir).map_err(|error| error.to_string())?;
+    for entry in entries {
+        let entry = entry.map_err(|error| error.to_string())?;
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        let file_type = entry.file_type().map_err(|error| error.to_string())?;
+        let path = entry.path();
+        if file_type.is_dir() {
+            collect_plugin_files(root, &path, files)?;
+        } else if file_type.is_file() {
+            if files.len() >= 100 {
+                return Err("A plugin bundle may contain at most 100 files.".to_owned());
+            }
+            let relative = path.strip_prefix(root).map_err(|error| error.to_string())?;
+            let key = relative.components().map(|part| part.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
+            let text = std::fs::read_to_string(&path).map_err(|_| format!("{key} isn’t a text file."))?;
+            files.insert(key, Value::String(text));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -228,5 +271,38 @@ mod tests {
         ];
         let labels: Vec<String> = menu_in_order(&items).into_iter().map(|item| item.label).collect();
         assert_eq!(labels, ["Only", "First", "Second"]);
+    }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod folder_tests {
+    use super::read_plugin_folder;
+    use serde_json::Value;
+
+    #[test]
+    fn a_folder_becomes_one_package_with_its_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("plugin.json"), r#"{"id":"demo","name":"Demo","views":[{"$file":"views/list.json"}]}"#)
+            .unwrap();
+        std::fs::create_dir_all(root.join("views")).unwrap();
+        std::fs::write(root.join("views/list.json"), "[]").unwrap();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::write(root.join(".git/config"), "secret").unwrap();
+
+        let package: Value = serde_json::from_str(&read_plugin_folder(root).unwrap()).unwrap();
+
+        assert_eq!(package["id"], "demo");
+        assert_eq!(package["name"], "Demo");
+        assert_eq!(package["files"]["views/list.json"], "[]");
+        assert!(package["files"].get(".git/config").is_none());
+    }
+
+    #[test]
+    fn a_folder_without_a_manifest_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("readme.md"), "hi").unwrap();
+        let error = read_plugin_folder(dir.path()).unwrap_err();
+        assert!(error.contains("plugin.json"), "{error}");
     }
 }

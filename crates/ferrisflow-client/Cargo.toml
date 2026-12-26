@@ -30,4 +30,5 @@ web-sys = { version = "0.3", features = ["Window", "Storage"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls"] }
 
 [dev-dependencies]
+tempfile = "3"
 tokio = { workspace = true }

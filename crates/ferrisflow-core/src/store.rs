@@ -76,6 +76,7 @@ impl Core {
             use crate::migration::MigratorTrait;
             crate::migration::Migrator::up(&db, None).await?;
         }
+        warn_about_superuser(&db).await;
         if options.seed_admin {
             if let Some(password) = ensure_admin_password(&db).await {
                 tracing::warn!(
@@ -113,6 +114,7 @@ impl Core {
                 KeyState { vault: None, problem: Some(error.to_string()), source: None }
             }
         };
+        crate::workflow_role::prepare(&db, &options.database_url, keys.vault.as_deref()).await;
         let core = Self { db, keys: std::sync::Arc::new(std::sync::RwLock::new(keys)) };
         if core.vault().is_ok() {
             match core.secrets().reseal_all().await {
@@ -235,5 +237,26 @@ async fn ensure_admin_user(db: &DatabaseConnection) {
     };
     if let Err(error) = admin.insert(db).await {
         tracing::warn!(%error, "could not create the default admin user record");
+    }
+}
+
+/// Workflows run statements on this connection, so it should be able to do no more than
+/// Ferrisflow itself needs.
+async fn warn_about_superuser(db: &DatabaseConnection) {
+    use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
+    if db.get_database_backend() != DatabaseBackend::Postgres {
+        return;
+    }
+    let statement = Statement::from_string(
+        DatabaseBackend::Postgres,
+        "SELECT current_setting('is_superuser') AS value",
+    );
+    let superuser = db.query_one_raw(statement).await.ok().flatten().and_then(|row| {
+        row.try_get::<String>("", "value").ok()
+    });
+    if superuser.as_deref() == Some("on") {
+        tracing::warn!(
+            "DATABASE_URL names a PostgreSQL superuser. Use a role that only owns Ferrisflow's database."
+        );
     }
 }

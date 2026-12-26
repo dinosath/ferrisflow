@@ -136,6 +136,16 @@ impl Vault {
         Ok(Self::from_bytes(key_bytes(text)?))
     }
 
+    /// A password for something the server sets up for itself, the same after every restart and
+    /// of no use for finding the key.
+    pub(crate) fn derived_password(&self, purpose: &str) -> String {
+        let mut mac = <Hmac<Sha256> as hmac::Mac>::new_from_slice(self.current.key.as_slice())
+            .expect("HMAC accepts keys of any length");
+        mac.update(b"ferrisflow-derived-password-v1:");
+        mac.update(purpose.as_bytes());
+        hex(&mac.finalize().into_bytes())
+    }
+
     /// A short, public name for the key, safe to log and show.
     pub fn key_id(&self) -> &str {
         &self.current.id
