@@ -19,15 +19,16 @@ use crate::{
     },
     sign_in::{SignIn, SignInEvent},
     theme,
+    visitor::{self, Visitor},
     workflows::{detail::WorkflowDetail, editor::WorkflowEditor, list::WorkflowList},
 };
-use ferrisflow_client::{Backend, BackendKind, MenuItem, Principal, plugin_contents::menu_in_order};
+use ferrisflow_client::{Backend, BackendKind, MenuItem, Principal, PublicContent, plugin_contents::menu_in_order};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyView, AppContext as _, Context, Entity, EventEmitter, FocusHandle, IntoElement, ParentElement as _, Render, SharedString,
+    AnyView, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, IntoElement, ParentElement as _, Render, SharedString,
     InteractiveElement as _, Role, StatefulInteractiveElement, Task, Styled as _, Subscription, TestSupportExt as _, Window, div, px,
     component::{
         ActiveTheme as _, Icon, Sizable as _,
@@ -39,13 +40,15 @@ use gpui_kit::{
 };
 use std::rc::Rc;
 
-/// The three states the shell can be in before showing the workspace.
+/// The states the shell can be in: the last one is the workspace.
 enum Phase {
     /// Asking the backend whether there is a session.
     Checking,
     /// The backend could not be reached.
     Unreachable(SharedString),
     SignedOut(Entity<SignIn>),
+    /// Not signed in, reading what is public.
+    Visiting(Entity<Visitor>),
     Ready(Entity<Workspace>),
 }
 
@@ -83,7 +86,7 @@ impl FerrisflowApp {
             let session = backend.session().await;
             this.update_in(cx, |this, window, cx| match session {
                 Ok(Some(principal)) => this.enter(principal, window, cx),
-                Ok(None) => this.ask_to_sign_in(window, cx),
+                Ok(None) => this.welcome(window, cx),
                 Err(error) => {
                     this.phase = Phase::Unreachable(error.message().to_owned().into());
                     cx.notify();
@@ -94,22 +97,54 @@ impl FerrisflowApp {
         .detach();
     }
 
-    fn ask_to_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Someone who is not signed in sees what is public, or the sign-in form when nothing is.
+    fn welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.phase = Phase::Checking;
+        cx.notify();
         let backend = self.backend.clone();
-        let sign_in = cx.new(|cx| SignIn::new(backend, window, cx));
-        self._subscription = Some(cx.subscribe_in(&sign_in, window, |this, _, event, window, cx| {
-            let SignInEvent::SignedIn(principal) = event;
-            this.enter(principal.clone(), window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            // A server that cannot say what is public still lets people sign in.
+            let content = backend.public_content().await.unwrap_or_default();
+            this.update_in(cx, |this, window, cx| {
+                if content.is_empty() {
+                    this.ask_to_sign_in(false, window, cx);
+                } else {
+                    this.visit(content, window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn visit(&mut self, content: PublicContent, window: &mut Window, cx: &mut Context<Self>) {
+        visitor::set_visiting(true, cx);
+        let backend = self.backend.clone();
+        let visitor = cx.new(|cx| Visitor::new(backend, content, window, cx));
+        self._subscription = Some(cx.subscribe_in(&visitor, window, |this, _, _: &visitor::SignInAsked, window, cx| {
+            this.ask_to_sign_in(true, window, cx);
+        }));
+        self.phase = Phase::Visiting(visitor);
+        cx.notify();
+    }
+
+    fn ask_to_sign_in(&mut self, public: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let backend = self.backend.clone();
+        let sign_in = cx.new(|cx| SignIn::new(backend, public, window, cx));
+        self._subscription = Some(cx.subscribe_in(&sign_in, window, |this, _, event, window, cx| match event {
+            SignInEvent::SignedIn(principal) => this.enter(principal.clone(), window, cx),
+            SignInEvent::Browse => this.welcome(window, cx),
         }));
         self.phase = Phase::SignedOut(sign_in);
         cx.notify();
     }
 
     fn enter(&mut self, principal: Principal, window: &mut Window, cx: &mut Context<Self>) {
+        visitor::set_visiting(false, cx);
         let backend = self.backend.clone();
         let workspace = cx.new(|cx| Workspace::new(backend, principal, window, cx));
         self._subscription = Some(cx.subscribe_in(&workspace, window, |this, _, _: &SignedOut, window, cx| {
-            this.ask_to_sign_in(window, cx);
+            this.welcome(window, cx);
         }));
         self.phase = Phase::Ready(workspace);
         cx.notify();
@@ -135,6 +170,7 @@ impl Render for FerrisflowApp {
                 ))
                 .into_any_element(),
             Phase::SignedOut(sign_in) => surface.child(sign_in.clone()).into_any_element(),
+            Phase::Visiting(visitor) => surface.child(visitor.clone()).into_any_element(),
             Phase::Ready(workspace) => surface.child(workspace.clone()).into_any_element(),
         }
     }
@@ -494,8 +530,8 @@ impl Render for Blank {
 
 /// The look every rail item shares: an icon above a label, highlighted when it owns the open page. The
 /// caller adds what a click does.
-fn rail_button(
-    id: SharedString, label: SharedString, icon: IconName, active: bool, cx: &mut Context<Workspace>,
+pub(crate) fn rail_button(
+    id: SharedString, label: SharedString, icon: IconName, active: bool, cx: &App,
 ) -> impl StatefulInteractiveElement + IntoElement {
     let (_, ink, active_fill) = theme::rail(cx);
     let (text, muted) = if theme::current(cx).rail.is_some() { (ink, ink) } else { (cx.theme().foreground, ink) };

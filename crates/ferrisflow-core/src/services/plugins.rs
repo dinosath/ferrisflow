@@ -3,6 +3,7 @@
 //! Installing or updating a package (manifest validation, dependency resolution,
 //! fetching from a URL) is still done by the REST server.
 
+use super::public::Visibility;
 use super::plugin_packages::{active_from_package, fetch_remote_package, package_from_value, resolve_plugin_dependencies, NormalizedPackage};
 use crate::{Core, CoreError, CoreResult, models::plugin};
 use chrono::Utc;
@@ -21,6 +22,8 @@ pub struct PluginResponse {
     pub files: Value,
     pub source_url: Option<String>,
     pub enabled: bool,
+    /// Whether its pages can be read without signing in: the administrator's choice, or the manifest's.
+    pub visibility: Visibility,
     pub created_at: chrono::NaiveDateTime,
     pub updated_at: chrono::NaiveDateTime,
 }
@@ -32,8 +35,14 @@ impl TryFrom<plugin::Model> for PluginResponse {
         let parse = |text: &str| {
             serde_json::from_str(text).map_err(|error| CoreError::Internal(format!("stored plugin is unreadable: {error}")))
         };
+        let manifest: Value = parse(&row.manifest_json)?;
+        let visibility = match row.visibility.as_deref() {
+            Some(chosen) => Visibility::parse(chosen).unwrap_or(Visibility::Private),
+            None => Visibility::of_manifest(&manifest),
+        };
         Ok(Self {
-            manifest: parse(&row.manifest_json)?,
+            manifest,
+            visibility,
             files: parse(&row.files_json)?,
             uid: row.uid,
             name: row.name,
@@ -102,6 +111,18 @@ impl<'a> Plugins<'a> {
         }
         let mut row = self.find(uid).await?.into_active_model();
         row.enabled = Set(enabled);
+        row.updated_at = Set(Utc::now().naive_utc());
+        PluginResponse::try_from(row.update(&self.core.db).await?)
+    }
+
+    /// Makes a plugin public or private. The choice stays when the plugin is updated.
+    pub async fn set_visibility(&self, uid: &str, visibility: Visibility) -> CoreResult<PluginResponse> {
+        // The built-in plugin's routes reach the records of every content type.
+        if self.is_builtin(uid).await? {
+            return Err(CoreError::Forbidden("Built-in plugins cannot be made public".to_owned()));
+        }
+        let mut row = self.find(uid).await?.into_active_model();
+        row.visibility = Set(Some(visibility.as_str().to_owned()));
         row.updated_at = Set(Utc::now().naive_utc());
         PluginResponse::try_from(row.update(&self.core.db).await?)
     }
@@ -213,26 +234,29 @@ impl<'a> Plugins<'a> {
         for row in rows {
             let manifest: Value = serde_json::from_str(&row.manifest_json)
                 .map_err(|error| CoreError::Internal(error.to_string()))?;
-            let Some(items) =
-                manifest.get("menuItems").or_else(|| manifest.get("menu_items")).and_then(Value::as_array)
-            else {
-                continue;
-            };
-            for (position, item) in items.iter().enumerate() {
-                let label = item.get("label").and_then(Value::as_str).unwrap_or_default();
-                let path = item.get("path").or_else(|| item.get("href")).and_then(Value::as_str).unwrap_or_default();
-                if !label.is_empty() && (path.starts_with('/') || path.starts_with("https://")) {
-                    output.push(MenuItem {
-                        plugin_uid: row.uid.clone(),
-                        plugin_name: row.name.clone(),
-                        label: label.to_owned(),
-                        path: path.to_owned(),
-                        icon: item.get("icon").and_then(Value::as_str).map(str::to_owned),
-                        position,
-                    });
-                }
-            }
+            output.extend(menu_items_of(&row, &manifest));
         }
         Ok(output)
     }
+}
+
+/// The sidebar entries a plugin's manifest declares, without the ones that lead nowhere.
+pub(super) fn menu_items_of(row: &plugin::Model, manifest: &Value) -> Vec<MenuItem> {
+    let items = manifest.get("menuItems").or_else(|| manifest.get("menu_items")).and_then(Value::as_array);
+    let mut output = Vec::new();
+    for (position, item) in items.into_iter().flatten().enumerate() {
+        let label = item.get("label").and_then(Value::as_str).unwrap_or_default();
+        let path = item.get("path").or_else(|| item.get("href")).and_then(Value::as_str).unwrap_or_default();
+        if !label.is_empty() && (path.starts_with('/') || path.starts_with("https://")) {
+            output.push(MenuItem {
+                plugin_uid: row.uid.clone(),
+                plugin_name: row.name.clone(),
+                label: label.to_owned(),
+                path: path.to_owned(),
+                icon: item.get("icon").and_then(Value::as_str).map(str::to_owned),
+                position,
+            });
+        }
+    }
+    output
 }

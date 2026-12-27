@@ -2,12 +2,12 @@
 //! from the view. Actions start workflows, and a finished run refreshes the rows.
 
 use super::{
-    view::{LoadedView, open_run},
+    view::{LoadedView, back_to_plugins, open_run},
     view_model::{action_input, mapped_value, row_navigation_path, table_rows, workflow_named},
 };
 use crate::{
     nav::{Navigate, Route},
-    parts,
+    parts, visitor,
     workflows::run_dialog::RunFinished,
 };
 use ferrisflow_client::Backend;
@@ -16,7 +16,7 @@ use gpui_kit::{
     Context, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
     Subscription, Task, Window, div,
     component::{
-        ActiveTheme as _, Sizable as _,
+        Sizable as _,
         button::{Button, ButtonVariants as _},
         empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle},
         h_flex,
@@ -166,7 +166,8 @@ impl DataTableView {
                 .navigation
                 .as_deref()
                 .and_then(|template| row_navigation_path(template, row))
-                .and_then(|path| Route::from_path(&path));
+                .and_then(|path| Route::from_path(&path))
+                .filter(|route| !visitor::is_visiting(cx) || visitor::can_open(route));
             let mut line = TableRow::new().id(SharedString::from(format!("plugin-row-{key}")));
             for (column_index, column) in self.columns.iter().enumerate() {
                 let text = mapped_value(row, &column.mapping);
@@ -207,13 +208,7 @@ impl DataTableView {
 impl Render for DataTableView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title = self.loaded.view["name"].as_str().unwrap_or("Data table").to_owned();
-        let mut actions = h_flex().gap_2().child(
-            Button::new("back-to-plugins")
-                .ghost()
-                .icon(IconName::ArrowLeft)
-                .label("Plugins")
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(Navigate(Route::Plugins)))),
-        );
+        let mut actions = h_flex().gap_2().children(back_to_plugins(cx));
         for (index, action) in self.actions.iter().enumerate().filter(|(_, action)| self.can_run(action)) {
             let action = action.clone();
             let create = action["label"].as_str() == Some("Create");

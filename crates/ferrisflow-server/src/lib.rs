@@ -36,7 +36,7 @@ pub fn build_router(state: app_state::AppState) -> axum::Router {
         .layer(axum::middleware::from_fn_with_state(
             auth::AuthMiddlewareState {
                 config: auth::AuthConfig::from_env(),
-                db: state.db.clone(),
+                core: state.clone(),
                 oidc_codec,
                 oidc_issuer,
                 internal_auth_enabled: auth::internal_auth_enabled(),
