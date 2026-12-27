@@ -23,6 +23,7 @@ mod settings;
 mod sign_in;
 mod status_bead;
 mod theme;
+mod visitor;
 mod workflow_records;
 mod workflows;
 

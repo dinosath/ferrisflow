@@ -7,6 +7,7 @@ use crate::{
     Core, CoreError, CoreResult,
     models::{content_entry, content_type, content_view, workflow},
 };
+use super::workflows::{ExecuteRequest, RunMode};
 use ows_core::ExpressionEngine;
 use ows_expressions::JqEngine;
 use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, Set};
@@ -247,6 +248,8 @@ impl<'a> ContentViews<'a> {
             return Err(CoreError::Invalid("unsupported view type".to_owned()));
         }
 
+        super::public::Visibility::validate(doc, "page")?;
+
         let standalone = content_type_uid == STANDALONE_PAGE_TYPE;
         let show_content = doc.pointer("/options/showContent").and_then(Value::as_bool).unwrap_or(true);
         let field_names = if standalone {
@@ -350,6 +353,13 @@ impl<'a> ContentViews<'a> {
     pub async fn execute_workflow(
         &self, content_type_uid: &str, view_id: &str, slot: &str, request: Value,
     ) -> CoreResult<Value> {
+        self.execute_workflow_as(content_type_uid, view_id, slot, request, RunMode::Recorded).await
+    }
+
+    /// [`Self::execute_workflow`], choosing whether the run joins the history.
+    pub(super) async fn execute_workflow_as(
+        &self, content_type_uid: &str, view_id: &str, slot: &str, request: Value, mode: RunMode,
+    ) -> CoreResult<Value> {
         let view = self.get(content_type_uid, view_id).await?;
         let mut workflow_config = view
             .pointer(&format!("/workflows/{}", slot.replace('~', "~0").replace('/', "~1")))
@@ -415,12 +425,15 @@ impl<'a> ContentViews<'a> {
         let execution = self
             .core
             .workflows()
-            .run(super::workflows::ExecuteRequest {
-                definition_json,
-                input: Some(input),
-                workflow_id: Some(resolved.id),
-                workflow_name: resolved.definition["document"]["name"].as_str().map(str::to_owned),
-            })
+            .run_as(
+                ExecuteRequest {
+                    definition_json,
+                    input: Some(input),
+                    workflow_id: Some(resolved.id),
+                    workflow_name: resolved.definition["document"]["name"].as_str().map(str::to_owned),
+                },
+                mode,
+            )
             .await?;
         let success = execution.get("success").and_then(Value::as_bool).unwrap_or(false);
         let workflow_output = execution.get("output").cloned().unwrap_or(Value::Null);

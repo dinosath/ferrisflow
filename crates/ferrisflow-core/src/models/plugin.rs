@@ -13,6 +13,8 @@ pub struct Model {
     pub files_json: String,
     pub source_url: Option<String>,
     pub enabled: bool,
+    /// `public` or `private` as an administrator chose. `None` follows the manifest.
+    pub visibility: Option<String>,
     pub created_at: DateTime,
     pub updated_at: DateTime,
 }

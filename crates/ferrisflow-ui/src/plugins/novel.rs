@@ -84,7 +84,7 @@ impl NovelViewer {
         self._load = Some(cx.spawn(async move |this, cx| {
             let result = async {
                 let message = |error: ferrisflow_client::BackendError| error.message().to_owned();
-                let novel = novel_of(&backend.api_get(&format!("/api/content/local_novels_novel/{id}")).await.map_err(message)?, &id)?;
+                let novel = novel_of(&backend.api_get(&format!("/api/collections/local_novels_novel/{id}")).await.map_err(message)?, &id)?;
                 let source = novel["source"].as_str().unwrap_or_default().to_owned();
                 let chapters = chapters_of(&backend.api_get("/api/collections/local_novels_chapter").await.map_err(message)?, &source)?;
                 Ok::<_, String>(Loaded { novel, chapters })

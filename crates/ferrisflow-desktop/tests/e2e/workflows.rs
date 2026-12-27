@@ -196,3 +196,27 @@ async fn a_workflow_page_says_which_tables_its_results_land_in(cx: &mut TestAppC
     ui.click("Save the notes");
     ui.wait_for_text("Lands in Notes entries");
 }
+
+#[gpui_kit::test]
+async fn a_workflow_is_made_public_in_its_settings(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    create(&mut ui, "Daily report");
+    for public in [true, false] {
+        ui.click("Settings…");
+        ui.wait_for_label("Public");
+        ui.click("Public");
+        ui.click("Apply");
+        ui.wait_until_gone("Public");
+        ui.click("Save");
+        ui.settle();
+
+        ui.go("Workflows");
+        ui.click("Daily report");
+        ui.click("Definition");
+        ui.wait_for_label("Workflow definition");
+        let definition = ui.value_of("Workflow definition").unwrap_or_default();
+        assert_eq!(definition.contains("\"visibility\": \"public\""), public, "{definition}");
+        ui.click("Edit workflow");
+        ui.wait_for_label("Settings…");
+    }
+}

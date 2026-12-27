@@ -68,7 +68,11 @@ impl PageEditor {
                 Empty::new().header(
                     EmptyHeader::new()
                         .title(EmptyTitle::new().child("Nothing on this page yet"))
-                        .description(EmptyDescription::new().child("Add a component to start building.")),
+                        .description(EmptyDescription::new().child(if self.viewing {
+                            "Whatever is added to it appears here."
+                        } else {
+                            "Add a component to start building."
+                        })),
                 ),
             );
         }
@@ -95,8 +99,9 @@ impl PageEditor {
             .w_full()
             .p_3()
             .rounded_md()
-            .border_1()
-            .border_color(if selected { cx.theme().primary } else { cx.theme().background })
+            .when(!self.viewing, |element| {
+                element.border_1().border_color(if selected { cx.theme().primary } else { cx.theme().background })
+            })
             .when(editable, |element| {
                 let (click_id, drop_id) = (id.to_owned(), id.to_owned());
                 let entity = cx.entity();
@@ -223,7 +228,9 @@ impl PageEditor {
                         .bg(cx.theme().muted)
                         .text_sm()
                         .text_color(cx.theme().muted_foreground)
-                        .child(if alt.is_empty() {
+                        .child(if alt.is_empty() && self.viewing {
+                            "Image".to_owned()
+                        } else if alt.is_empty() {
                             "Choose an image URL in Properties".to_owned()
                         } else {
                             format!("Image: {alt}")
@@ -288,7 +295,7 @@ impl PageEditor {
             Ok(rows) if rows.is_empty() => section.child(div().text_sm().text_color(muted).child(if workflow_mode {
                 "The workflow returned no items."
             } else {
-                "No list items. Add items in Properties."
+                if self.viewing { "No list items." } else { "No list items. Add items in Properties." }
             })),
             Ok(rows) => section.children(rows.iter().map(|item| {
                 div()
@@ -319,7 +326,7 @@ impl PageEditor {
         match action.as_str() {
             "workflow" => {
                 let workflow_set = self.doc.pointer("/workflows/pageAction/workflow").is_some();
-                let enabled = !editable && self.is_stored() && workflow_set && !self.action.running;
+                let enabled = !editable && !self.viewing && self.is_stored() && workflow_set && !self.action.running;
                 let entity: Entity<Self> = cx.entity();
                 let column = v_flex().gap_2().items_start().child(base.disabled(!enabled).on_click(
                     move |_, _, cx| {
@@ -327,7 +334,9 @@ impl PageEditor {
                         entity.update(cx, |this, cx| this.run_page_action(&event, cx));
                     },
                 ));
-                let column = if !workflow_set {
+                let column = if self.viewing {
+                    column.child(div().text_xs().text_color(cx.theme().muted_foreground).child("Sign in to use this."))
+                } else if !workflow_set {
                     column.child(div().text_xs().text_color(cx.theme().muted_foreground).child(
                         "Choose a page workflow in Page properties to enable this action.",
                     ))

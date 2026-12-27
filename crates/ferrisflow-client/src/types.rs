@@ -295,13 +295,47 @@ pub struct Plugin {
     #[serde(default)]
     pub source_url: Option<String>,
     pub enabled: bool,
+    /// `public` when anyone may view the plugin's pages, otherwise `private`.
+    #[serde(default)]
+    pub visibility: String,
 }
 
 impl Plugin {
+    /// Whether people who are not signed in can view what the plugin shows.
+    pub fn is_public(&self) -> bool {
+        self.visibility == "public"
+    }
+
     /// Built-in plugins ship with the app and cannot be disabled or removed.
     pub fn is_builtin(&self) -> bool {
         self.manifest["builtin"] == true
     }
+}
+
+/// What someone can open without signing in.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct PublicContent {
+    #[serde(default)]
+    pub menu_items: Vec<MenuItem>,
+    #[serde(default)]
+    pub pages: Vec<ContentView>,
+    #[serde(default)]
+    pub workflows: Vec<PublicWorkflow>,
+}
+
+impl PublicContent {
+    pub fn is_empty(&self) -> bool {
+        self.menu_items.is_empty() && self.pages.is_empty() && self.workflows.is_empty()
+    }
+}
+
+/// A workflow anyone may read.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct PublicWorkflow {
+    pub id: i32,
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
 }
 
 /// A sidebar entry contributed by a plugin.

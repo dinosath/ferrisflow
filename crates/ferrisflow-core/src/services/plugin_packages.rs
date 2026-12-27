@@ -109,6 +109,13 @@ fn validate_manifest(manifest: &Value, files: &BTreeMap<String, Value>) -> CoreR
             return Err(bad_request(format!("'{key}' must be an array")));
         }
     }
+    super::public::Visibility::validate(manifest, "Plugin")?;
+    super::public::Visibility::validate(meta, "Plugin")?;
+    for (key, what) in [("pages", "Page"), ("views", "View")] {
+        for item in manifest.get(key).and_then(Value::as_array).into_iter().flatten() {
+            super::public::Visibility::validate(item, what)?;
+        }
+    }
     let menu_items = manifest.get("menuItems").or_else(|| manifest.get("menu_items"));
     if let Some(items) = menu_items.and_then(Value::as_array) {
         for item in items {

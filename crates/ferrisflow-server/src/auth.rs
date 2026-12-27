@@ -37,7 +37,7 @@ const OIDC_SESSION_COOKIE: &str = "ferrisflow_oidc_session";
 #[derive(Clone)]
 pub struct AuthMiddlewareState {
     pub config: AuthConfig,
-    pub db: sea_orm::DatabaseConnection,
+    pub core: crate::app_state::AppState,
     pub oidc_codec: Option<Arc<OidcCodec>>,
     pub oidc_issuer: Option<String>,
     /// Whether built-in password authentication (the local `admin` account and
@@ -724,6 +724,7 @@ pub async fn authorize_request(
     let path = request.uri().path();
     if path == "/api/health"
         || path == "/api/auth/config"
+        || path == crate::controllers::public::CONTENT_PATH
         || !(path.starts_with("/api/") || path.starts_with("/entities.v1."))
     {
         return next.run(request).await;
@@ -758,7 +759,7 @@ pub async fn authorize_request(
                 Some((username.to_owned(), password.to_owned()))
             });
         if let Some((username, password)) = decoded {
-            if username == "admin" && admin_password_matches(&state.db, &username, &password).await
+            if username == "admin" && admin_password_matches(&state.core.db, &username, &password).await
             {
                 let principal = AuthPrincipal {
                     subject: "admin".to_owned(),
@@ -773,7 +774,7 @@ pub async fn authorize_request(
                 return next.run(request).await;
             }
 
-            if let Some(user) = authenticate_user(&state.db, &username, &password).await {
+            if let Some(user) = authenticate_user(&state.core.db, &username, &password).await {
                 let principal = AuthPrincipal {
                     subject: user.id.to_string(),
                     username: Some(user.username),
@@ -843,14 +844,8 @@ pub async fn authorize_request(
                     &config.read_scope
                 };
                 if !principal.has_scope(required_scope) {
-                    return (
-                        StatusCode::FORBIDDEN,
-                        Json(serde_json::json!({
-                            "error":"insufficient_scope",
-                            "required_scope":required_scope
-                        })),
-                    )
-                        .into_response();
+                    let denied = insufficient_scope(required_scope);
+                    return if admin_endpoint { denied } else { public_or(&state, request, denied).await };
                 }
             }
             request.extensions_mut().insert(principal);
@@ -864,19 +859,20 @@ pub async fn authorize_request(
         if !admin_endpoint && !config.required {
             return next.run(request).await;
         }
-        if !config.configured() && config.required && !admin_endpoint {
-            tracing::error!("AUTH_REQUIRED is enabled but OAuth introspection is not configured");
-            return (
+        let denied = if !config.configured() && config.required && !admin_endpoint {
+            (
                 StatusCode::SERVICE_UNAVAILABLE,
                 Json(serde_json::json!({"error":"oauth_introspection_not_configured"})),
             )
-                .into_response();
-        }
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"error":"missing_or_invalid_credentials"})),
-        )
-            .into_response();
+                .into_response()
+        } else {
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(serde_json::json!({"error":"missing_or_invalid_credentials"})),
+            )
+                .into_response()
+        };
+        return if admin_endpoint { denied } else { public_or(&state, request, denied).await };
     };
     if !config.configured() {
         return (
@@ -937,18 +933,40 @@ pub async fn authorize_request(
             &config.read_scope
         };
         if !principal.has_scope(required_scope) {
-            return (
-                StatusCode::FORBIDDEN,
-                Json(serde_json::json!({
-                    "error":"insufficient_scope",
-                    "required_scope":required_scope
-                })),
-            )
-                .into_response();
+            let denied = insufficient_scope(required_scope);
+            return if admin_endpoint { denied } else { public_or(&state, request, denied).await };
         }
     }
     request.extensions_mut().insert(principal);
     next.run(request).await
+}
+
+/// Answers a request that lacks access with public content, when that is what it asks for.
+/// Everything else gets `denied`, the same for private content as for content that does not exist.
+async fn public_or(
+    state: &AuthMiddlewareState, request: Request<axum::body::Body>, denied: Response,
+) -> Response {
+    let method = request.method().clone();
+    match crate::controllers::public::respond(&state.core, request).await {
+        Some(response) => response,
+        None => {
+            if denied.status() == StatusCode::SERVICE_UNAVAILABLE {
+                tracing::error!(%method, "AUTH_REQUIRED is enabled but OAuth introspection is not configured");
+            }
+            denied
+        }
+    }
+}
+
+fn insufficient_scope(required_scope: &str) -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(serde_json::json!({
+            "error":"insufficient_scope",
+            "required_scope":required_scope
+        })),
+    )
+        .into_response()
 }
 
 async fn admin_password_matches(
@@ -1029,7 +1047,7 @@ mod tests {
         body::Body,
         routing::{get, post},
     };
-    use sea_orm::{ActiveModelTrait, Database, Set};
+    use sea_orm::{ActiveModelTrait, Set};
     use tower::ServiceExt;
 
     const USERNAME: &str = "regular-user";
@@ -1109,16 +1127,19 @@ mod tests {
         }
     }
 
-    async fn test_db(admin_hash: String) -> sea_orm::DatabaseConnection {
-        use ferrisflow_core::migration::MigratorTrait;
-
-        let db = Database::connect("sqlite::memory:").await.unwrap();
-        ferrisflow_core::migration::Migrator::up(&db, None).await.unwrap();
+    async fn test_core(admin_hash: String) -> ferrisflow_core::Core {
+        let core = ferrisflow_core::Core::open(ferrisflow_core::OpenOptions {
+            database_url: "sqlite::memory:".to_owned(),
+            seed_admin: false,
+        })
+        .await
+        .unwrap();
+        let db = &core.db;
         crate::models::app_setting::ActiveModel {
             key: Set("auth.admin_password".to_owned()),
             value: Set(admin_hash),
         }
-        .insert(&db)
+        .insert(db)
         .await
         .unwrap();
         let now = chrono::Utc::now().naive_utc();
@@ -1131,18 +1152,18 @@ mod tests {
             updated_at: Set(now),
             ..Default::default()
         }
-        .insert(&db)
+        .insert(db)
         .await
         .unwrap();
-        db
+        core
     }
 
-    fn app(db: sea_orm::DatabaseConnection, required: bool) -> Router {
-        app_with_internal_auth(db, required, true)
+    fn app(core: ferrisflow_core::Core, required: bool) -> Router {
+        app_with_internal_auth(core, required, true)
     }
 
     fn app_with_internal_auth(
-        db: sea_orm::DatabaseConnection, required: bool, internal_auth_enabled: bool,
+        core: ferrisflow_core::Core, required: bool, internal_auth_enabled: bool,
     ) -> Router {
         let protected_routes = Router::new()
             .route("/", get(|| async { "login page" }))
@@ -1157,7 +1178,7 @@ mod tests {
             .layer(axum::middleware::from_fn_with_state(
                 AuthMiddlewareState {
                     config: config(required),
-                    db,
+                    core,
                     oidc_codec: None,
                     oidc_issuer: None,
                     internal_auth_enabled,
@@ -1512,8 +1533,8 @@ mod tests {
 
     #[tokio::test]
     async fn unauthenticated_api_is_denied_and_browser_headers_are_always_set() {
-        let db = test_db(crate::app_state::hash_admin_password(ADMIN_PASSWORD)).await;
-        let app = app(db, true);
+        let core = test_core(crate::app_state::hash_admin_password(ADMIN_PASSWORD)).await;
+        let app = app(core, true);
 
         let ui = request(app.clone(), "/", None).await;
         assert_eq!(ui.status(), StatusCode::OK);
@@ -1530,8 +1551,8 @@ mod tests {
 
     #[tokio::test]
     async fn regular_user_can_read_principal_but_cannot_administer_users() {
-        let db = test_db(crate::app_state::hash_admin_password(ADMIN_PASSWORD)).await;
-        let app = app(db, true);
+        let core = test_core(crate::app_state::hash_admin_password(ADMIN_PASSWORD)).await;
+        let app = app(core, true);
 
         let principal = request(app.clone(), "/api/auth/me", Some((USERNAME, USER_PASSWORD))).await;
         assert_eq!(principal.status(), StatusCode::OK);
@@ -1542,8 +1563,8 @@ mod tests {
 
     #[tokio::test]
     async fn only_valid_admin_credentials_can_access_user_administration() {
-        let db = test_db(crate::app_state::hash_admin_password(ADMIN_PASSWORD)).await;
-        let app = app(db, true);
+        let core = test_core(crate::app_state::hash_admin_password(ADMIN_PASSWORD)).await;
+        let app = app(core, true);
 
         let valid = request(app.clone(), "/api/users", Some(("admin", ADMIN_PASSWORD))).await;
         assert_eq!(valid.status(), StatusCode::OK);
@@ -1562,14 +1583,14 @@ mod tests {
             "sha256:{}",
             digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
         );
-        let db = test_db(legacy_hash).await;
-        let app = app(db.clone(), true);
+        let core = test_core(legacy_hash).await;
+        let app = app(core.clone(), true);
 
         let response = request(app, "/api/users", Some(("admin", ADMIN_PASSWORD))).await;
         assert_eq!(response.status(), StatusCode::OK);
 
         let setting = crate::models::app_setting::Entity::find_by_id("auth.admin_password")
-            .one(&db)
+            .one(&core.db)
             .await
             .unwrap()
             .unwrap();
@@ -1579,8 +1600,8 @@ mod tests {
 
     #[tokio::test]
     async fn password_sign_in_is_rejected_when_internal_auth_is_disabled() {
-        let db = test_db(crate::app_state::hash_admin_password(ADMIN_PASSWORD)).await;
-        let app = app_with_internal_auth(db, false, false);
+        let core = test_core(crate::app_state::hash_admin_password(ADMIN_PASSWORD)).await;
+        let app = app_with_internal_auth(core, false, false);
 
         let admin = request(app.clone(), "/api/auth/me", Some(("admin", ADMIN_PASSWORD))).await;
         assert_eq!(admin.status(), StatusCode::UNAUTHORIZED);
@@ -1595,8 +1616,8 @@ mod tests {
 
     #[tokio::test]
     async fn user_administration_is_unavailable_when_internal_auth_is_disabled() {
-        let db = test_db(crate::app_state::hash_admin_password(ADMIN_PASSWORD)).await;
-        let app = app_with_internal_auth(db, true, false);
+        let core = test_core(crate::app_state::hash_admin_password(ADMIN_PASSWORD)).await;
+        let app = app_with_internal_auth(core, true, false);
 
         let admin = request(app.clone(), "/api/users", Some(("admin", ADMIN_PASSWORD))).await;
         assert_eq!(admin.status(), StatusCode::NOT_FOUND);
@@ -1627,9 +1648,9 @@ mod tests {
 
     #[tokio::test]
     async fn only_an_administrator_reaches_credentials_variables_and_the_key_even_without_required_auth() {
-        let db = test_db(crate::app_state::hash_admin_password(ADMIN_PASSWORD)).await;
+        let core = test_core(crate::app_state::hash_admin_password(ADMIN_PASSWORD)).await;
         // Authentication is not required for the rest of the API here.
-        let app = app(db, false);
+        let app = app(core, false);
         for path in ["/api/credentials", "/api/credentials/1/refresh", "/api/variables", "/api/encryption/rotate"] {
             let anonymous = request(app.clone(), path, None).await;
             assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED, "{path}");

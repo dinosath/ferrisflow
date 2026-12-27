@@ -40,6 +40,9 @@ pub mod workflow_list;
 
 impl EventEmitter<Navigate> for Plugins {}
 
+/// Shown before installing a plugin that is public from the start.
+const PUBLIC_NOTE: &str = "It is public: anyone can view its pages without signing in.";
+
 pub struct Plugins {
     backend: Rc<dyn Backend>,
     plugins: Remote<Vec<Plugin>>,
@@ -293,12 +296,18 @@ impl Plugins {
                     Some(summary) => format!("It adds {summary}."),
                     None => "It adds no workflows, tables or pages of its own.".to_owned(),
                 };
+                let public = preview.public;
                 window.open_alert_dialog(cx, move |alert, _, _| {
                     let (view, source) = (view.clone(), source.clone());
                     alert
                         .title(title.clone())
                         // Recorded so the end-to-end tests can read what the install would add.
-                        .description(div().child(description.clone()).test_text(description.clone()))
+                        .description(
+                            v_flex().gap_2().child(div().child(description.clone()).test_text(description.clone())).when(
+                                public,
+                                |text| text.child(div().child(PUBLIC_NOTE).test_text(PUBLIC_NOTE)),
+                            ),
+                        )
                         .confirm()
                         .ok_text("Install")
                         .show_cancel(true)
@@ -517,6 +526,7 @@ mod tests {
             files: Value::Null,
             source_url: None,
             enabled: true,
+            visibility: "private".into(),
         }
     }
 
