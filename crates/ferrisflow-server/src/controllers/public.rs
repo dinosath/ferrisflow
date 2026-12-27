@@ -85,7 +85,9 @@ async fn answer(core: &AppState, request: Request<Body>) -> CoreResult<Option<Va
                 .headers()
                 .iter()
                 // Credentials that did not work are of no use to a workflow.
-                .filter(|(name, _)| **name != header::AUTHORIZATION && **name != header::COOKIE)
+                .filter(|(name, _)| {
+                    ![header::AUTHORIZATION, header::COOKIE, header::PROXY_AUTHORIZATION].contains(*name)
+                })
                 .filter_map(|(name, value)| {
                     value.to_str().ok().map(|value| (name.to_string(), Value::String(value.to_owned())))
                 })

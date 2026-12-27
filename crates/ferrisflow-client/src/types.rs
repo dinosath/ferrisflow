@@ -316,7 +316,7 @@ impl Plugin {
 }
 
 /// What someone can open without signing in.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct PublicContent {
     #[serde(default)]
     pub menu_items: Vec<MenuItem>,
@@ -333,7 +333,7 @@ impl PublicContent {
 }
 
 /// A workflow anyone may read.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct PublicWorkflow {
     pub id: i32,
     pub name: String,

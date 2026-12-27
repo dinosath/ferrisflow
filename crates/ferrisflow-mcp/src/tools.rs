@@ -216,6 +216,8 @@ pub fn tools() -> Vec<Tool> {
             object(&fields)
         }),
         ("set_plugin_enabled", Write, "Enable or disable a plugin.", object(&[("uid!", text()), ("enabled!", flag())])),
+        ("set_plugin_public", Destructive, "Let anyone who can reach the server view what the plugin shows, without signing in (public: true), or only people who are signed in.", object(&[("uid!", text()), ("public!", flag())])),
+        ("list_public_content", Read, "What people can open without signing in.", none()),
         ("delete_plugin", Destructive, "Remove a plugin and what it installed.", uid()),
         ("update_plugin_view_config", Write, "Merge settings into one plugin view, such as its list layout.",
             object(&[("uid!", text()), ("view_id!", text()), ("patch!", map())])),
@@ -513,6 +515,11 @@ pub(crate) async fn call(backend: &dyn Backend, name: &str, arguments: Value) ->
         }
         "update_plugin" => {
             let plugin = backend.update_plugin(&args.text("uid")?, &package(&args)?).await.map_err(fail)?;
+            without(plugin, &["manifest", "files"])
+        }
+        "list_public_content" => json_of(backend.public_content().await.map_err(fail)?),
+        "set_plugin_public" => {
+            let plugin = backend.set_plugin_public(&args.text("uid")?, args.get("public")?).await.map_err(fail)?;
             without(plugin, &["manifest", "files"])
         }
         "set_plugin_enabled" => {

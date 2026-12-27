@@ -155,6 +155,11 @@ fn content_types_and_records_are_reachable() {
     assert!(read.to_string().contains("Bolt"), "{read}");
     harness.refused("read_data", json!({ "path": "/api/users" }));
 
+    let shown = harness.call("set_plugin_public", json!({ "uid": "acme.inventory", "public": true }));
+    assert_eq!(shown["visibility"], "public", "{shown}");
+    let hidden = harness.call("set_plugin_public", json!({ "uid": "acme.inventory", "public": false }));
+    assert_eq!(hidden["visibility"], "private", "{hidden}");
+    harness.call("list_public_content", json!({}));
     harness.call("set_plugin_enabled", json!({ "uid": "acme.inventory", "enabled": false }));
     harness.call("delete_plugin", json!({ "uid": "acme.inventory" }));
 }
