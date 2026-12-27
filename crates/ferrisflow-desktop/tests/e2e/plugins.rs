@@ -108,6 +108,7 @@ async fn a_plugin_can_be_disabled_updated_and_deleted(cx: &mut TestAppContext) {
     assert!(package.contains("\"version\": \"1.0.1\""), "the bumped version belongs under `plugin`: {package}");
     ui.click("Update");
     ui.wait_until_gone("Plugin package JSON");
+    ui.wait_for_text("Version: v1.0.1");
     ui.click("New version…");
     ui.wait_for_label("Plugin package JSON");
     let package = ui.value_of("Plugin package JSON").unwrap();

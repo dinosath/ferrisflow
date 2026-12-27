@@ -148,6 +148,8 @@ async fn the_screens_name_the_key_in_use_and_replacing_it_changes_it(cx: &mut Te
     let mut ui = Ui::start(cx).await;
     open_tab(&mut ui, "Credentials");
     ui.wait_until("the key line", |ui| ui.labels().iter().any(|l| l == "Replace key…"));
+    // Adding a credential does nothing until the list has loaded.
+    ui.wait_for_text("No credentials configured yet");
     let line = |ui: &mut Ui| {
         ui.with(|window, _| {
             gpui_kit::base::test_support::texts(window)

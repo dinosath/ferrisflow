@@ -1,12 +1,33 @@
 use crate::harness::Ui;
 use gpui_kit::TestAppContext;
 
-/// Saves a one-step workflow and runs it from its editor, so a run exists.
+/// Saves a one-step workflow and runs it from its editor, so a finished run exists. Ends on Runs.
 fn run_once(ui: &mut Ui, name: &str) {
+    ui.go("Runs");
+    ui.wait_for_label("Search runs");
+    let before = finished_runs(ui);
     crate::workflows::create(ui, name);
     ui.wait_for_label("Run workflow");
     ui.click("Run workflow");
+    // Runs and Home read the runs once when they open, so one that is still going stays "Running".
+    // Refresh only now and then, because refreshing before the first load answers restarts it.
+    ui.go("Runs");
+    let mut checks = 0;
+    ui.wait_until("the run to finish", |ui| {
+        checks += 1;
+        if checks % 10 == 0 {
+            ui.click("Refresh");
+        }
+        finished_runs(ui) > before
+    });
+}
+
+/// How many of the listed runs are done.
+fn finished_runs(ui: &mut Ui) -> usize {
     ui.settle();
+    ui.with(|window, _| {
+        gpui_kit::base::test_support::texts(window).iter().filter(|shown| shown.visible() && shown.text() == "Done").count()
+    })
 }
 
 #[gpui_kit::test]
