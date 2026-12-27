@@ -1,0 +1,32 @@
+# Passwords on the database, and a Ferrisflow login that is not a superuser. Without this file a
+# workflow can connect to the database without a password, which gets round every protection.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.secure.yml --profile runtime up -d
+#
+# Needs Compose 2.24.4 or later, and an empty database directory: see the README.
+services:
+  ferrisflow: &app
+    environment:
+      - DATABASE_URL=postgres://ferrisflow:${FERRISFLOW_DB_PASSWORD}@postgres:5432/ferrisflow
+      - FERRISFLOW_WORKFLOW_DATABASE_URL=postgres://ferrisflow_workflow:${FERRISFLOW_WORKFLOW_DB_PASSWORD}@postgres:5432/ferrisflow
+    depends_on: !override
+      postgres:
+        condition: service_healthy
+  ferrisflow_runtime: *app
+
+  postgres:
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD, for example from `openssl rand -hex 24`}
+      FERRISFLOW_DB_PASSWORD: ${FERRISFLOW_DB_PASSWORD:?Set FERRISFLOW_DB_PASSWORD, for example from `openssl rand -hex 24`}
+      FERRISFLOW_WORKFLOW_DB_PASSWORD: ${FERRISFLOW_WORKFLOW_DB_PASSWORD:?Set FERRISFLOW_WORKFLOW_DB_PASSWORD, for example from `openssl rand -hex 24`}
+    volumes:
+      - ./docker/postgres-init.sh:/docker-entrypoint-initdb.d/ferrisflow.sh:ro,z
+    ports: !override
+      - 127.0.0.1:5432:5432
+    healthcheck:
+      # Over TCP, which the server does not listen on until the init script has finished.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ferrisflow -d ferrisflow"]
+      interval: 5s
+      timeout: 5s
+      retries: 10

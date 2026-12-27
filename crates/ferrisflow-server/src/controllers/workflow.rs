@@ -167,9 +167,15 @@ async fn dispatch_rest_api(
     let method = request.method().as_str().to_ascii_uppercase();
     let path = request.uri().path().to_owned();
     let query = request.uri().query().map(str::to_owned);
+    // The request is recorded with the run, which others can read. What signed the caller in
+    // to Ferrisflow stays out of it; an anonymous caller's headers are the workflow's own.
+    let signed_in = request.extensions().get::<crate::auth::AuthPrincipal>().is_some();
     let headers = request
         .headers()
         .iter()
+        .filter(|(name, _)| {
+            !signed_in || !["authorization", "cookie", "proxy-authorization"].contains(&name.as_str())
+        })
         .filter_map(|(name, value)| {
             value.to_str().ok().map(|value| (name.to_string(), Value::String(value.to_string())))
         })

@@ -6,6 +6,7 @@ members = [
     "crates/ferrisflow-client",
     "crates/ferrisflow-ui",
     "crates/ferrisflow-local",
+    "crates/ferrisflow-mcp",
     "crates/ferrisflow-desktop",
     "crates/ferrisflow-mobile",
     "crates/ferrisflow-web",

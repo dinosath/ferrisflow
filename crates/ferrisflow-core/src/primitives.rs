@@ -1,6 +1,6 @@
 //! Workflow primitives and the runtime workflows run on. Resource semantics belong to plugin
 //! workflows, which reach the database through the `core.database` node.
-use crate::app_database::HostDatabase;
+use crate::app_database::{CoreDatabase, HostDatabase};
 use crate::models::{plugin, workflow};
 use sea_orm::{
     ActiveModelTrait, ConnectionTrait, DatabaseBackend, EntityTrait, FromQueryResult,
@@ -266,7 +266,10 @@ pub async fn runtime_with_secrets<C: ConnectionTrait + TransactionTrait + Send +
             backend: db.get_database_backend(),
         }));
     let builder = ows::Runtime::builder().with_secrets(secrets.values).with_policy(policy);
-    let runtime = ows_core_nodes::register(builder, Arc::new(session), Arc::new(ows_core_nodes::host::Headless::default()))
+    let session = Arc::new(session);
+    let database = CoreDatabase { session: session.clone(), backend: db.get_database_backend() };
+    let runtime = ows_core_nodes::register(builder, session, Arc::new(ows_core_nodes::host::Headless::default()))
+        .register_function("core.database", Arc::new(database))
         .register_function("ferrisflow.primitive", Arc::new(Function(Arc::downgrade(&db))))
         .build()
         .map_err(err)?;
@@ -444,6 +447,15 @@ mod app_database_tests {
 
         // The second statement repeats the key, so the first must not stay.
         call(json!({ "operation": "transaction", "statements": [insert(2), insert(1)] })).await.unwrap_err();
+
+        for refused in [
+            json!({ "operation": "executeQuery", "query": "SELECT * FROM users" }),
+            json!({ "operation": "select", "table": "app_settings", "returnAll": true }),
+            json!({ "operation": "deleteTable", "table": "credentials", "deleteCommand": "drop" }),
+        ] {
+            let error = call(refused).await.unwrap_err();
+            assert!(error.contains("may not use"), "{error}");
+        }
 
         let rows = call(json!({ "operation": "select", "table": "t", "returnAll": true })).await.unwrap();
         assert_eq!(rows, json!([{ "id": 1, "done": true }]));
