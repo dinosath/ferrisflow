@@ -43,8 +43,9 @@ ENTRYPOINT ["/ferrisflow"]
 FROM chef AS web-builder
 RUN apk add --no-cache openssl-dev openssl-libs-static \
     && rustup target add wasm32-unknown-unknown
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/usr/local/cargo/git \
+# This runs alongside the server build. Cargo's lock file is outside the registry mount, so two
+# stages unpacking crates into the same registry break each other: trunk gets its own.
+RUN --mount=type=cache,id=trunk-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/tmp/trunk-target \
     CARGO_TARGET_DIR=/tmp/trunk-target cargo install trunk --locked
 COPY . .

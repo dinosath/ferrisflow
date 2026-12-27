@@ -241,6 +241,10 @@ impl PluginDetail {
                     Ok(plugin) => {
                         plugin_menu::changed(this.backend.clone(), cx);
                         window.push_notification((NotificationType::Success, format!("Updated to v{}.", plugin.version)), cx);
+                        // Shown at once: until the reload answers, another new version would
+                        // otherwise start from the replaced one.
+                        let revision = this.plugin.begin();
+                        this.plugin.finish(revision, Ok(plugin));
                         this.load(window, cx);
                     }
                     Err(error) => window.push_notification(

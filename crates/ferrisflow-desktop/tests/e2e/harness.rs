@@ -110,6 +110,7 @@ impl<'a> Ui<'a> {
         self.labels().iter().filter(|label| label.starts_with(prefix)).count()
     }
 
+    /// Check `done` until it holds. The app moves on between checks, so `done` need not settle.
     pub fn wait_until(&mut self, what: &str, mut done: impl FnMut(&mut Ui<'a>) -> bool) {
         let deadline = Instant::now() + TIMEOUT;
         loop {
@@ -119,9 +120,9 @@ impl<'a> Ui<'a> {
             if Instant::now() > deadline {
                 panic!("timed out waiting for {what}; on screen: {:?}", self.labels());
             }
+            self.settle();
         }
     }
-
 
     /// Whether a visible text element shows exactly this text. Labels only cover controls, so
     /// plain copy such as an empty state is read from the text the screen paints.
