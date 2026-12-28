@@ -2,7 +2,7 @@
 
 use crate::{
     ContentView, MenuItem, Plugin, PublicContent,
-    DatabaseTables, TableRecords,
+    DatabaseTables, TableImport, TableRecords,
     AiProvider, AiProviderDraft, AuthOptions, Backend, Credential, CredentialDraft, CredentialKind, EncryptionStatus, KeyRotation, Variable, VariableDraft, User, UserDraft, BackendError, BackendKind, BackendResult,
     ChatReply, ChatTurn, Execution, ErrorKind, ListQuery, NextRuns, Page, Principal, RunOutcome, Validation,
     Workflow, WorkflowDraft,
@@ -77,6 +77,10 @@ impl HttpBackend {
             StatusCode::NOT_FOUND => BackendError::new(
                 ErrorKind::NotFound,
                 message.unwrap_or_else(|| "That record no longer exists.".to_owned()),
+            ),
+            StatusCode::PAYLOAD_TOO_LARGE => BackendError::new(
+                ErrorKind::Invalid,
+                message.unwrap_or_else(|| "That is more than the server accepts at once. Split it into smaller files.".to_owned()),
             ),
             status if status.is_client_error() => BackendError::new(
                 ErrorKind::Invalid,
@@ -365,6 +369,15 @@ impl Backend for HttpBackend {
 
     async fn table_records(&self, table: &str) -> BackendResult<TableRecords> {
         self.json(self.request(Method::GET, &format!("/api/database/tables/{table}/records"))).await
+    }
+
+    async fn all_table_records(&self, table: &str) -> BackendResult<TableRecords> {
+        self.json(self.request(Method::GET, &format!("/api/database/tables/{table}/records?all=true"))).await
+    }
+
+    async fn import_table_records(&self, table: &str, rows: &[Value], replace: bool) -> BackendResult<TableImport> {
+        let request = self.request(Method::POST, &format!("/api/database/tables/{table}/records"));
+        self.json(request.json(&json!({ "rows": rows, "replace": replace }))).await
     }
 
     async fn listen_for_database_event(&self, table: &str) -> BackendResult<Option<Value>> {

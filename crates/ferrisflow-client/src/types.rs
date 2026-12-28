@@ -256,6 +256,15 @@ pub struct DatabaseTables {
     pub tables: Vec<String>,
 }
 
+/// What importing rows into a table did, in rows.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+pub struct TableImport {
+    pub added: usize,
+    pub replaced: usize,
+    /// Rows whose `id` was already stored, and which were left out.
+    pub skipped: usize,
+}
+
 /// Column names and rows of one table. Each row is a JSON object keyed by column.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct TableRecords {

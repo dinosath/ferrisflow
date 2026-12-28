@@ -6,6 +6,7 @@ use super::{
     view_model::{action_input, mapped_value, row_navigation_path, table_rows, workflow_named},
 };
 use crate::{
+    data_transfer::{self, Data, Imported},
     nav::{Navigate, Route},
     parts, visitor,
     workflows::run_dialog::RunFinished,
@@ -28,6 +29,9 @@ use gpui_kit::{
 };
 use serde_json::Value;
 use std::rc::Rc;
+
+/// The route that lists the content types. A table of them can import and export them too.
+const CONTENT_TYPES: &str = "/api/content-type-registry";
 
 struct Column {
     label: String,
@@ -141,6 +145,11 @@ impl DataTableView {
         self._subscriptions.push(cx.subscribe(&dialog, |this, _, _: &RunFinished, cx| this.reload(cx)));
     }
 
+    fn ask_to_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let form = data_transfer::open_import(self.backend.clone(), Data::ContentTypes, window, cx);
+        self._subscriptions.push(cx.subscribe(&form, |this, _, _: &Imported, cx| this.reload(cx)));
+    }
+
     /// Whether the action's workflow is one this view has, which is when its button shows.
     fn can_run(&self, action: &Value) -> bool {
         action["workflow"].as_str().is_some_and(|name| workflow_named(&self.loaded.workflows, name).is_some())
@@ -208,7 +217,7 @@ impl DataTableView {
 impl Render for DataTableView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title = self.loaded.view["name"].as_str().unwrap_or("Data table").to_owned();
-        let mut actions = h_flex().gap_2().children(back_to_plugins(cx));
+        let mut actions = h_flex().gap_2().flex_wrap().children(back_to_plugins(cx));
         for (index, action) in self.actions.iter().enumerate().filter(|(_, action)| self.can_run(action)) {
             let action = action.clone();
             let create = action["label"].as_str() == Some("Create");
@@ -217,6 +226,17 @@ impl Render for DataTableView {
                 move |this, _, window, cx| this.run_action(&action, &Value::Null, window, cx),
             ));
             actions = actions.child(if create { button.icon(IconName::Plus) } else { button.outline() });
+        }
+        if self.source == CONTENT_TYPES && !visitor::is_visiting(cx) {
+            actions = actions
+                .child(
+                    Button::new("import-content-types")
+                        .outline()
+                        .icon(IconName::Upload)
+                        .label("Import…")
+                        .on_click(cx.listener(|this, _, window, cx| this.ask_to_import(window, cx))),
+                )
+                .child(data_transfer::export_button("Export", self.backend.clone(), Data::ContentTypes));
         }
         actions = actions.child(
             Button::new("refresh-rows")

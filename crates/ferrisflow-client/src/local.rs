@@ -2,7 +2,7 @@
 
 use crate::{
     ContentView, MenuItem, Plugin, PublicContent,
-    DatabaseTables, TableRecords,
+    DatabaseTables, TableImport, TableRecords,
     AiProvider, AiProviderDraft, AuthOptions, Backend, Credential, CredentialDraft, CredentialKind, EncryptionStatus, KeyRotation, Variable, VariableDraft, User, UserDraft, BackendError, BackendKind, BackendResult,
     ChatReply, ChatTurn, ErrorKind, Execution, ListQuery, NextRuns, Page, Principal, RunOutcome, Validation,
     Workflow, WorkflowDraft,
@@ -17,6 +17,7 @@ use ferrisflow_core::{
         public::Visibility,
         secrets::{CredentialInput, VariableInput},
     },
+    table_records::ImportRequest,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -298,6 +299,21 @@ impl Backend for LocalBackend {
     async fn table_records(&self, table: &str) -> BackendResult<TableRecords> {
         let table = table.to_owned();
         self.on_core(move |core| async move { convert(core.workflows().database_records(&table).await?) }).await
+    }
+
+    async fn all_table_records(&self, table: &str) -> BackendResult<TableRecords> {
+        let table = table.to_owned();
+        self.on_core(move |core| async move { convert(core.workflows().all_records(&table).await?) }).await
+    }
+
+    async fn import_table_records(&self, table: &str, rows: &[Value], replace: bool) -> BackendResult<TableImport> {
+        let (table, rows) = (table.to_owned(), rows.to_vec());
+        self.on_core(move |core| async move {
+            let rows = serde_json::from_value(Value::Array(rows))
+                .map_err(|error| CoreError::Invalid(format!("Each row must be an object keyed by column: {error}")))?;
+            convert(core.workflows().import_records(&table, ImportRequest { rows, replace }).await?)
+        })
+        .await
     }
 
     async fn fetch_workflow_url(&self, url: &str) -> BackendResult<String> {

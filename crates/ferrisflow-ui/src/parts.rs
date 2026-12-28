@@ -24,11 +24,12 @@ pub fn page_header_with(title: impl IntoElement, actions: impl IntoElement, cx: 
         .px_6()
         .py_4()
         .gap_3()
+        .flex_wrap()
         .justify_between()
         .border_b_1()
         .border_color(cx.theme().border)
         .child(div().text_xl().font_weight(gpui_kit::FontWeight::SEMIBOLD).child(title))
-        .child(h_flex().gap_2().child(actions))
+        .child(h_flex().gap_2().flex_wrap().child(actions))
 }
 
 /// A failed load, with the way out. Errors say what happened and what to do.

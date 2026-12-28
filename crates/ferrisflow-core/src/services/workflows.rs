@@ -15,6 +15,7 @@ use crate::{
         ListQuery, MAX_PAGE_SIZE, Page,
         secrets::{RUN_ERROR, RUN_INPUT, RUN_LOGS, RUN_OUTPUT, redact_text, redact_value},
     },
+    table_records::{self, ImportOutcome, ImportRequest},
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter,
@@ -503,19 +504,41 @@ impl<'a> Workflows<'a> {
         Ok(json!({ "backend": backend, "tables": tables }))
     }
 
-    /// Column names and rows of one table.
-    pub async fn database_records(&self, table: &str) -> CoreResult<Value> {
+    /// The name of `table` as SQL needs it, when the database has it. PostgreSQL lists its tables
+    /// with their schema; content types name theirs without.
+    async fn table_name<'t>(&self, table: &'t str) -> CoreResult<&'t str> {
         let (_, tables) = crate::db_triggers::list_tables(&self.core.db).await?;
-        let table_name = table.strip_prefix("public.").unwrap_or(table);
-        if !tables.iter().any(|name| name == table || name == table_name) {
-            return Err(CoreError::NotFound("Table not found".to_owned()));
+        let name = table.strip_prefix("public.").unwrap_or(table);
+        if tables.iter().any(|listed| listed.strip_prefix("public.").unwrap_or(listed) == name) {
+            Ok(name)
+        } else {
+            Err(CoreError::NotFound("Table not found".to_owned()))
         }
-        let rows = primitives::records(&self.core.db, table_name)
-            .await
-            .map_err(CoreError::Invalid)?;
-        let columns =
-            primitives::columns(&self.core.db, table_name).await.map_err(CoreError::Invalid)?;
+    }
+
+    /// Column names and the first rows of one table, for browsing it.
+    pub async fn database_records(&self, table: &str) -> CoreResult<Value> {
+        let table = self.table_name(table).await?;
+        let rows = primitives::records(&self.core.db, table).await.map_err(CoreError::Invalid)?;
+        let columns = primitives::columns(&self.core.db, table).await.map_err(CoreError::Invalid)?;
         Ok(json!({ "columns": columns, "rows": rows }))
+    }
+
+    /// Column names and every row of one table, for exporting it.
+    pub async fn all_records(&self, table: &str) -> CoreResult<Value> {
+        let table = self.table_name(table).await?;
+        let columns = primitives::columns(&self.core.db, table).await.map_err(CoreError::Invalid)?;
+        let rows = table_records::all(&self.core.db, table).await?;
+        Ok(json!({ "columns": columns, "rows": rows }))
+    }
+
+    /// Write rows from a file into one table: all of them, or none when one is refused.
+    pub async fn import_records(&self, table: &str, request: ImportRequest) -> CoreResult<ImportOutcome> {
+        let table = self.table_name(table).await?;
+        if !table_records::accepts_import(table) {
+            return Err(CoreError::Forbidden(format!("Ferrisflow manages “{table}” itself, so it can’t be imported into.")));
+        }
+        table_records::import(&self.core.db, table, request).await
     }
 
     /// Wait for the next change event on a table.

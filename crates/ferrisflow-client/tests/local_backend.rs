@@ -537,3 +537,95 @@ async fn what_is_public_is_listed_until_it_is_made_private() {
     assert!(backend.set_plugin_public("ferrisflow.content-types", true).await.is_err());
     let _ = std::fs::remove_file(path);
 }
+
+fn article_type() -> serde_json::Value {
+    serde_json::json!({
+        "uid": "article", "display_name": "Article",
+        "schema": { "fields": [
+            { "name": "title", "label": "Title", "type": "text", "required": true },
+            { "name": "pages", "label": "Pages", "type": "integer" },
+            { "name": "live", "label": "Live", "type": "boolean" },
+        ] },
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn content_types_and_entries_move_between_installations() {
+    use ferrisflow_client::content_transfer;
+    let (from, from_path) = backend().await;
+    assert!(content_transfer::export(&from, true).await.unwrap_err().contains("no content types"));
+    from.api_call("POST", "/api/content-type-registry", Some(&article_type())).await.unwrap();
+    // More rows than browsing a table shows.
+    let rows: Vec<_> = (1..=1200)
+        .map(|id| serde_json::json!({ "id": id, "title": format!("Article {id}"), "pages": id, "live": id % 2 == 0 }))
+        .collect();
+    assert_eq!(from.import_table_records("article", &rows, false).await.unwrap().added, 1200);
+    let text = content_transfer::export(&from, true).await.unwrap();
+
+    let (to, to_path) = backend().await;
+    let file = content_transfer::parse(&text).unwrap();
+    let done = content_transfer::import(&to, &file, false).await.unwrap();
+    assert_eq!((done.types_added, done.types_kept, done.entries.added), (1, 0, 1200), "{done:?}");
+    assert_eq!(content_transfer::export(&to, true).await.unwrap(), text);
+    // The type works like one made by hand: its own route adds an entry, with the next ID.
+    let route = "/api/collections/article";
+    let added = to.api_call("POST", route, Some(&serde_json::json!({ "title": "By hand" }))).await.unwrap();
+    assert_eq!(added["success"], true, "{added}");
+    assert_eq!(to.all_table_records("article").await.unwrap().rows.last().unwrap()["id"], 1201);
+
+    let again = content_transfer::import(&to, &file, false).await.unwrap();
+    assert_eq!((again.types_kept, again.entries.skipped, again.entries.added), (1, 1200, 0));
+    assert_eq!(again.summary(), "Kept 1 content type already here. Skipped 1200 rows already here.");
+
+    // Without the entries, only the types are in the file.
+    let types = content_transfer::export(&from, false).await.unwrap();
+    assert!(types.contains("article") && !types.contains("Article 7"));
+    let _ = std::fs::remove_file(from_path);
+    let _ = std::fs::remove_file(to_path);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_stops_at_a_type_with_other_fields_and_at_a_bad_entry() {
+    use ferrisflow_client::content_transfer;
+    let (backend, path) = backend().await;
+    backend.api_call("POST", "/api/content-type-registry", Some(&article_type())).await.unwrap();
+    let mut other = article_type();
+    other["schema"]["fields"][1]["type"] = "text".into();
+    let second = serde_json::json!({ "uid": "note", "display_name": "Note",
+        "schema": { "fields": [{ "name": "text", "label": "Text", "type": "text" }] } });
+    let file = serde_json::json!({ "contentTypes": [second, other] }).to_string();
+    let error = content_transfer::import(&backend, &content_transfer::parse(&file).unwrap(), false).await.unwrap_err();
+    assert!(error.contains("different fields"), "{error}");
+    let registry = backend.api_get("/api/content-type-registry").await.unwrap();
+    assert_eq!(registry["output"].as_array().unwrap().len(), 1, "nothing may be created: {registry}");
+
+    let file = serde_json::json!({
+        "contentTypes": [second], "entries": { "note": [{ "text": "ok" }, { "colour": "red" }] },
+    });
+    let file = content_transfer::parse(&file.to_string()).unwrap();
+    let error = content_transfer::import(&backend, &file, false).await.unwrap_err();
+    assert!(error.contains("no column “colour”") && error.contains("Added 1 content type."), "{error}");
+    assert!(backend.all_table_records("note").await.unwrap().rows.is_empty());
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_csv_export_of_a_table_imports_back() {
+    use ferrisflow_client::table_file::{self, Format};
+    let (backend, path) = backend().await;
+    backend.api_call("POST", "/api/content-type-registry", Some(&article_type())).await.unwrap();
+    let rows = table_file::parse("title,pages,live\n\"One, two\",12,true\nThree,,false\n").unwrap();
+    backend.import_table_records("article", &rows, false).await.unwrap();
+    let before = backend.all_table_records("article").await.unwrap();
+    assert_eq!(before.rows[0], serde_json::json!({ "id": 1, "title": "One, two", "pages": 12, "live": true }));
+
+    let rows = table_file::parse(&table_file::write(&before, Format::Csv)).unwrap();
+    assert_eq!(backend.import_table_records("article", &rows, true).await.unwrap().replaced, 2);
+    assert_eq!(backend.all_table_records("article").await.unwrap(), before);
+
+    let refused = backend.import_table_records("users", &rows, true).await.unwrap_err();
+    assert!(refused.message().contains("manages"), "{}", refused.message());
+    let missing = backend.import_table_records("no_such_table", &rows, true).await.unwrap_err();
+    assert_eq!(missing.kind(), ErrorKind::NotFound);
+    let _ = std::fs::remove_file(path);
+}

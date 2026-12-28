@@ -3728,9 +3728,13 @@ version = "0.3.0"
 dependencies = [
  "ferrisflow-client",
  "gpui-kit",
+ "js-sys",
  "ows-gpui-editor",
  "serde_json",
  "tempfile",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]
