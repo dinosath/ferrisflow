@@ -96,8 +96,38 @@ jobs:
       - name: Install Helm
         uses: azure/setup-helm@v4
 
-      - name: Package chart
-        run: helm package ./helm --destination dist/artifacts
+      - name: Lint, package and verify chart image
+        shell: bash
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          tag="v${version}"
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "$tag" ]]; then
+            echo "Release tag $GITHUB_REF_NAME does not match workspace version $version" >&2
+            exit 1
+          fi
+
+          helm lint ./helm
+          helm package ./helm --destination dist/artifacts
+          chart="dist/artifacts/ferrisflow-${version}.tgz"
+          if [[ ! -f "$chart" ]]; then
+            echo "Update helm/Chart.yaml version and appVersion to $version in the release PR" >&2
+            exit 1
+          fi
+
+          image=$(helm template ferrisflow "$chart" --show-only templates/deployment.yaml | awk '$1 == "image:" { print $2 }')
+          expected="\"ghcr.io/dinosath/ferrisflow:${tag}\""
+          if [[ "$image" != "$expected" ]]; then
+            echo "Expected chart image $expected, got $image; check Chart.yaml and image defaults" >&2
+            exit 1
+          fi
+
+          override=$(helm template ferrisflow "$chart" --show-only templates/deployment.yaml \
+            --set-string image.repository=example.invalid/ferrisflow --set-string image.tag=custom \
+            | awk '$1 == "image:" { print $2 }')
+          if [[ "$override" != '"example.invalid/ferrisflow:custom"' ]]; then
+            echo "Expected explicit image override, got $override" >&2
+            exit 1
+          fi
 
       - name: Upload chart artifact
         uses: actions/upload-artifact@v4

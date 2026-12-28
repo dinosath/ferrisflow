@@ -1,6 +1,7 @@
 image:
-  repository: ferrisflow
-  tag: 0.1.0
+  repository: ghcr.io/dinosath/ferrisflow
+  # Defaults to the versioned server image (v<Chart.appVersion>).
+  tag: ""
   pullPolicy: IfNotPresent
 
 service:
