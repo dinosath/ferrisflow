@@ -6,13 +6,14 @@ use crate::{
     run_view::bead_colour,
     status_bead::status_bead,
 };
+use super::history::{Restored, WorkflowHistory};
 use ferrisflow_client::{Backend, Execution, NextRuns, Remote, Workflow, format, runs};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled as _, Window, div, px,
+    ParentElement as _, Render, Styled as _, Subscription, Window, div, px,
     component::{
         ActiveTheme as _, Sizable as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
@@ -32,10 +33,17 @@ enum Tab {
     Overview,
     Steps,
     Runs,
+    History,
     Definition,
 }
 
-const TABS: [(Tab, &str); 4] = [(Tab::Overview, "Overview"), (Tab::Steps, "Steps"), (Tab::Runs, "Runs"), (Tab::Definition, "Definition")];
+const TABS: [(Tab, &str); 5] = [
+    (Tab::Overview, "Overview"),
+    (Tab::Steps, "Steps"),
+    (Tab::Runs, "Runs"),
+    (Tab::History, "History"),
+    (Tab::Definition, "Definition"),
+];
 
 /// How many recent runs the strip on Overview shows.
 const STRIP: usize = 14;
@@ -49,6 +57,8 @@ pub struct WorkflowDetail {
     definition: Entity<TextareaState>,
     deleting: bool,
     tab: Tab,
+    history: Entity<WorkflowHistory>,
+    _restored: Subscription,
 }
 
 impl EventEmitter<Navigate> for WorkflowDetail {}
@@ -56,6 +66,9 @@ impl EventEmitter<Navigate> for WorkflowDetail {}
 impl WorkflowDetail {
     pub fn new(backend: Rc<dyn Backend>, id: i32, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let definition = cx.new(|cx| TextareaState::new(window, cx).rows(20));
+        let history = cx.new(|cx| WorkflowHistory::new(backend.clone(), id, cx));
+        // A restore changes everything on this page, the schedule included.
+        let restored = cx.subscribe_in(&history, window, |this, _, _: &Restored, window, cx| this.load(window, cx));
         let mut this = Self {
             backend,
             id,
@@ -65,6 +78,8 @@ impl WorkflowDetail {
             definition,
             deleting: false,
             tab: Tab::Overview,
+            history,
+            _restored: restored,
         };
         this.load(window, cx);
         this
@@ -105,7 +120,7 @@ impl WorkflowDetail {
             let detail = detail.clone();
             alert
                 .title(format!("Delete “{name}”?"))
-                .description("Its run history stays, but the workflow can’t be recovered.")
+                .description("You can recover it later from Deleted workflows. Its runs stay.")
                 .confirm()
                 .ok_text("Delete")
                 .show_cancel(true)
@@ -356,6 +371,7 @@ impl Render for WorkflowDetail {
                 Tab::Overview => self.overview(&workflow, cx),
                 Tab::Steps => self.steps(&workflow, cx),
                 Tab::Runs => self.runs_list(cx),
+                Tab::History => self.history.clone().into_any_element(),
                 Tab::Definition => v_flex()
                     .gap_2()
                     .child(div().text_sm().text_color(muted).child("The normalized document stored by the REST API."))

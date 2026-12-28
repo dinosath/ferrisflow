@@ -13,13 +13,14 @@ use crate::{
     primitives,
     services::{
         ListQuery, MAX_PAGE_SIZE, Page,
+        workflow_history::{self, Change},
         secrets::{RUN_ERROR, RUN_INPUT, RUN_LOGS, RUN_OUTPUT, redact_text, redact_value},
     },
     table_records::{self, ImportOutcome, ImportRequest},
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter,
-    QueryOrder, QuerySelect, Set,
+    QueryOrder, QuerySelect, Set, TransactionTrait,
     sea_query::{Alias, Expr, Func},
 };
 use serde::{Deserialize, Serialize};
@@ -141,7 +142,7 @@ pub struct RestRoute {
 
 /// Service wrapper over the workflow tables.
 pub struct Workflows<'a> {
-    core: &'a Core,
+    pub(super) core: &'a Core,
 }
 
 impl<'a> Workflows<'a> {
@@ -203,7 +204,10 @@ impl<'a> Workflows<'a> {
     pub async fn create(&self, mut input: WorkflowCreate) -> CoreResult<WorkflowResponse> {
         input.validate()?;
         input.definition_json = normalize_definition(&input.definition_json)?;
-        let model = input.into_active_model().insert(&self.core.db).await?;
+        let transaction = self.core.db.begin().await?;
+        let model = input.into_active_model().insert(&transaction).await?;
+        workflow_history::record(&transaction, &model, Change::Created, None).await?;
+        transaction.commit().await?;
         self.reconcile_triggers().await?;
         Ok(model.into())
     }
@@ -212,17 +216,26 @@ impl<'a> Workflows<'a> {
     pub async fn update(&self, id: i32, mut input: WorkflowUpdate) -> CoreResult<WorkflowResponse> {
         input.validate()?;
         input.definition_json = normalize_definition(&input.definition_json)?;
-        self.load(id).await?;
+        let transaction = self.core.db.begin().await?;
+        let current = workflow_history::load_for_change(&transaction, id).await?.ok_or_else(not_found)?;
+        // Something other than this service may have changed it since the last revision.
+        workflow_history::record(&transaction, &current, Change::Updated, None).await?;
         let mut active = input.into_active_model();
         active.id = Set(id);
-        let model = active.update(&self.core.db).await?;
+        let model = active.update(&transaction).await?;
+        workflow_history::record(&transaction, &model, Change::Updated, None).await?;
+        transaction.commit().await?;
         self.reconcile_triggers().await?;
         Ok(model.into())
     }
 
-    /// Delete a workflow.
+    /// Delete a workflow. Its history stays, so [`Workflows::recover`] can bring it back.
     pub async fn delete(&self, id: i32) -> CoreResult<()> {
-        self.load(id).await?.into_active_model().delete(&self.core.db).await?;
+        let transaction = self.core.db.begin().await?;
+        let current = workflow_history::load_for_change(&transaction, id).await?.ok_or_else(not_found)?;
+        workflow_history::record(&transaction, &current, Change::Deleted, None).await?;
+        current.into_active_model().delete(&transaction).await?;
+        transaction.commit().await?;
         self.reconcile_triggers().await
     }
 
@@ -558,17 +571,21 @@ impl<'a> Workflows<'a> {
         Entity::find_by_id(id)
             .one(&self.core.db)
             .await?
-            .ok_or_else(|| CoreError::NotFound("not found".to_owned()))
+            .ok_or_else(not_found)
     }
 
-    async fn reconcile_triggers(&self) -> CoreResult<()> {
+    pub(super) async fn reconcile_triggers(&self) -> CoreResult<()> {
         crate::db_triggers::reconcile(self.core).await.map_err(|error| {
             CoreError::Internal(format!("could not configure database triggers: {error}"))
         })
     }
 }
 
-fn normalize_definition(definition_json: &str) -> CoreResult<String> {
+fn not_found() -> CoreError {
+    CoreError::NotFound("not found".to_owned())
+}
+
+pub(super) fn normalize_definition(definition_json: &str) -> CoreResult<String> {
     normalize_ows_json(definition_json).map_err(CoreError::InvalidWorkflow)
 }
 

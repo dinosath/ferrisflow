@@ -157,7 +157,15 @@ pub fn tools() -> Vec<Tool> {
         ("get_workflow", Read, "One workflow with its definition.", id()),
         ("create_workflow", Write, "Save a new workflow from an OWS definition.", object(&workflow(true))),
         ("update_workflow", Destructive, "Change a saved workflow. Omitted fields keep their value.", with_id(workflow(false))),
-        ("delete_workflow", Destructive, "Delete a workflow.", id()),
+        ("delete_workflow", Destructive, "Delete a workflow. recover_workflow brings it back.", id()),
+        ("list_workflow_revisions", Read, "A workflow's history, newest first: what changed and when.", id()),
+        ("get_workflow_revision", Read, "One entry of a workflow's history with its definition.",
+            object(&[("id!", int()), ("revision!", int())])),
+        ("restore_workflow_revision", Destructive, "Make an earlier revision of a workflow the current one. The history keeps what it replaced.",
+            object(&[("id!", int()), ("revision!", int())])),
+        ("list_deleted_workflows", Read, "Deleted workflows that can be recovered, without their definitions.", none()),
+        ("recover_workflow", Write, "Bring a deleted workflow back under its old id. It comes back inactive.", id()),
+        ("purge_workflow", Destructive, "Erase a deleted workflow and its history for good.", id()),
         ("duplicate_workflow", Write, "Copy a workflow. The copy starts inactive.", id()),
         ("import_workflow", Write, "Save a workflow from OWS JSON or YAML, given as text or as an HTTPS URL.",
             object(&[("text", text()), ("url", text())])),
@@ -372,6 +380,23 @@ pub(crate) async fn call(backend: &dyn Backend, name: &str, arguments: Value) ->
         }
         "delete_workflow" => {
             backend.delete_workflow(args.id()?).await.map_err(fail)?;
+            done()
+        }
+        "list_workflow_revisions" => json_of(backend.workflow_revisions(args.id()?).await.map_err(fail)?),
+        "get_workflow_revision" => {
+            json_of(backend.workflow_revision(args.id()?, args.get("revision")?).await.map_err(fail)?)
+        }
+        "restore_workflow_revision" => {
+            json_of(backend.restore_workflow_revision(args.id()?, args.get("revision")?).await.map_err(fail)?)
+        }
+        "list_deleted_workflows" => {
+            let deleted = backend.deleted_workflows().await.map_err(fail)?;
+            let items = deleted.into_iter().map(|w| without(w, &["definition_json"])).collect::<Result<Vec<_>, _>>()?;
+            Ok(Value::Array(items))
+        }
+        "recover_workflow" => json_of(backend.recover_workflow(args.id()?).await.map_err(fail)?),
+        "purge_workflow" => {
+            backend.purge_workflow(args.id()?).await.map_err(fail)?;
             done()
         }
         "duplicate_workflow" => {

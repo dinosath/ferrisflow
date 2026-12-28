@@ -2,9 +2,10 @@
 //! workflows, which reach the database through the `core.database` node.
 use crate::app_database::{CoreDatabase, HostDatabase};
 use crate::models::{plugin, workflow};
+use crate::services::workflow_history::{self, Change};
 use sea_orm::{
     ActiveModelTrait, ConnectionTrait, DatabaseBackend, EntityTrait, FromQueryResult,
-    IntoActiveModel, JsonValue, QueryOrder, Set, Statement, TransactionTrait,
+    IntoActiveModel, JsonValue, QueryOrder, Set, Statement, TransactionSession, TransactionTrait, TryIntoModel,
 };
 use serde_json::{Value, json};
 use std::{collections::HashSet, sync::Arc};
@@ -56,7 +57,7 @@ pub async fn records<C: ConnectionTrait>(db: &C, table: &str) -> Result<Vec<Valu
     JsonValue::find_by_statement(statement).all(db).await.map_err(err)
 }
 
-pub async fn save_workflow<C: ConnectionTrait>(
+pub async fn save_workflow<C: ConnectionTrait + TransactionTrait>(
     db: &C, definition: Value,
 ) -> Result<Value, String> {
     let normalized = crate::ows::normalize_ows_json(&definition.to_string())?;
@@ -66,12 +67,17 @@ pub async fn save_workflow<C: ConnectionTrait>(
     let owner =
         definition["document"]["metadata"]["ferrisflow"]["plugin"].as_str().unwrap_or(namespace);
     let identity = format!("{owner} · {name}");
-    let existing = workflow::Entity::find().all(db).await.map_err(err)?.into_iter().find(|row| {
+    let transaction = db.begin().await.map_err(err)?;
+    let existing = workflow::Entity::find().all(&transaction).await.map_err(err)?.into_iter().find(|row| {
         serde_json::from_str::<Value>(&row.definition_json).is_ok_and(|saved| {
             saved["document"]["namespace"] == definition["document"]["namespace"]
                 && saved["document"]["name"] == definition["document"]["name"]
         })
     });
+    let change = if existing.is_some() { Change::Updated } else { Change::Created };
+    if let Some(current) = &existing {
+        workflow_history::record(&transaction, current, Change::Updated, None).await.map_err(err)?;
+    }
     let mut active = existing.map(IntoActiveModel::into_active_model).unwrap_or_default();
     active.name = Set(identity);
     active.definition_json = Set(normalized);
@@ -80,8 +86,10 @@ pub async fn save_workflow<C: ConnectionTrait>(
     active.description = Set(definition["document"]["metadata"]["ferrisflow"]["description"]
         .as_str()
         .map(str::to_owned));
-    let row = active.save(db).await.map_err(err)?;
-    Ok(json!({"id":row.id.unwrap()}))
+    let row = active.save(&transaction).await.map_err(err)?.try_into_model().map_err(err)?;
+    workflow_history::record(&transaction, &row, change, None).await.map_err(err)?;
+    transaction.commit().await.map_err(err)?;
+    Ok(json!({"id":row.id}))
 }
 fn render(value: &Value, parameters: &Value) -> Result<Value, String> {
     Ok(match value {

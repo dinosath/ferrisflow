@@ -131,6 +131,25 @@ fn workflows_from_creation_to_deletion() {
 
     harness.call("delete_workflow", json!({ "id": id }));
     harness.refused("get_workflow", json!({ "id": id }));
+
+    // The history brings it back, and an earlier revision with it.
+    let deleted = harness.call("list_deleted_workflows", json!({}));
+    assert_eq!(deleted[0]["id"], id);
+    assert!(deleted[0].get("definition_json").is_none());
+    let recovered = harness.call("recover_workflow", json!({ "id": id }));
+    assert_eq!((&recovered["id"], &recovered["description"]), (&id, &json!("Says hi")));
+    let revisions = harness.call("list_workflow_revisions", json!({ "id": id }));
+    let changes: Vec<_> = revisions.as_array().unwrap().iter().map(|entry| entry["change"].as_str().unwrap()).collect();
+    assert_eq!(changes, ["recovered", "deleted", "updated", "created"]);
+    let first = harness.call("get_workflow_revision", json!({ "id": id, "revision": 1 }));
+    assert!(first["definition_json"].is_string());
+    let restored = harness.call("restore_workflow_revision", json!({ "id": id, "revision": 1 }));
+    assert_eq!(restored["description"], Value::Null);
+
+    harness.refused("purge_workflow", json!({ "id": id }));
+    harness.call("delete_workflow", json!({ "id": id }));
+    harness.call("purge_workflow", json!({ "id": id }));
+    harness.refused("recover_workflow", json!({ "id": id }));
 }
 
 #[test]
