@@ -20,7 +20,7 @@ use crate::{
     sign_in::{SignIn, SignInEvent},
     theme,
     visitor::{self, Visitor},
-    workflows::{detail::WorkflowDetail, editor::WorkflowEditor, list::WorkflowList},
+    workflows::{deleted::DeletedWorkflows, detail::WorkflowDetail, editor::WorkflowEditor, list::WorkflowList},
 };
 use ferrisflow_client::{Backend, BackendKind, MenuItem, Principal, PublicContent, plugin_contents::menu_in_order};
 use gpui_kit::assets::IconName;
@@ -271,6 +271,10 @@ impl Workspace {
             }
             Route::WorkflowDetail(id) => {
                 let page = cx.new(|cx| WorkflowDetail::new(backend, id, window, cx));
+                self.mount(page, window, cx);
+            }
+            Route::DeletedWorkflows => {
+                let page = cx.new(|cx| DeletedWorkflows::new(backend, cx));
                 self.mount(page, window, cx);
             }
             Route::WorkflowEdit(id) => {

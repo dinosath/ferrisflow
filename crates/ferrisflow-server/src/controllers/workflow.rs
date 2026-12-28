@@ -11,7 +11,7 @@ use axum::{
     extract::{Path, Query, State},
     http::{HeaderMap, HeaderValue, Request, StatusCode},
     response::IntoResponse,
-    routing::{any, get, post, put},
+    routing::{any, delete, get, post, put},
 };
 use ferrisflow_core::{
     models::workflow::{WorkflowCreate, WorkflowUpdate},
@@ -70,6 +70,43 @@ async fn read_one(
     State(state): State<AppState>, Path(id): Path<i32>,
 ) -> Result<impl IntoResponse, ApiError> {
     Ok(Json(state.workflows().get(id).await.map_err(api_error)?))
+}
+
+/// A workflow's history, newest first, without the definitions.
+async fn revisions(
+    State(state): State<AppState>, Path(id): Path<i32>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(state.workflows().revisions(id).await.map_err(api_error)?))
+}
+
+async fn revision(
+    State(state): State<AppState>, Path((id, revision)): Path<(i32, i32)>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(state.workflows().revision(id, revision).await.map_err(api_error)?))
+}
+
+async fn restore_revision(
+    State(state): State<AppState>, Path((id, revision)): Path<(i32, i32)>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(state.workflows().restore_revision(id, revision).await.map_err(api_error)?))
+}
+
+async fn deleted(State(state): State<AppState>) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(state.workflows().deleted().await.map_err(api_error)?))
+}
+
+async fn recover(
+    State(state): State<AppState>, Path(id): Path<i32>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(state.workflows().recover(id).await.map_err(api_error)?))
+}
+
+/// Erase a deleted workflow's history, after which it cannot be recovered.
+async fn purge(
+    State(state): State<AppState>, Path(id): Path<i32>,
+) -> Result<impl IntoResponse, ApiError> {
+    state.workflows().purge(id).await.map_err(api_error)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Debug, Deserialize)]
@@ -228,6 +265,12 @@ pub fn routes() -> axum::Router<AppState> {
         .route("/api/executions/{id}/acknowledge", put(acknowledge_execution))
         .route("/api/workflows/{id}", get(read_one).put(update).delete(remove))
         .route("/api/workflows/{id}/next-runs", get(next_runs))
+        .route("/api/workflows/{id}/revisions", get(revisions))
+        .route("/api/workflows/{id}/revisions/{revision}", get(revision))
+        .route("/api/workflows/{id}/revisions/{revision}/restore", post(restore_revision))
+        .route("/api/workflows/deleted", get(deleted))
+        .route("/api/workflows/deleted/{id}", delete(purge))
+        .route("/api/workflows/deleted/{id}/recover", post(recover))
         // Custom workflow routes stay inside the API namespace so this catch-all
         // can coexist with the static web client fallback.
         .route("/api/{*path}", any(dispatch_rest_api))

@@ -62,6 +62,39 @@ fn slug(name: &str) -> String {
     if slug.is_empty() { "workflow".to_owned() } else { slug }
 }
 
+/// One entry of a workflow's history: what the workflow was after a change.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct WorkflowRevision {
+    pub workflow_id: i32,
+    /// Counts up from 1 within one workflow.
+    pub revision: i32,
+    /// `existing`, `created`, `updated`, `restored`, `deleted` or `recovered`.
+    pub change: String,
+    #[serde(default)]
+    pub restored_from: Option<i32>,
+    pub recorded_at: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub active: bool,
+    pub version: i32,
+    /// The fields that differ from the revision before.
+    #[serde(default)]
+    pub changed: Vec<String>,
+    /// Only there when the revision was asked for by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition_json: Option<String>,
+}
+
+/// A deleted workflow that can be recovered.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct DeletedWorkflow {
+    pub id: i32,
+    pub name: String,
+    pub description: Option<String>,
+    pub definition_json: String,
+    pub deleted_at: String,
+}
+
 /// Pagination, search and sorting for list calls.
 #[derive(Clone, Debug, Serialize, PartialEq, Deserialize)]
 #[serde(default)]

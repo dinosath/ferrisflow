@@ -16,6 +16,7 @@ pub mod preferences;
 pub mod public;
 pub mod secrets;
 pub mod users;
+pub mod workflow_history;
 pub mod workflows;
 
 use serde::{Deserialize, Serialize};

@@ -537,3 +537,71 @@ async fn what_is_public_is_listed_until_it_is_made_private() {
     assert!(backend.set_plugin_public("ferrisflow.content-types", true).await.is_err());
     let _ = std::fs::remove_file(path);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_workflow_keeps_its_history_and_goes_back_to_an_earlier_revision() {
+    let (backend, path) = backend().await;
+    let first = WorkflowDraft::blank("Daily report");
+    let id = backend.create_workflow(&first).await.unwrap().id;
+    let mut second = WorkflowDraft::blank("Morning digest");
+    second.active = true;
+    backend.update_workflow(id, &second).await.unwrap();
+    // Saving the same thing again is not a change.
+    backend.update_workflow(id, &second).await.unwrap();
+
+    let revisions = backend.workflow_revisions(id).await.unwrap();
+    assert_eq!(revisions.iter().map(|entry| entry.revision).collect::<Vec<_>>(), [2, 1]);
+    assert_eq!(revisions[0].changed, ["name", "active", "definition"]);
+    assert!(revisions[1].changed.is_empty());
+    assert!(revisions[0].definition_json.is_none(), "lists leave the definitions out");
+    let original = backend.workflow_revision(id, 1).await.unwrap();
+    assert!(original.definition_json.unwrap().contains("daily-report"));
+
+    let restored = backend.restore_workflow_revision(id, 1).await.unwrap();
+    assert_eq!(restored.name, "Daily report");
+    assert!(restored.definition_json.contains("daily-report"));
+    assert!(restored.active, "a restore does not switch a workflow on or off");
+    let newest = backend.workflow_revisions(id).await.unwrap().remove(0);
+    assert_eq!((newest.revision, newest.change.as_str(), newest.restored_from), (3, "restored", Some(1)));
+
+    // The restore can be undone the same way.
+    assert_eq!(backend.restore_workflow_revision(id, 2).await.unwrap().name, "Morning digest");
+
+    let missing = backend.restore_workflow_revision(id, 99).await.unwrap_err();
+    assert_eq!(missing.kind(), ErrorKind::NotFound);
+    assert_eq!(backend.workflow_revisions(999_999).await.unwrap_err().kind(), ErrorKind::NotFound);
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_workflow_comes_back_with_its_id_and_runs_but_switched_off() {
+    let (backend, path) = backend().await;
+    let mut draft = WorkflowDraft::blank("Daily report");
+    draft.active = true;
+    let created = backend.create_workflow(&draft).await.unwrap();
+    let id = created.id;
+    backend.run_workflow(id, None).await.unwrap();
+    assert!(backend.recover_workflow(id).await.is_err(), "it is not deleted");
+    assert!(backend.purge_workflow(id).await.is_err(), "only a deleted workflow can be erased");
+
+    backend.delete_workflow(id).await.unwrap();
+    assert!(backend.restore_workflow_revision(id, 1).await.is_err());
+    // A workflow made in the meantime must not take the id.
+    let other = backend.create_workflow(&WorkflowDraft::blank("Other")).await.unwrap();
+    assert_ne!(other.id, id);
+    let deleted = backend.deleted_workflows().await.unwrap();
+    assert_eq!(deleted.iter().map(|workflow| workflow.id).collect::<Vec<_>>(), [id]);
+
+    let recovered = backend.recover_workflow(id).await.unwrap();
+    assert_eq!((recovered.id, recovered.name.as_str(), recovered.active), (id, "Daily report", false));
+    assert_eq!(recovered.definition_json, created.definition_json);
+    assert_eq!(recovered.created_at, created.created_at);
+    assert_eq!(backend.executions().await.unwrap()[0].workflow_id, Some(id));
+    assert!(backend.deleted_workflows().await.unwrap().is_empty());
+
+    backend.delete_workflow(id).await.unwrap();
+    backend.purge_workflow(id).await.unwrap();
+    assert!(backend.deleted_workflows().await.unwrap().is_empty());
+    assert_eq!(backend.recover_workflow(id).await.unwrap_err().kind(), ErrorKind::NotFound);
+    let _ = std::fs::remove_file(path);
+}

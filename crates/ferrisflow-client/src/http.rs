@@ -5,7 +5,7 @@ use crate::{
     DatabaseTables, TableRecords,
     AiProvider, AiProviderDraft, AuthOptions, Backend, Credential, CredentialDraft, CredentialKind, EncryptionStatus, KeyRotation, Variable, VariableDraft, User, UserDraft, BackendError, BackendKind, BackendResult,
     ChatReply, ChatTurn, Execution, ErrorKind, ListQuery, NextRuns, Page, Principal, RunOutcome, Validation,
-    Workflow, WorkflowDraft,
+    DeletedWorkflow, Workflow, WorkflowDraft, WorkflowRevision,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -197,6 +197,30 @@ impl Backend for HttpBackend {
 
     async fn delete_workflow(&self, id: i32) -> BackendResult<()> {
         self.send(self.request(Method::DELETE, &format!("/api/workflows/{id}"))).await.map(|_| ())
+    }
+
+    async fn workflow_revisions(&self, id: i32) -> BackendResult<Vec<WorkflowRevision>> {
+        self.json(self.request(Method::GET, &format!("/api/workflows/{id}/revisions"))).await
+    }
+
+    async fn workflow_revision(&self, id: i32, revision: i32) -> BackendResult<WorkflowRevision> {
+        self.json(self.request(Method::GET, &format!("/api/workflows/{id}/revisions/{revision}"))).await
+    }
+
+    async fn restore_workflow_revision(&self, id: i32, revision: i32) -> BackendResult<Workflow> {
+        self.json(self.request(Method::POST, &format!("/api/workflows/{id}/revisions/{revision}/restore"))).await
+    }
+
+    async fn deleted_workflows(&self) -> BackendResult<Vec<DeletedWorkflow>> {
+        self.json(self.request(Method::GET, "/api/workflows/deleted")).await
+    }
+
+    async fn recover_workflow(&self, id: i32) -> BackendResult<Workflow> {
+        self.json(self.request(Method::POST, &format!("/api/workflows/deleted/{id}/recover"))).await
+    }
+
+    async fn purge_workflow(&self, id: i32) -> BackendResult<()> {
+        self.send(self.request(Method::DELETE, &format!("/api/workflows/deleted/{id}"))).await.map(|_| ())
     }
 
     async fn validate_workflow(&self, definition_json: &str) -> BackendResult<Validation> {

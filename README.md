@@ -151,7 +151,7 @@ well.
 
 Workflows can use the server's own database, except the `users`, `app_settings`,
 `credentials`, `variables`, `ai_providers`, `database_events`,
-`database_trigger_registry` and `seaql_migrations` tables: a statement that names
+`database_trigger_registry`, `workflow_revisions` and `seaql_migrations` tables: a statement that names
 one is refused, and so are database triggers on them.
 
 On SQLite that check is complete. On PostgreSQL it can't be, because functions
@@ -220,6 +220,12 @@ POST   /api/workflows
 GET    /api/workflows/:id
 PUT    /api/workflows/:id
 DELETE /api/workflows/:id
+GET    /api/workflows/:id/revisions
+GET    /api/workflows/:id/revisions/:revision
+POST   /api/workflows/:id/revisions/:revision/restore
+GET    /api/workflows/deleted
+POST   /api/workflows/deleted/:id/recover
+DELETE /api/workflows/deleted/:id
 ```
 
 ### OAuth 2.0 API authentication
@@ -497,6 +503,23 @@ Enabled plugin menu items open the view declared by that plugin. Plugin
 packages are stored as declarative bundles; their content types, workflows,
 and views remain available in the package manifest for inspection and
 composition.
+
+### Workflow history and recovery
+
+Every change to a workflow is kept as a numbered revision, including changes made
+by plugins, the API and the MCP server. Workflows saved before this existed start
+their history with what was stored at the upgrade. Each workflow keeps its newest
+100 revisions.
+
+- **History** on a workflow's page lists what changed and when. **View** shows a
+  revision's definition and **Restore…** puts it back as a new revision, so a
+  restore can itself be undone. Whether the workflow is active stays as it is.
+- **Deleted workflows**, in the workflow list, brings a deleted workflow back with
+  its id, runs and history. It comes back switched off, so review it before you
+  switch it on. A plugin's workflow can't be recovered once the plugin has put it
+  back by itself.
+- **Delete permanently** there erases the workflow and its history. Until then a
+  deleted definition stays in the database, with anything written into it.
 
 ### Duplicate workflows
 

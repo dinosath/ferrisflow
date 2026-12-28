@@ -315,7 +315,7 @@ impl WorkflowList {
             let list = list.clone();
             alert
                 .title(format!("Delete “{name}”?"))
-                .description("Its execution history stays, but the workflow can’t be recovered.")
+                .description("You can recover it later from Deleted workflows.")
                 .confirm()
                 .ok_text("Delete")
                 .show_cancel(true)
@@ -538,7 +538,21 @@ impl Render for WorkflowList {
                 cx,
             ))
             .child(
-                v_flex().flex_1().min_h_0().gap_3().p_6().child(Input::new(&self.search).prefix(IconName::Search).cleanable(true)).child(body).when(
+                v_flex().flex_1().min_h_0().gap_3().p_6()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(div().flex_1().child(Input::new(&self.search).prefix(IconName::Search).cleanable(true)))
+                            .child(
+                                Button::new("deleted-workflows")
+                                    .ghost()
+                                    .icon(IconName::Trash)
+                                    .label("Deleted workflows")
+                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Navigate(Route::DeletedWorkflows)))),
+                            ),
+                    )
+                    .child(body)
+                    .when(
                     total_pages > 1,
                     |column| {
                         column.child(

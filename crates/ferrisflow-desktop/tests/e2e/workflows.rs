@@ -220,3 +220,67 @@ async fn a_workflow_is_made_public_in_its_settings(cx: &mut TestAppContext) {
         ui.wait_for_label("Settings…");
     }
 }
+
+#[gpui_kit::test]
+async fn an_earlier_revision_is_viewed_and_restored_from_the_history(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    create(&mut ui, "Daily report");
+    ui.wait_for_label("Deactivate node");
+    ui.click("Deactivate node");
+    ui.wait_until("the change to show", |ui| !ui.disabled("Save"));
+    ui.click("Save");
+    ui.wait_until("the save to finish", |ui| ui.disabled("Save"));
+
+    ui.go("Workflows");
+    ui.click("Daily report");
+    ui.click("Definition");
+    ui.wait_for_label("Workflow definition");
+    let edited = ui.value_of("Workflow definition").unwrap();
+    ui.click("History");
+    ui.wait_for_text("Revision 2");
+    ui.wait_for_text("Edited");
+    ui.wait_for_text("Created");
+
+    // The oldest revision is the last on the page.
+    ui.click("View");
+    ui.wait_for_label("Revision definition");
+    let original = ui.value_of("Revision definition").unwrap();
+    assert_ne!(original, edited);
+    ui.press("escape");
+    ui.wait_until_gone("Revision definition");
+
+    ui.click("Restore…");
+    ui.click("Restore");
+    ui.wait_for_text("Restored revision 1");
+    ui.wait_for_text("Revision 3");
+    ui.click("Definition");
+    ui.wait_until("the restored definition", |ui| ui.value_of("Workflow definition").as_ref() == Some(&original));
+}
+
+#[gpui_kit::test]
+async fn a_deleted_workflow_is_recovered_and_then_deleted_permanently(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    let delete = |ui: &mut Ui| {
+        ui.click("Delete…");
+        ui.click("Delete");
+        ui.wait_for_label("Deleted workflows");
+        ui.click("Deleted workflows");
+    };
+    ui.go("Workflows");
+    ui.click("Deleted workflows");
+    ui.wait_for_text("No deleted workflows");
+
+    create(&mut ui, "Daily report");
+    ui.go("Workflows");
+    ui.click("Daily report");
+    delete(&mut ui);
+    ui.click("Recover");
+    ui.wait_for_label("Edit workflow");
+    ui.click("History");
+    ui.wait_for_text("Recovered");
+
+    delete(&mut ui);
+    ui.click("Delete Daily report permanently…");
+    ui.click("Delete permanently");
+    ui.wait_for_text("No deleted workflows");
+}

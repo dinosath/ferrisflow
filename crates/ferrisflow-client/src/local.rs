@@ -5,7 +5,7 @@ use crate::{
     DatabaseTables, TableRecords,
     AiProvider, AiProviderDraft, AuthOptions, Backend, Credential, CredentialDraft, CredentialKind, EncryptionStatus, KeyRotation, Variable, VariableDraft, User, UserDraft, BackendError, BackendKind, BackendResult,
     ChatReply, ChatTurn, ErrorKind, Execution, ListQuery, NextRuns, Page, Principal, RunOutcome, Validation,
-    Workflow, WorkflowDraft,
+    DeletedWorkflow, Workflow, WorkflowDraft, WorkflowRevision,
 };
 use async_trait::async_trait;
 use ferrisflow_core::{
@@ -125,6 +125,31 @@ impl Backend for LocalBackend {
 
     async fn delete_workflow(&self, id: i32) -> BackendResult<()> {
         self.on_core(move |core| async move { core.workflows().delete(id).await }).await
+    }
+
+    async fn workflow_revisions(&self, id: i32) -> BackendResult<Vec<WorkflowRevision>> {
+        self.on_core(move |core| async move { convert(core.workflows().revisions(id).await?) }).await
+    }
+
+    async fn workflow_revision(&self, id: i32, revision: i32) -> BackendResult<WorkflowRevision> {
+        self.on_core(move |core| async move { convert(core.workflows().revision(id, revision).await?) }).await
+    }
+
+    async fn restore_workflow_revision(&self, id: i32, revision: i32) -> BackendResult<Workflow> {
+        self.on_core(move |core| async move { convert(core.workflows().restore_revision(id, revision).await?) })
+            .await
+    }
+
+    async fn deleted_workflows(&self) -> BackendResult<Vec<DeletedWorkflow>> {
+        self.on_core(|core| async move { convert(core.workflows().deleted().await?) }).await
+    }
+
+    async fn recover_workflow(&self, id: i32) -> BackendResult<Workflow> {
+        self.on_core(move |core| async move { convert(core.workflows().recover(id).await?) }).await
+    }
+
+    async fn purge_workflow(&self, id: i32) -> BackendResult<()> {
+        self.on_core(move |core| async move { core.workflows().purge(id).await }).await
     }
 
     async fn validate_workflow(&self, definition_json: &str) -> BackendResult<Validation> {

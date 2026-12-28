@@ -7,6 +7,7 @@
 mod error;
 pub mod format;
 pub mod groups;
+pub mod history;
 pub mod meta;
 pub mod ows_canvas;
 pub mod page_document;
@@ -32,7 +33,7 @@ pub use local::LocalBackend;
 pub use types::{
     AiProvider, AiProviderDraft, AuthOptions, ChatReply, Credential, CredentialDraft, CredentialField,
     CredentialFieldType, CredentialKind, EncryptionStatus, KeyRotation, Variable, VariableDraft, ChatTurn, ContentView, Labels, DatabaseTables, Execution,
-    ExecutionStep, ListQuery, MenuItem, NextRuns, Page, Plugin, Principal, PublicContent, PublicWorkflow, RunOutcome, TableRecords, User, UserDraft, Validation, Workflow, WorkflowDraft,
+    ExecutionStep, ListQuery, MenuItem, NextRuns, Page, Plugin, Principal, PublicContent, PublicWorkflow, RunOutcome, TableRecords, User, UserDraft, Validation, Workflow, WorkflowDraft, WorkflowRevision, DeletedWorkflow,
 };
 
 use async_trait::async_trait;
@@ -71,6 +72,18 @@ pub trait Backend {
     async fn create_workflow(&self, draft: &WorkflowDraft) -> BackendResult<Workflow>;
     async fn update_workflow(&self, id: i32, draft: &WorkflowDraft) -> BackendResult<Workflow>;
     async fn delete_workflow(&self, id: i32) -> BackendResult<()>;
+    /// A workflow's history, newest first, without definitions.
+    async fn workflow_revisions(&self, id: i32) -> BackendResult<Vec<WorkflowRevision>>;
+    /// One entry of the history with its definition.
+    async fn workflow_revision(&self, id: i32, revision: i32) -> BackendResult<WorkflowRevision>;
+    /// Makes an earlier revision the current one. The history keeps what it replaced.
+    async fn restore_workflow_revision(&self, id: i32, revision: i32) -> BackendResult<Workflow>;
+    /// Deleted workflows that can be recovered, the latest deletion first.
+    async fn deleted_workflows(&self) -> BackendResult<Vec<DeletedWorkflow>>;
+    /// Brings a deleted workflow back under its old id, inactive.
+    async fn recover_workflow(&self, id: i32) -> BackendResult<Workflow>;
+    /// Erases a deleted workflow's history, after which it cannot be recovered.
+    async fn purge_workflow(&self, id: i32) -> BackendResult<()>;
     /// The text at an HTTPS address, fetched with the same guards as plugin imports.
     async fn fetch_workflow_url(&self, url: &str) -> BackendResult<String>;
     async fn validate_workflow(&self, definition_json: &str) -> BackendResult<Validation>;
