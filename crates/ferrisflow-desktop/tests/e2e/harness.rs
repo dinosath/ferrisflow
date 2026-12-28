@@ -174,6 +174,23 @@ impl<'a> Ui<'a> {
         self.settle();
     }
 
+    /// Click the first visible text that is exactly this, such as a row that is not a button.
+    pub fn click_text(&mut self, text: &str) {
+        self.wait_for_text(text);
+        let at = self.with(|window, _| {
+            let texts = gpui_kit::base::test_support::texts(window);
+            let shown = texts.iter().find(|shown| shown.visible() && shown.text() == text);
+            shown.map(|shown| shown.bounds().center())
+        });
+        let Some(at) = at else { panic!("the text {text:?} went away") };
+        self.with(|window, cx| {
+            window.pointer_move(at, None, cx);
+            window.pointer_down(at, MouseButton::Left, cx);
+            window.pointer_up(at, MouseButton::Left, cx);
+        });
+        self.settle();
+    }
+
     /// Turn the wheel over the right of the window, where a sheet's long form scrolls.
     pub fn scroll_sheet(&mut self, pixels: f32) {
         self.settle();

@@ -23,6 +23,8 @@ mod http;
 mod local;
 mod remote;
 pub mod transfer;
+pub mod content_transfer;
+pub mod table_file;
 mod types;
 
 pub use error::{BackendError, ErrorKind, plain_message};
@@ -33,7 +35,7 @@ pub use local::LocalBackend;
 pub use types::{
     AiProvider, AiProviderDraft, AuthOptions, ChatReply, Credential, CredentialDraft, CredentialField,
     CredentialFieldType, CredentialKind, EncryptionStatus, KeyRotation, Variable, VariableDraft, ChatTurn, ContentView, Labels, DatabaseTables, Execution,
-    ExecutionStep, ListQuery, MenuItem, NextRuns, Page, Plugin, Principal, PublicContent, PublicWorkflow, RunOutcome, TableRecords, User, UserDraft, Validation, Workflow, WorkflowDraft, WorkflowRevision, DeletedWorkflow,
+    ExecutionStep, ListQuery, MenuItem, NextRuns, Page, Plugin, Principal, PublicContent, PublicWorkflow, RunOutcome, TableImport, TableRecords, User, UserDraft, Validation, Workflow, WorkflowDraft, WorkflowRevision, DeletedWorkflow,
 };
 
 use async_trait::async_trait;
@@ -145,6 +147,11 @@ pub trait Backend {
 
     async fn database_tables(&self) -> BackendResult<DatabaseTables>;
     async fn table_records(&self, table: &str) -> BackendResult<TableRecords>;
+    /// Every row of a table, where [`Backend::table_records`] stops after the first ones.
+    async fn all_table_records(&self, table: &str) -> BackendResult<TableRecords>;
+    /// Writes rows into a table: all of them, or none when one is refused. A stored row with the
+    /// same `id` stays as it is unless `replace` is set.
+    async fn import_table_records(&self, table: &str, rows: &[Value], replace: bool) -> BackendResult<TableImport>;
     /// Waits a little for a change to a table. `None` when nothing changed in time.
     async fn listen_for_database_event(&self, table: &str) -> BackendResult<Option<Value>>;
 

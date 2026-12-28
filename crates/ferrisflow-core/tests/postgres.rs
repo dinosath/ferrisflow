@@ -34,6 +34,41 @@ async fn database(core: &Core, with: Value) -> Result<Value, String> {
     call(core, "core.database", with).await
 }
 
+/// The import and export of a table, whose types PostgreSQL is strict about.
+async fn rows_from_a_file_become_what_the_table_holds(core: &Core) {
+    let column = |name: &str, kind: &str| json!({ "name": name, "type": kind });
+    let id = json!({ "name": "id", "type": "integer", "primaryKey": true });
+    let columns = [id, column("title", "string"), column("price", "number"), column("live", "boolean")];
+    database(core, json!({ "operation": "createTable", "table": "articles", "columns": columns })).await.unwrap();
+    let import = async |rows: Value, replace: bool| {
+        let request = serde_json::from_value(json!({ "rows": rows, "replace": replace })).unwrap();
+        core.workflows().import_records("public.articles", request).await
+    };
+
+    // The second row holds text only, as every row of a CSV file does.
+    let rows = json!([
+        { "id": 3, "title": "three", "price": 1.5, "live": true },
+        { "id": "5", "title": "five", "price": "2.5", "live": "false" },
+    ]);
+    assert_eq!(import(rows.clone(), false).await.unwrap().added, 2);
+    let stored = core.workflows().all_records("articles").await.unwrap();
+    assert_eq!(stored["rows"], json!([
+        { "id": 3, "title": "three", "price": 1.5, "live": true },
+        { "id": 5, "title": "five", "price": 2.5, "live": false },
+    ]));
+    assert_eq!(import(rows, false).await.unwrap().skipped, 2);
+    assert_eq!(import(json!([{ "id": 3, "title": "drei" }]), true).await.unwrap().replaced, 1);
+
+    // A row without an id gets the next one, not one the file brought.
+    assert_eq!(import(json!([{ "title": "six" }]), false).await.unwrap().added, 1);
+    let error = import(json!([{ "title": "seven" }, { "price": "cheap" }]), false).await.unwrap_err();
+    assert!(error.to_string().contains("Row 2"), "{error}");
+    let stored = core.workflows().all_records("articles").await.unwrap();
+    assert_eq!(stored["rows"][0], json!({ "id": 3, "title": "drei", "price": 1.5, "live": true }));
+    assert_eq!(stored["rows"][2]["id"], 6);
+    assert_eq!(stored["rows"].as_array().unwrap().len(), 3);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "starts containers"]
 async fn a_workflow_cannot_reach_what_it_should_not() {
@@ -196,6 +231,8 @@ async fn a_workflow_cannot_reach_what_it_should_not() {
     }
     let event = waiting.await.unwrap().unwrap().expect("an event");
     assert_eq!(event["operation"], "INSERT", "{event}");
+
+    rows_from_a_file_become_what_the_table_holds(&core).await;
 
     // The database node for other servers can name this one, and needs its password.
     for (user, password) in [("postgres", ""), ("ferrisflow", ""), ("ferrisflow", "guess")] {

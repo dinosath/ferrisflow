@@ -4,7 +4,8 @@
 
 use crate::types::{Execution, ExecutionStep};
 use serde_json::Value;
-use std::time::{SystemTime, UNIX_EPOCH};
+// The standard clock panics in the browser.
+use web_time::{SystemTime, UNIX_EPOCH};
 
 /// A workflow's name for people: the OWS `document.title`, else its `document.name` humanized,
 /// else the stored name humanized.

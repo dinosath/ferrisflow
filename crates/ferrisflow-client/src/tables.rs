@@ -21,6 +21,16 @@ pub fn is_system_table(table: &str) -> bool {
     SYSTEM.contains(&table)
 }
 
+/// Tables with their own way in and out, or whose rows must not end up in a file.
+const MANAGED: [&str; 3] = ["workflows", "credentials", "variables"];
+
+/// Whether a table's rows can be exported to a file and imported from one. PostgreSQL lists its
+/// tables with their schema.
+pub fn is_transferable(table: &str) -> bool {
+    let table = table.strip_prefix("public.").unwrap_or(table);
+    !is_system_table(table) && !MANAGED.contains(&table)
+}
+
 /// A table name for people: `content_entries` becomes `Content entries`. A plugin's prefix such
 /// as `local_novels_` is dropped, so the plugin's own word shows.
 pub fn friendly_table_name(table: &str) -> String {
@@ -59,6 +69,16 @@ mod tests {
         assert!(is_system_table("executions"));
         assert!(!is_system_table("local_novels_novel"));
         assert!(!is_system_table("content_entries"));
+    }
+
+    #[test]
+    fn only_tables_with_peoples_data_are_transferable() {
+        assert!(is_transferable("article"));
+        assert!(is_transferable("public.article"));
+        assert!(is_transferable("content_entries"));
+        for table in ["users", "public.users", "workflows", "credentials", "variables"] {
+            assert!(!is_transferable(table), "{table}");
+        }
     }
 
     #[test]

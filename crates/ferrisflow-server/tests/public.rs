@@ -297,3 +297,30 @@ async fn a_workflow_goes_back_to_a_revision_and_is_recovered_over_the_api() {
     assert_eq!(send(&app, Method::DELETE, &purge, None, true).await.0, StatusCode::NO_CONTENT);
     assert_eq!(send(&app, Method::POST, &recover, None, true).await.0, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn importing_and_exporting_a_table_needs_a_sign_in_and_stays_out_of_the_apps_own() {
+    let (_core, app) = with_novels().await;
+    let records = "/api/database/tables/local_novels_novel/records";
+    let rows = json!({ "rows": [{ "title": "Emma", "source": "https://example.com/emma" }] });
+    // Neither works for a visitor, although the plugin itself is public.
+    let (refused, _) = send(&app, Method::POST, records, Some(rows.clone()), false).await;
+    assert_ne!(refused, StatusCode::OK);
+    let (refused, _) = send(&app, Method::GET, &format!("{records}?all=true"), None, false).await;
+    assert_ne!(refused, StatusCode::OK);
+
+    let (status, done) = send(&app, Method::POST, records, Some(rows), true).await;
+    assert_eq!((status, &done["added"]), (StatusCode::OK, &json!(1)), "{done}");
+    let (status, all) = send(&app, Method::GET, &format!("{records}?all=true"), None, true).await;
+    assert_eq!((status, all["rows"].as_array().unwrap().len()), (StatusCode::OK, 2), "{all}");
+
+    // More than the default limit for a request body.
+    let long = json!({ "rows": [{ "title": "x".repeat(3 * 1024 * 1024), "source": "https://example.com/long" }] });
+    assert_eq!(send(&app, Method::POST, records, Some(long), true).await.0, StatusCode::OK);
+
+    for table in ["users", "public.users", "app_settings", "workflows"] {
+        let path = format!("/api/database/tables/{table}/records");
+        let (status, answer) = send(&app, Method::POST, &path, Some(json!({ "rows": [{ "id": 1 }] })), true).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{table}: {answer}");
+    }
+}

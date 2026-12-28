@@ -110,7 +110,7 @@ async fn a_narrow_window_lists_a_plugins_menu_entries_after_the_fixed_tabs(cx: &
     // It opens its screen from the tab bar: go to another plugin's screen first, then come back.
     ui.click("Content types");
     ui.wait_for_label("Create…");
-    assert!(!ui.has("Export"), "now on the Content types screen: {:?}", ui.labels());
     ui.click("Menu board");
+    ui.wait_until_gone("Create…");
     ui.wait_for_label("Export");
 }

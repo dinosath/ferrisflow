@@ -445,6 +445,27 @@ The plugin view lists its declared workflows and opens the standard workflow
 runner; its UI and API declarations do not require a dedicated page or route
 controller.
 
+### Import and export data
+
+The Content types page exports every content type to one JSON file, with or
+without its entries, and imports such a file elsewhere. Types that are missing
+are created; a type that exists with different fields stops the import. On the
+page of one content type, and for a selected table under Data, the rows are
+exported and imported as JSON (a list of objects) or CSV (the first line names
+the columns). An empty CSV cell means no value, and `""` an empty text.
+
+A row whose `id` is already stored is skipped unless you choose to replace it.
+The rows of one table are written together: when one is refused, none is kept.
+Tables that Ferrisflow manages itself, such as users, credentials and
+workflows, cannot be imported or exported this way.
+
+```text
+GET  /api/database/tables/{table}/records?all=true
+POST /api/database/tables/{table}/records   {"rows":[{"title":"Dune"}],"replace":false}
+```
+
+An import over the API takes up to 32 MB at a time and needs write access.
+
 ### Plugins and workspace primitives
 
 Plugins are declarative packages. A manifest can include database content

@@ -8,7 +8,7 @@ use crate::{
 use axum::{
     Json,
     body::{Body, to_bytes},
-    extract::{Path, Query, State},
+    extract::{DefaultBodyLimit, Path, Query, State},
     http::{HeaderMap, HeaderValue, Request, StatusCode},
     response::IntoResponse,
     routing::{any, delete, get, post, put},
@@ -19,12 +19,15 @@ use ferrisflow_core::{
         ListQuery,
         workflows::{ExecuteRequest, RestCall, workflow_endpoint_hosts as endpoint_hosts},
     },
+    table_records::ImportRequest,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 /// Largest request body a workflow-backed REST route accepts.
 const MAX_ROUTE_BODY_BYTES: usize = 2 * 1024 * 1024;
+/// Largest file of rows a table accepts at once.
+const MAX_IMPORT_BYTES: usize = 32 * 1024 * 1024;
 
 
 pub fn workflow_endpoint_hosts(definition_json: &str) -> Vec<String> {
@@ -178,10 +181,26 @@ async fn database_tables(State(state): State<AppState>) -> Result<impl IntoRespo
     Ok(Json(state.workflows().database_tables().await.map_err(api_error)?))
 }
 
+#[derive(Deserialize)]
+struct RecordsQuery {
+    /// Every row, for an export, instead of the first ones.
+    #[serde(default)]
+    all: bool,
+}
+
 async fn database_records(
-    State(state): State<AppState>, Path(table): Path<String>,
+    State(state): State<AppState>, Path(table): Path<String>, Query(query): Query<RecordsQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
-    Ok(Json(state.workflows().database_records(&table).await.map_err(api_error)?))
+    let workflows = state.workflows();
+    let records =
+        if query.all { workflows.all_records(&table).await } else { workflows.database_records(&table).await };
+    Ok(Json(records.map_err(api_error)?))
+}
+
+async fn import_database_records(
+    State(state): State<AppState>, Path(table): Path<String>, Json(request): Json<ImportRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(state.workflows().import_records(&table, request).await.map_err(api_error)?))
 }
 
 #[derive(Debug, Deserialize)]
@@ -257,7 +276,11 @@ pub fn routes() -> axum::Router<AppState> {
         .route("/api/workflows/validate", post(validate_ows))
         .route("/api/workflows/fetch", post(fetch_definition))
         .route("/api/database/tables", get(database_tables))
-        .route("/api/database/tables/{table}/records", get(database_records))
+        .route(
+            "/api/database/tables/{table}/records",
+            get(database_records)
+                .merge(post(import_database_records).layer(DefaultBodyLimit::max(MAX_IMPORT_BYTES))),
+        )
         .route("/api/database/events/listen", post(listen_for_database_event))
         .route("/api/workflows/execute", post(execute_ows))
         .route("/api/executions", get(list_executions).post(execute_saved_workflow))
