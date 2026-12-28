@@ -3572,7 +3572,7 @@ dependencies = [
 
 [[package]]
 name = "ferrisflow-client"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3590,7 +3590,7 @@ dependencies = [
 
 [[package]]
 name = "ferrisflow-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "argon2 0.5.3",
  "async-trait",
@@ -3626,7 +3626,7 @@ dependencies = [
 
 [[package]]
 name = "ferrisflow-desktop"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "ferrisflow-client",
@@ -3642,7 +3642,7 @@ dependencies = [
 
 [[package]]
 name = "ferrisflow-local"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ferrisflow-client",
  "ferrisflow-core",
@@ -3653,7 +3653,7 @@ dependencies = [
 
 [[package]]
 name = "ferrisflow-mcp"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3673,7 +3673,7 @@ dependencies = [
 
 [[package]]
 name = "ferrisflow-mobile"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ferrisflow-local",
  "ferrisflow-ui",
@@ -3682,7 +3682,7 @@ dependencies = [
 
 [[package]]
 name = "ferrisflow-server"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "argon2 0.5.3",
  "async-trait",
@@ -3724,7 +3724,7 @@ dependencies = [
 
 [[package]]
 name = "ferrisflow-ui"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ferrisflow-client",
  "gpui-kit",
@@ -3739,7 +3739,7 @@ dependencies = [
 
 [[package]]
 name = "ferrisflow-web"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "console_error_panic_hook",
  "ferrisflow-client",

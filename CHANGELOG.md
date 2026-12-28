@@ -7,6 +7,77 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0](https://github.com/dinosath/ferrisflow/compare/v0.3.0...v0.4.0) - 2026-12-28
+
+### Added
+
+- add backend client with REST and embedded-core implementations
+- *(ui)* add GPUI views for workflows, executions and AI providers
+- add desktop, web and mobile entry crates on the shared GPUI views
+- *(ui)* add the AI assistant to the workflow editor
+- *(desktop)* open the main window centered with a default and minimum size
+- *(ui)* match the Dioxus shell, overview, executions, workflow detail and account
+- *(ui)* run with input, import and export workflows from the list
+- *(ui)* workflow settings dialog, and visible buttons on form dialogs
+- *(ui)* browse database tables on every platform
+- *(ui)* plugins page, with plugin management moved into the core
+- *(core)* content views, users, plugin packages and preferences
+- *(ui)* port the Dioxus screens to GPUI
+- *(ui)* introduce sea-glass theme tokens
+- *(ui)* sea-glass shell and navigation
+- *(runs)* status beads, run timeline and a Home built on runs
+- *(workflows)* next runs, a tabbed workflow page and a named list
+- *(editor)* one toolbar row with the rare actions in More
+- *(data)* friendly table names, a System group, and a plugin summary
+- *(ui)* command palette on Cmd+K and Ctrl+K
+- *(ui)* restyle sign-in on the sea-glass backdrop
+- *(pages)* gallery of page cards with a preview and a readable source
+- *(pages)* grid outline toggle in the page builder
+- *(workflows)* group the list by plugin with collapsible sections
+- *(runs)* j and k move through runs while the table has focus
+- *(plugins)* preview what a package adds before installing, then open the plugin
+- *(workflows)* say which tables a workflow's results land in, on its page and on Home
+- *(editor)* mark the step a failed check names, and title steps in plain words
+- *(ui)* plain words for machine errors, and the inspector below the list on a narrow window
+- *(home)* j and k move through today's runs
+- *(data)* open a record in full beside the table
+- *(editor)* list the steps to edit on a narrow window instead of the canvas
+- *(ui)* switchable designs, each a theme file
+- *(plugins)* plugins can declare designs
+- *(ui)* show plugin menu entries in the navigation
+- *(ui)* plugin menu entries in the bottom tabs on a narrow window
+- *(secrets)* encrypted credentials, variables and AI keys, with $secrets in workflows
+- *(secrets)* limit a credential to a plugin, workflow group or workflow
+- *(ui)* use the ows-rs node editor for workflows
+- *(ui)* import plugins from a folder or a file
+- [**breaking**] connections in Settings, and ows-rs database nodes
+- *(mcp)* a Model Context Protocol server for every Ferrisflow feature
+- *(mcp)* serve over Streamable HTTP with --http
+- *(mcp)* authorize every HTTP caller
+- read public pages, workflows and plugins without signing in
+- *(mcp)* change and list what is public
+
+### Fixed
+
+- *(web)* build the cdylib with trunk without a bin target
+- sign-in against servers without a token validator, Enter in the new-workflow dialog
+- *(ui)* zoom the canvas with Ctrl+wheel, and keep empty states on screen
+- *(ui)* count a plugin's content types and workflows on its screen
+- *(ui)* tint tables, lists, tabs and bars from the design
+- *(content-types)* start from a valid schema, and say why an input was refused
+- *(docker)* tag the target cache mount so cargo chef can clean it
+- *(api)* only administrators read the users and app_settings tables
+- *(auth)* require a matching role for a scope with OAUTH_REQUIRE_ROLES
+- *(security)* keep workflows away from accounts and secrets
+- *(auth)* read roles from the token when introspection omits them
+- *(security)* run workflows' own SQL as a restricted PostgreSQL role
+- *(docker)* give the trunk install its own cargo registry cache
+- *(plugins)* show the new version as soon as an update finishes
+
+### Other
+
+- split workspace into ferrisflow-core and ferrisflow-server
+
 ## [0.3.0](https://github.com/dinosath/ferrisflow/compare/v0.2.0...v0.3.0) - 2026-12-12
 
 ### Added
