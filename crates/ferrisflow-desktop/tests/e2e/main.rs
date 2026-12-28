@@ -6,6 +6,7 @@
 mod account;
 mod appearance;
 mod data_tables;
+mod data_transfer;
 mod harness;
 mod pages;
 mod plugins;

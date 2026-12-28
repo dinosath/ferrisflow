@@ -37,7 +37,7 @@ Anything checked by hand in the running app must also exist as a test, in the sa
 
 - Unit tests sit next to the code (`#[cfg(test)]`). Pure logic (manifest and view mapping, form parsing, routes, versions) is tested there, without a window.
 - Core and offline behavior is tested through `LocalBackend` in `crates/ferrisflow-client/tests/local_backend.rs`. Server routes are tested in `ferrisflow-server`.
-- End to end tests live in `crates/ferrisflow-desktop/tests/e2e/` (`harness.rs`, then one module per area: `shell`, `plugins`, `workflows`, `data_tables`). Each test opens the real app in a headless window on a fresh offline database and walks a flow with `#[gpui_kit::test]`. Add a test to the matching module, or a new module listed in `main.rs`.
+- End to end tests live in `crates/ferrisflow-desktop/tests/e2e/` (`harness.rs`, then one module per area: `shell`, `plugins`, `workflows`, `data_tables`, `data_transfer`). Each test opens the real app in a headless window on a fresh offline database and walks a flow with `#[gpui_kit::test]`. Add a test to the matching module, or a new module listed in `main.rs`.
   - Use the `Ui` helper: `click`, `fill`, `press`, `wait_for_label`, `has`, `value_of`. It finds controls by accessible label and waits for the database's replies.
   - Test the failure case too (blank name, invalid input), not only the happy path.
   - After writing a test, break the code under test once and confirm the test fails.

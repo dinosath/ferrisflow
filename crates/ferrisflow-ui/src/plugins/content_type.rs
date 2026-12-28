@@ -2,6 +2,7 @@
 
 use super::view_model::table_rows;
 use crate::{
+    data_transfer::{self, Data},
     nav::{Navigate, Route},
     parts,
 };
@@ -83,7 +84,7 @@ impl Render for ContentTypeViewer {
         let muted = cx.theme().muted_foreground;
         let border = cx.theme().border;
         let radius = cx.theme().radius;
-        let mut actions = h_flex().gap_2().child(
+        let mut actions = h_flex().gap_2().flex_wrap().child(
             Button::new("back-to-data-tables")
                 .ghost()
                 .icon(IconName::ArrowLeft)
@@ -100,12 +101,28 @@ impl Render for ContentTypeViewer {
                     .into_any_element(),
             ),
             State::Ready(content_type) => {
-                actions = actions.child(
-                    Button::new("export-content-type")
-                        .outline()
-                        .label("Export type plugin")
-                        .on_click(cx.listener(|this, _, window, cx| this.export(window, cx))),
-                );
+                let entries = Data::Table {
+                    table: self.uid.clone(),
+                    name: content_type["display_name"].as_str().unwrap_or(&self.uid).to_owned(),
+                };
+                let target = entries.clone();
+                actions = actions
+                    .child(
+                        Button::new("import-entries")
+                            .outline()
+                            .icon(IconName::Upload)
+                            .label("Import entries…")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                data_transfer::open_import(this.backend.clone(), target.clone(), window, cx);
+                            })),
+                    )
+                    .child(data_transfer::export_button("Export entries", self.backend.clone(), entries))
+                    .child(
+                        Button::new("export-content-type")
+                            .outline()
+                            .label("Export type plugin")
+                            .on_click(cx.listener(|this, _, window, cx| this.export(window, cx))),
+                    );
                 let fields = content_type["schema"]["fields"].as_array().cloned().unwrap_or_default();
                 let list = if fields.is_empty() {
                     Empty::new()

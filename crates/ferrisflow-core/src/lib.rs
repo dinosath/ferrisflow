@@ -15,6 +15,7 @@ pub mod primitives;
 pub mod protected;
 pub mod services;
 pub mod store;
+pub mod table_records;
 pub mod vault;
 pub mod workflow_role;
 pub mod workflow_schedules;

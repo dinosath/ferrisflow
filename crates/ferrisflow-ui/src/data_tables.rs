@@ -1,6 +1,7 @@
 //! Browsing the tables of the connected database.
 
 use crate::{
+    data_transfer::{self, Data, Imported},
     nav::{Navigate, Route},
     parts,
     plugins::{
@@ -74,6 +75,7 @@ pub struct DataTables {
     /// The record the form shows, with the form itself.
     form: Option<(i32, Entity<RecordForm>)>,
     _form_subscription: Option<Subscription>,
+    _import_subscription: Option<Subscription>,
     _workflows_task: Option<Task<()>>,
     _tables_task: Option<Task<()>>,
     _records_task: Option<Task<()>>,
@@ -122,6 +124,7 @@ impl DataTables {
             workflows: Remote::default(),
             form: None,
             _form_subscription: None,
+            _import_subscription: None,
             _workflows_task: None,
             _tables_task: None,
             _records_task: None,
@@ -288,6 +291,16 @@ impl DataTables {
             .ok();
         }));
         cx.notify();
+    }
+
+    fn ask_to_import(&mut self, table: String, window: &mut Window, cx: &mut Context<Self>) {
+        let form = data_transfer::open_import(self.backend.clone(), Data::table(&table), window, cx);
+        self._import_subscription = Some(cx.subscribe(&form, move |this, _, _: &Imported, cx| {
+            // The person may have moved on to another table while the import ran.
+            if this.selected.as_deref() == Some(table.as_str()) {
+                this.select(table.clone(), cx);
+            }
+        }));
     }
 
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -619,6 +632,7 @@ impl DataTables {
 
 impl Render for DataTables {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let transferable = self.selected.clone().filter(|table| ferrisflow_client::tables::is_transferable(table));
         v_flex()
             .size_full()
             .child(parts::page_header(
@@ -670,7 +684,20 @@ impl Render for DataTables {
                                                 .on_click(cx.listener(|this, _, window, cx| {
                                                     this.ask_for_search_name(window, cx)
                                                 })),
-                                        ),
+                                        )
+                                        .when_some(transferable, |row, table| {
+                                            let data = Data::table(&table);
+                                            row.child(
+                                                Button::new("import-rows")
+                                                    .outline()
+                                                    .icon(IconName::Upload)
+                                                    .label("Import…")
+                                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                                        this.ask_to_import(table.clone(), window, cx)
+                                                    })),
+                                            )
+                                            .child(data_transfer::export_button("Export", self.backend.clone(), data))
+                                        }),
                                 )
                             })
                             .child(self.render_records(cx)),
