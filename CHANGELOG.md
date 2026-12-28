@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0](https://github.com/dinosath/ferrisflow/compare/v0.4.0...v0.5.0) - 2026-12-28
+
+### Added
+
+- *(workflows)* keep a history and recover deleted workflows
+- import and export content types and table rows
+
+### Other
+
+- Merge remote-tracking branch 'origin/main' into claude/project-thread-eb0fl3
+- Merge remote-tracking branch 'origin/main' into claude/project-thread-a9w8jo
+
 ## [0.4.0](https://github.com/dinosath/ferrisflow/compare/v0.3.0...v0.4.0) - 2026-12-28
 
 ### Added
