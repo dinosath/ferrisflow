@@ -22,7 +22,8 @@ struct Server {
 }
 
 impl Server {
-    fn start() -> Self {
+    /// Lives until the test process ends, see [`Server::enter`].
+    fn start() -> &'static Self {
         let runtime = Runtime::new().unwrap();
         let (core, address) = runtime.block_on(async {
             let options = OpenOptions { database_url: "sqlite::memory:".to_owned(), seed_admin: false };
@@ -40,7 +41,13 @@ impl Server {
             tokio::spawn(async move { axum::serve(listener, router).await });
             (core, address)
         });
-        Self { runtime, core, address }
+        Box::leak(Box::new(Self { runtime, core, address }))
+    }
+
+    /// Lets this thread's requests find the runtime, for good. GPUI finishes the work that is left
+    /// after the test's body has returned, so a guard held by the body would be gone too early.
+    fn enter(&'static self) {
+        std::mem::forget(self.runtime.enter());
     }
 
     fn backend(&self) -> Rc<HttpBackend> {
@@ -125,7 +132,7 @@ fn sign_in(ui: &mut Ui, password: &str) {
 async fn a_visitor_reads_a_novel_and_gets_the_editing_actions_after_signing_in(cx: &mut TestAppContext) {
     let server = Server::start();
     server.add_novels();
-    let _runtime = server.runtime.enter();
+    server.enter();
     let mut ui = Ui::open(cx, 1300., server.backend()).await;
 
     ui.wait_for_label("Dune");
@@ -170,7 +177,7 @@ async fn without_public_content_the_app_asks_to_sign_in(cx: &mut TestAppContext)
     let server = Server::start();
     server.add_workflow("people", json!({}));
     server.add_page("inner", "Inner page", "private");
-    let _runtime = server.runtime.enter();
+    server.enter();
     let mut ui = Ui::open(cx, 1300., server.backend()).await;
     ui.wait_for_label("Username");
     assert!(!ui.has("Continue without signing in"));
@@ -184,7 +191,7 @@ async fn a_visitor_reads_a_public_page_and_workflow_and_cannot_edit_them(cx: &mu
     server.add_workflow("prices", json!({ "visibility": "public" }));
     server.add_page("team", "Our team", "public");
     server.add_page("inner", "Inner page", "private");
-    let _runtime = server.runtime.enter();
+    server.enter();
     let mut ui = Ui::open(cx, 1300., server.backend()).await;
 
     ui.wait_for_label("Our team");
@@ -206,7 +213,7 @@ async fn a_visitor_reads_a_public_page_and_workflow_and_cannot_edit_them(cx: &mu
 async fn a_narrow_window_keeps_the_public_menu_and_the_sign_in_button(cx: &mut TestAppContext) {
     let server = Server::start();
     server.add_novels();
-    let _runtime = server.runtime.enter();
+    server.enter();
     let mut ui = Ui::open(cx, 390., server.backend()).await;
     ui.wait_for_label("Novels");
     ui.wait_for_label("Sign in");
