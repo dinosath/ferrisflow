@@ -161,7 +161,7 @@ async fn a_workflow_cannot_reach_what_it_should_not() {
     unsafe { std::env::set_var(workflow_role::ENV, &role_url) };
 
     // The node's own statements still may not name what is protected.
-    for table in ["users", "ai_providers", "app_settings", "credentials", "variables", "database_trigger_registry", "seaql_migrations"] {
+    for table in ["users", "ai_providers", "app_settings", "credentials", "variables", "database_trigger_registry", "workflow_revisions", "seaql_migrations"] {
         for with in [
             json!({ "table": table }),
             json!({ "operation": "insert", "table": table }),
@@ -174,6 +174,8 @@ async fn a_workflow_cannot_reach_what_it_should_not() {
     // A name cannot break out of its quotes.
     let error = database(&core, json!({ "table": "x\" , us\"\"ers --" })).await.unwrap_err();
     assert!(error.contains("may not") || error.contains("does not exist"), "{error}");
+
+    keeps_a_workflow_history(&core).await;
 
     // Ordinary work goes on, expressions included.
     database(&core, json!({ "operation": "createTable", "table": "books", "columns": [
@@ -260,4 +262,42 @@ async fn a_workflow_cannot_reach_what_it_should_not() {
         let error = database(&core, written(attack)).await.unwrap_err();
         assert!(error.contains(DENIED), "{attack}: {error}");
     }
+}
+
+/// Row locks, sequences and boolean columns differ from SQLite, where the rest of this is tested.
+async fn keeps_a_workflow_history(core: &Core) {
+    let draft = |name: &str| {
+        json!({
+            "name": name, "active": true,
+            "definition_json": json!({
+                "document": { "dsl": "1.0.0", "namespace": "tests", "name": "history", "version": "1.0.0" },
+                "do": [{ "start": { "set": { "message": name } } }],
+            }).to_string(),
+        })
+    };
+    let workflows = core.workflows();
+    let id = workflows.create(serde_json::from_value(draft("first")).unwrap()).await.unwrap().id;
+    let saves: Vec<_> = (0..8)
+        .map(|turn| {
+            let (core, input) = (core.clone(), serde_json::from_value(draft(&format!("save {turn}"))).unwrap());
+            tokio::spawn(async move { core.workflows().update(id, input).await })
+        })
+        .collect();
+    for save in saves {
+        save.await.unwrap().unwrap();
+    }
+    assert_eq!(workflows.revisions(id).await.unwrap().len(), 9, "saves at the same time wait for each other");
+    assert_eq!(workflows.restore_revision(id, 1).await.unwrap().name, "first");
+
+    workflows.delete(id).await.unwrap();
+    assert_eq!(workflows.deleted().await.unwrap()[0].id, id);
+    let recovered = workflows.recover(id).await.unwrap();
+    assert_eq!((recovered.id, recovered.active), (id, false));
+    let next = workflows.create(serde_json::from_value(draft("next")).unwrap()).await.unwrap();
+    assert_ne!(next.id, id);
+    for id in [id, next.id] {
+        workflows.delete(id).await.unwrap();
+        workflows.purge(id).await.unwrap();
+    }
+    assert!(workflows.deleted().await.unwrap().is_empty());
 }

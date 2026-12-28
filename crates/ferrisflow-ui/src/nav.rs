@@ -18,6 +18,8 @@ pub enum Route {
     /// The workflow list with the "new workflow" dialog already open.
     NewWorkflow,
     WorkflowDetail(i32),
+    /// Deleted workflows that can be recovered.
+    DeletedWorkflows,
     WorkflowEdit(i32),
     /// Runs: every execution.
     Executions,
@@ -65,9 +67,11 @@ impl Route {
                 Destination::Pages
             }
             Self::Novel(_) => Destination::Pages,
-            Self::Workflows | Self::NewWorkflow | Self::WorkflowDetail(_) | Self::WorkflowEdit(_) => {
-                Destination::Workflows
-            }
+            Self::Workflows
+            | Self::NewWorkflow
+            | Self::DeletedWorkflows
+            | Self::WorkflowDetail(_)
+            | Self::WorkflowEdit(_) => Destination::Workflows,
             Self::Executions | Self::Run(_) => Destination::Executions,
             Self::Plugins | Self::PluginDetail(_) => Destination::Plugins,
             Self::Settings(_) => Destination::Settings,
@@ -82,6 +86,7 @@ impl Route {
         match parts.as_slice() {
             [""] => Some(Self::Overview),
             ["workflows"] => Some(Self::Workflows),
+            ["workflows", "deleted"] => Some(Self::DeletedWorkflows),
             ["workflows", _, "executions", execution] => Some(Self::Run((*execution).to_owned())),
             // Older links point at Executions, Credentials, Variables, AI settings and Account.
             ["executions"] => Some(Self::Executions),
@@ -252,6 +257,12 @@ mod tests {
         assert_eq!(route, Route::Run("17".into()));
         assert_eq!(route.destination(), Some(Destination::Executions));
         assert_eq!(Route::from_path("/workflows/3/executions"), None);
+    }
+
+    #[test]
+    fn deleted_workflows_belong_to_workflows() {
+        assert_eq!(Route::from_path("/workflows/deleted"), Some(Route::DeletedWorkflows));
+        assert_eq!(Route::DeletedWorkflows.destination(), Some(Destination::Workflows));
     }
 
     #[test]

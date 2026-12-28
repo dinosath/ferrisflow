@@ -210,6 +210,11 @@ async fn a_workflow_is_public_only_when_it_says_so() {
     assert_denied(&app, Method::GET, "/api/inner", None).await;
     assert_denied(&app, Method::GET, &format!("/api/workflows/{}", inner.id), None).await;
     assert_denied(&app, Method::DELETE, &format!("/api/workflows/{}", open.id), None).await;
+    // Its history may hold what it was before someone made it public.
+    let revisions = format!("/api/workflows/{}/revisions", open.id);
+    assert_denied(&app, Method::GET, &revisions, None).await;
+    assert_denied(&app, Method::GET, &format!("{revisions}/1"), None).await;
+    assert_denied(&app, Method::GET, "/api/workflows/deleted", None).await;
     assert_denied(&app, Method::POST, "/api/executions", Some(json!({ "workflow_id": open.id }))).await;
 }
 
@@ -259,6 +264,38 @@ async fn a_public_page_loads_its_rows_but_runs_no_actions() {
     assert_denied(&app, Method::POST, &run("open", "pageAction"), Some(json!({}))).await;
     assert_denied(&app, Method::POST, &run("inner", "component-a"), Some(json!({}))).await;
     assert!(core.workflows().executions().await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_workflow_goes_back_to_a_revision_and_is_recovered_over_the_api() {
+    let (core, app) = open().await;
+    let id = core.workflows().create(workflow("first", "/api/first", json!({}))).await.unwrap().id;
+    let path = format!("/api/workflows/{id}");
+    let (_, mut stored) = send(&app, Method::GET, &path, None, true).await;
+    stored["name"] = json!("second");
+    send(&app, Method::PUT, &path, Some(stored), true).await;
+
+    let (status, revisions) = send(&app, Method::GET, &format!("{path}/revisions"), None, true).await;
+    assert_eq!((status, revisions.as_array().unwrap().len()), (StatusCode::OK, 2));
+    assert_eq!(revisions[0]["changed"], json!(["name"]));
+    let (status, first) = send(&app, Method::GET, &format!("{path}/revisions/1"), None, true).await;
+    assert_eq!((status, first["definition_json"].is_string()), (StatusCode::OK, true));
+    let (status, restored) = send(&app, Method::POST, &format!("{path}/revisions/1/restore"), None, true).await;
+    assert_eq!((status, &restored["name"]), (StatusCode::OK, &json!("first")));
+
+    let recover = format!("/api/workflows/deleted/{id}/recover");
+    assert_eq!(send(&app, Method::POST, &recover, None, true).await.0, StatusCode::CONFLICT);
+    send(&app, Method::DELETE, &path, None, true).await;
+    assert_denied(&app, Method::POST, &recover, None).await;
+    let (_, deleted) = send(&app, Method::GET, "/api/workflows/deleted", None, true).await;
+    assert_eq!(deleted[0]["id"], id);
+    let (status, recovered) = send(&app, Method::POST, &recover, None, true).await;
+    assert_eq!((status, &recovered["id"], &recovered["active"]), (StatusCode::OK, &json!(id), &json!(false)));
+
+    send(&app, Method::DELETE, &path, None, true).await;
+    let purge = format!("/api/workflows/deleted/{id}");
+    assert_eq!(send(&app, Method::DELETE, &purge, None, true).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(send(&app, Method::POST, &recover, None, true).await.0, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

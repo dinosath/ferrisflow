@@ -7,9 +7,10 @@
 use sea_orm::DatabaseBackend;
 
 /// Accounts and their password hashes, the settings that hold the administrator's, stored
-/// secrets, AI providers (whose key goes to whatever address they name), the rows that database triggers copied, and what the server itself relies on to
+/// secrets, AI providers (whose key goes to whatever address they name), the rows that database triggers copied,
+/// the history workflows are recovered from, and what the server itself relies on to
 /// manage those triggers and its own schema.
-pub const TABLES: [&str; 8] = [
+pub const TABLES: [&str; 9] = [
     "users",
     "app_settings",
     "credentials",
@@ -18,6 +19,7 @@ pub const TABLES: [&str; 8] = [
     "database_events",
     "database_trigger_registry",
     "seaql_migrations",
+    "workflow_revisions",
 ];
 
 /// Whether `name`, with or without a schema, is one of [`TABLES`].

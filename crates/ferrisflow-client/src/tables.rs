@@ -2,7 +2,7 @@
 
 /// Tables the app keeps for its own bookkeeping. They sit in a collapsed "System" group, so the
 /// tables people made stay first.
-const SYSTEM: [&str; 10] = [
+const SYSTEM: [&str; 11] = [
     "app_settings",
     "ai_providers",
     "users",
@@ -13,6 +13,7 @@ const SYSTEM: [&str; 10] = [
     "plugins",
     "content_types",
     "content_views",
+    "workflow_revisions",
 ];
 
 /// Whether a table belongs to the app rather than to the people using it.
