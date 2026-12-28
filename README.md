@@ -569,7 +569,10 @@ to `http://server:8080` for a Docker Compose service named `server`.
 CI builds all three images for every pull request and branch push. It publishes
 them to GitHub Container Registry on `main` and on `v*` version tags. The same
 CI run tests and builds the Rust workspace and the web app and packages the Helm chart as
-a downloadable workflow artifact.
+a downloadable workflow artifact. The chart defaults to the versioned server
+image `ghcr.io/dinosath/ferrisflow:v<appVersion>`; override `image.repository`
+and/or `image.tag` when using another registry or image version. CI renders the
+packaged chart to verify this default and explicit overrides.
 
 Tagged releases also include a cargo-dist Linux archive and shell installer.
 The archive contains the `ferrisflow` server executable and the built web app
@@ -605,9 +608,12 @@ Pull request commits must follow Conventional Commits, for example
 `feat: add a node editor` or `fix(api): handle empty input`. Commits that start
 with `feat`, `fix`, `perf`, `refactor`, or `revert` prepare a version and
 changelog update through release-plz. The generated release pull request runs
-the same CI checks as other pull requests. After it is merged, release-plz
-creates a version tag and GitHub release. Releases are git-only; no Cargo
-registry publishing is configured.
+the same CI checks as other pull requests. When the workspace version changes,
+update both `version` and `appVersion` in `helm/Chart.yaml` to match it before
+merging the release PR (including any prerelease suffix). Release-plz updates
+Cargo manifests, not Helm metadata; the chart check prevents stale images.
+After the PR is merged, release-plz creates a version tag and GitHub release.
+Releases are git-only; no Cargo registry publishing is configured.
 
 To publish a temporary prerelease, set the version in the release PR to include
 a SemVer suffix such as `-alpha.1`, `-beta.1`, or `-rc.1`. release-plz marks

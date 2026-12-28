@@ -16,7 +16,7 @@ spec:
     spec:
       containers:
         - name: ferrisflow
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          image: {{ printf "%s:%s" .Values.image.repository (default (printf "v%s" .Chart.AppVersion) .Values.image.tag) | quote }}
           ports:
             - containerPort: {{ .Values.service.port }}
           {{- if .Values.masterKey.existingSecret }}
