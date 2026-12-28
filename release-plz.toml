@@ -3,10 +3,18 @@ git_only = true
 git_release_enable = false
 git_tag_enable = true
 git_release_type = "auto"
-release_always = false
+# Tags any version on main that has no tag yet. Versions only change in release PRs.
+release_always = true
 features_always_increment_minor = true
 semver_check = false
 release_commits = "^(feat|fix|perf|refactor|revert)(\\([^)]*\\))?(!)?:"
+
+# The workspace has one version, one tag and one changelog, kept through the server. Without the
+# tag name here, a second released crate would switch every tag to `<crate>-v<version>`.
+[[package]]
+name = "ferrisflow-server"
+git_tag_name = "v{{ version }}"
+changelog_path = "./CHANGELOG.md"
 
 [[package]]
 name = "ferrisflow-core"
@@ -34,4 +42,8 @@ release = false
 
 [[package]]
 name = "ferrisflow-web"
+release = false
+
+[[package]]
+name = "ferrisflow-mcp"
 release = false
