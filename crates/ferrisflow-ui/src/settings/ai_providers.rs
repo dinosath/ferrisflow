@@ -12,7 +12,7 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, IndexPath, Sizable as _, WindowExt as _,
         alert::Alert,
-        button::{Button, ButtonVariants as _},
+        button::{Button, ButtonVariant, ButtonVariants as _},
         empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle},
         form::{Field, Form},
         h_flex,
@@ -124,6 +124,7 @@ impl AiProviders {
                 .description("Its saved API key is removed with it.")
                 .confirm()
                 .ok_text("Delete")
+                .ok_variant(ButtonVariant::Danger)
                 .show_cancel(true)
                 .on_ok(move |_, window, cx| {
                     view.update(cx, |this, cx| this.delete(id, window, cx));

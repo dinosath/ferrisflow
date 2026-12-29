@@ -13,7 +13,7 @@ use gpui_kit::{
     Styled as _, Task, Window, div,
     component::{
         ActiveTheme as _, Sizable as _, WindowExt as _,
-        button::{Button, ButtonVariants as _},
+        button::{Button, ButtonVariant, ButtonVariants as _},
         dialog::DialogButtonProps,
         empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle},
         form::Field,
@@ -316,6 +316,7 @@ impl Plugins {
                 .description("Its pages, views and workflows stop being available. You can install it again later.")
                 .confirm()
                 .ok_text("Remove")
+                .ok_variant(ButtonVariant::Danger)
                 .show_cancel(true)
                 .on_ok(move |_, window, cx| {
                     let uid = uid.clone();

@@ -19,12 +19,12 @@ driver = ["gpui-kit/driver"]
 [dependencies]
 ferrisflow-local = { path = "../ferrisflow-local" }
 ferrisflow-ui = { path = "../ferrisflow-ui" }
-gpui-kit = { version = "1", features = ["x11"] }
+gpui-kit = { version = "1.2", features = ["x11"] }
 
 [dev-dependencies]
 serde_json.workspace = true
 # UI integration tests: the real app in a headless window on a real offline database.
-gpui-kit = { version = "1", features = ["x11", "test-support"] }
+gpui-kit = { version = "1.2", features = ["x11", "test-support"] }
 tempfile = "3"
 # The visitor tests run the app against a real server in the same process.
 axum = "0.8"

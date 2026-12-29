@@ -307,3 +307,14 @@ async fn the_novels_plugin_lists_only_novels_in_the_navigation(cx: &mut TestAppC
     ui.wait_for_label("Refresh");
     assert!(!ui.shows_text("Data from Novels."));
 }
+
+#[gpui_kit::test]
+async fn pressing_enter_on_a_removal_cancels_it(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    import_notes(&mut ui);
+    ui.click("Delete…");
+    ui.wait_for_label("Cancel");
+    ui.press("enter");
+    ui.wait_until_gone("Cancel");
+    assert!(ui.has("Delete…"), "Enter must not confirm a removal: {:?}", ui.labels());
+}

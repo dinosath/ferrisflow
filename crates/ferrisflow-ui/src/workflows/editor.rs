@@ -16,7 +16,7 @@ use gpui_kit::{
     Subscription, Task, Window, div,
     component::{
         ActiveTheme as _, WindowExt as _,
-        button::{Button, ButtonVariants as _},
+        button::{Button, ButtonVariant, ButtonVariants as _},
         dialog::DialogButtonProps,
         h_flex,
         input::{Escape, Input, InputEvent, InputState},
@@ -240,6 +240,7 @@ impl WorkflowEditor {
                 .description("The edits to this workflow haven’t been saved.")
                 .confirm()
                 .ok_text("Discard changes")
+                .ok_variant(ButtonVariant::Danger)
                 .show_cancel(true)
                 .on_ok(move |_, _, cx| {
                     editor.update(cx, |_, cx| cx.emit(Navigate(Route::Workflows)));
