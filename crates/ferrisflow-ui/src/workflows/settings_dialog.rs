@@ -3,6 +3,8 @@
 //! Most of these live in the definition's metadata, so applying the dialog rewrites the
 //! definition text through the helpers in `ferrisflow_client::meta`.
 
+use ferrisflow_client::Backend;
+use std::rc::Rc;
 use crate::parts::{self, ChoiceState};
 use ferrisflow_client::meta::{Access, Display, InputView, RestApi};
 use gpui_kit::base::TestTextExt as _;
@@ -68,8 +70,22 @@ fn area(window: &mut Window, cx: &mut Context<SettingsDialog>, value: &str) -> E
 
 impl SettingsDialog {
     pub fn new(
-        definition_json: &str, version: i32, workflow_id: i32, window: &mut Window, cx: &mut Context<Self>,
+        backend: Rc<dyn Backend>, definition_json: &str, version: i32, workflow_id: i32, window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Self {
+        if let Access::Plugin(uid) = Access::read(definition_json) {
+            let own = Access::own(definition_json);
+            cx.spawn(async move |this, cx| {
+                if backend.plugin(&uid).await.is_ok_and(|plugin| plugin.manifest["builtin"] == true) {
+                    this.update(cx, |this, cx| {
+                        this.access = own;
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            })
+            .detach();
+        }
         let display = Display::read(definition_json);
         let view = InputView::read(definition_json);
         let rest = RestApi::read(definition_json, Some(workflow_id));

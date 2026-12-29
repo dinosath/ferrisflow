@@ -254,7 +254,7 @@ user administration remains admin-only in every mode.
 Everything needs a sign-in unless it is marked public. Public content can be read
 by anyone who can reach the server; creating, changing, deleting and running
 things still need `ferrisflow:write`, and user administration
-`ferrisflow:admin`. The bundled Novels plugin is public by default.
+`ferrisflow:admin`.
 
 | What | How it is marked public |
 | --- | --- |
@@ -439,7 +439,7 @@ connections can only be read through `$secrets`.
 
 Content type screens, REST routes, and CRUD workflow definitions are declared
 by the built-in Content types plugin in
-`plugins/ferrisflow.content-types.json`. Its OWS workflows expose the schema
+`plugins/content-types/ferrisflow.content-types.json`. Its OWS workflows expose the schema
 registry at `/api/content-type-registry` and records at `/api/content/{uid}`.
 The plugin view lists its declared workflows and opens the standard workflow
 runner; its UI and API declarations do not require a dedicated page or route

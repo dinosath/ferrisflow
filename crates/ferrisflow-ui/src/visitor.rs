@@ -10,7 +10,6 @@ use crate::{
     page_editor::PageEditor,
     parts, plugin_menu,
     plugins::{
-        novel::NovelViewer,
         view::{PluginView, ViewTarget},
     },
     theme,
@@ -51,7 +50,7 @@ pub fn set_visiting(visiting: bool, cx: &mut App) {
 
 /// Whether a visitor has a screen for this route. The rest belong to the workspace.
 pub fn can_open(route: &Route) -> bool {
-    matches!(route, Route::PluginPage(..) | Route::PluginView(..) | Route::Novel(_))
+    matches!(route, Route::PluginPage(..) | Route::PluginView(..) | Route::PluginRecord(..))
 }
 
 /// Emitted when the visitor wants to sign in.
@@ -143,8 +142,9 @@ impl Visitor {
                 self._screen = None;
                 cx.new(|cx| PublicWorkflowView::new(backend, id, window, cx)).into()
             }
-            Place::Screen(Route::Novel(id)) => {
-                let screen = cx.new(|cx| NovelViewer::new(backend, id, window, cx));
+            Place::Screen(Route::PluginRecord(uid, view_id, id)) => {
+                let target = ViewTarget::Record { uid, view_id, id };
+                let screen = cx.new(|cx| PluginView::new(backend, target, window, cx));
                 self.follow(screen, window, cx)
             }
             Place::Screen(Route::PluginPage(uid, page_id)) => {
@@ -366,7 +366,7 @@ mod tests {
 
     #[test]
     fn a_visitor_has_no_screen_that_edits() {
-        assert!(can_open(&Route::Novel("1".into())));
+        assert!(can_open(&Route::PluginRecord("a".into(), "book".into(), "1".into())));
         for route in [Route::Plugins, Route::PageEdit(1), Route::WorkflowEdit(1), Route::PluginDetail("a".into())] {
             assert!(!can_open(&route), "{route:?}");
         }

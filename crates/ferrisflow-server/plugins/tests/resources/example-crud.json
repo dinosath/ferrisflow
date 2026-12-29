@@ -22,7 +22,7 @@
         "call": "http",
         "with": {
           "method": "PUT",
-          "endpoint": "@TEST_BASE_URL@/api/plugins/example.novels",
+          "endpoint": "@TEST_BASE_URL@/api/plugins/example.books",
           "output": "content",
           "headers": {
             "Content-Type": "application/json"
@@ -49,7 +49,7 @@
     },
     {
       "assertFiveCrudWorkflows": {
-        "set": "${ if ((.workflows|map(select(.name|startswith(\"example.novels \u00b7 novels-\")))|length)==5) then (.) else error(\"Reapplying a package must not duplicate generated workflows\") end }"
+        "set": "${ if ((.workflows|map(select(.name|startswith(\"example.books \u00b7 books-\")))|length)==5) then (.) else error(\"Reapplying a package must not duplicate generated workflows\") end }"
       }
     },
     {
@@ -70,7 +70,7 @@
     },
     {
       "assertPhysicalTable": {
-        "set": "${ if (.tables.tables|contains([\"novels\"])) then (.) else error(\"Plugin import must create a physical table\") end }"
+        "set": "${ if (.tables.tables|contains([\"books\"])) then (.) else error(\"Plugin import must create a physical table\") end }"
       }
     },
     {
@@ -78,7 +78,7 @@
         "call": "http",
         "with": {
           "method": "POST",
-          "endpoint": "@TEST_BASE_URL@/api/collections/novels",
+          "endpoint": "@TEST_BASE_URL@/api/collections/books",
           "output": "content",
           "headers": {
             "Content-Type": "application/json"
@@ -103,7 +103,7 @@
         "call": "http",
         "with": {
           "method": "GET",
-          "endpoint": "@TEST_BASE_URL@/api/collections/novels",
+          "endpoint": "@TEST_BASE_URL@/api/collections/books",
           "output": "content",
           "headers": {
             "Content-Type": "application/json"
@@ -124,7 +124,7 @@
         "call": "http",
         "with": {
           "method": "GET",
-          "endpoint": "@TEST_BASE_URL@/api/collections/novels/1",
+          "endpoint": "@TEST_BASE_URL@/api/collections/books/1",
           "output": "content",
           "headers": {
             "Content-Type": "application/json"
@@ -145,7 +145,7 @@
         "call": "http",
         "with": {
           "method": "PUT",
-          "endpoint": "@TEST_BASE_URL@/api/collections/novels/1",
+          "endpoint": "@TEST_BASE_URL@/api/collections/books/1",
           "output": "content",
           "headers": {
             "Content-Type": "application/json"
@@ -169,7 +169,7 @@
         "call": "http",
         "with": {
           "method": "GET",
-          "endpoint": "@TEST_BASE_URL@/api/collections/novels/1",
+          "endpoint": "@TEST_BASE_URL@/api/collections/books/1",
           "output": "content",
           "headers": {
             "Content-Type": "application/json"
@@ -190,7 +190,7 @@
         "call": "http",
         "with": {
           "method": "GET",
-          "endpoint": "@TEST_BASE_URL@/api/database/tables/novels/records",
+          "endpoint": "@TEST_BASE_URL@/api/database/tables/books/records",
           "output": "content",
           "headers": {
             "Content-Type": "application/json"
@@ -206,7 +206,7 @@
         "call": "http",
         "with": {
           "method": "DELETE",
-          "endpoint": "@TEST_BASE_URL@/api/collections/novels/1",
+          "endpoint": "@TEST_BASE_URL@/api/collections/books/1",
           "output": "content",
           "headers": {
             "Content-Type": "application/json"
@@ -223,21 +223,21 @@
       }
     },
     {
-      "read_novels": {
+      "read_books": {
         "call": "core.database",
         "with": {
           "operation": "select",
-          "table": "novels",
+          "table": "books",
           "returnAll": true
         },
         "output": {
-          "as": "${ $input + {novels:$output} }"
+          "as": "${ $input + {books:$output} }"
         }
       }
     },
     {
       "assertDeleted": {
-        "set": "${ if ((.novels|length)==0) then (.) else error(\"Deleted records must be removed\") end }"
+        "set": "${ if ((.books|length)==0) then (.) else error(\"Deleted records must be removed\") end }"
       }
     },
     {
@@ -251,7 +251,7 @@
           "where": [
             {
               "column": "uid",
-              "value": "${ (\"novels\") }"
+              "value": "${ (\"books\") }"
             }
           ]
         },

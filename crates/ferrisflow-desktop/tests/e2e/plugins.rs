@@ -75,7 +75,7 @@ async fn an_empty_import_is_refused(cx: &mut TestAppContext) {
 }
 
 /// A plugin whose only contents are one content type, declared under `resources`. Content types
-/// need the built-in content-types plugin, as the bundled novels plugin declares.
+/// need the built-in content-types plugin, as a plugin that brings content types declares.
 const SCHEMA_PLUGIN: &str = r#"{"plugin":{"id":"acme.schema","name":"Schema plugin","version":"1.0.0"},"dependencies":[{"id":"ferrisflow.content-types","version":"^1.0.0"}],"resources":[{"type":"content-type","definition":{"uid":"notes","display_name":"Notes","schema":{"fields":[{"name":"title","label":"Title","type":"text","required":true}]}}}]}"#;
 
 #[gpui_kit::test]
@@ -284,26 +284,12 @@ async fn the_import_says_when_a_plugin_is_public_from_the_start(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
-async fn the_novels_plugin_lists_only_novels_in_the_navigation(cx: &mut TestAppContext) {
+async fn pressing_enter_on_a_removal_cancels_it(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx).await;
-    ui.go("Plugins");
-    ui.click("Import plugin…");
-    // Typing the whole bundled package takes many minutes, so take only what its screens come from.
-    let bundled: serde_json::Value =
-        serde_json::from_str(include_str!("../../../ferrisflow-server/plugins/local.novels.json")).unwrap();
-    let mut package = serde_json::json!({ "plugin": { "id": bundled["id"], "name": bundled["name"], "version": bundled["version"] } });
-    for part in ["menuItems", "pages", "views"] {
-        package[part] = bundled[part].clone();
-    }
-    ui.fill("Plugin package JSON", &package.to_string());
-    ui.click("Import");
-    confirm_install(&mut ui);
-
-    ui.wait_until("the Novels menu entry", |ui| ui.has_role(Role::TreeItem, "Novels"));
-    assert!(!ui.has_role(Role::TreeItem, "Chapters"), "chapters are reached through their novel: {:?}", ui.labels());
-
-    // Its page says nothing about which plugin the rows come from.
-    ui.click_role(Role::TreeItem, "Novels");
-    ui.wait_for_label("Refresh");
-    assert!(!ui.shows_text("Data from Novels."));
+    import_notes(&mut ui);
+    ui.click("Delete…");
+    ui.wait_for_label("Cancel");
+    ui.press("enter");
+    ui.wait_until_gone("Cancel");
+    assert!(ui.has("Delete…"), "Enter must not confirm a removal: {:?}", ui.labels());
 }

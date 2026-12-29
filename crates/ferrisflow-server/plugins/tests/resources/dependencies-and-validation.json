@@ -202,7 +202,7 @@
               "call": "core.database",
               "with": {
                 "operation": "select",
-                "table": "novels; DROP TABLE plugins",
+                "table": "books; DROP TABLE plugins",
                 "returnAll": true
               }
             }

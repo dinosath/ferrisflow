@@ -6,16 +6,22 @@ use ferrisflow_core::{
     Core, OpenOptions,
     models::workflow::WorkflowCreate,
     services::users::UserInput,
+    workflow_role,
+};
+use testcontainers::{
+    GenericImage, ImageExt,
+    core::{ContainerPort, WaitFor},
+    runners::AsyncRunner,
 };
 use gpui_kit::TestAppContext;
 use serde_json::{Value, json};
 use std::rc::Rc;
 use tokio::runtime::Runtime;
 
-const PASSWORD: &str = "editor-password-123";
+pub const PASSWORD: &str = "editor-password-123";
 
 /// The real server on a free port, with one account and an empty database.
-struct Server {
+pub struct Server {
     runtime: Runtime,
     core: Core,
     address: String,
@@ -23,10 +29,42 @@ struct Server {
 
 impl Server {
     /// Lives until the test process ends, see [`Server::enter`].
-    fn start() -> &'static Self {
+    pub fn start() -> &'static Self {
+        Self::on(Runtime::new().unwrap(), "sqlite::memory:".to_owned())
+    }
+
+    /// The same server on a PostgreSQL set up as `docker-compose.yml` sets it up. Needs Docker or
+    /// Podman; the container lives as long as the server.
+    pub fn start_on_postgres() -> &'static Self {
         let runtime = Runtime::new().unwrap();
+        let script = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docker/postgres-init.sh");
+        let (container, port) = runtime.block_on(async {
+            let container = GenericImage::new("docker.io/library/postgres", "18.2")
+                .with_exposed_port(ContainerPort::Tcp(5432))
+                // The first start restarts the server once, after the init script.
+                .with_wait_for(WaitFor::message_on_stdout("PostgreSQL init process complete"))
+                .with_wait_for(WaitFor::message_on_stderr("database system is ready to accept connections"))
+                .with_env_var("POSTGRES_PASSWORD", PASSWORD)
+                .with_env_var("FERRISFLOW_DB_PASSWORD", PASSWORD)
+                .with_env_var("FERRISFLOW_WORKFLOW_DB_PASSWORD", PASSWORD)
+                .with_copy_to("/docker-entrypoint-initdb.d/ferrisflow.sh", script)
+                .start()
+                .await
+                .expect("start PostgreSQL");
+            let port = container.get_host_port_ipv4(5432).await.unwrap();
+            (container, port)
+        });
+        std::mem::forget(container);
+        let url = |user: &str| format!("postgres://{user}:{PASSWORD}@127.0.0.1:{port}/ferrisflow");
+        // SAFETY: ignored tests run on their own (`--ignored`), and this is the only one of them
+        // that reads or writes the environment.
+        unsafe { std::env::set_var(workflow_role::ENV, url("ferrisflow_workflow")) };
+        Self::on(runtime, url("ferrisflow"))
+    }
+
+    fn on(runtime: Runtime, database_url: String) -> &'static Self {
         let (core, address) = runtime.block_on(async {
-            let options = OpenOptions { database_url: "sqlite::memory:".to_owned(), seed_admin: false };
+            let options = OpenOptions { database_url, seed_admin: false };
             let core = Core::open(options).await.unwrap();
             let editor = UserInput {
                 username: "editor".to_owned(),
@@ -46,29 +84,33 @@ impl Server {
 
     /// Lets this thread's requests find the runtime, for good. GPUI finishes the work that is left
     /// after the test's body has returned, so a guard held by the body would be gone too early.
-    fn enter(&'static self) {
+    pub fn block_on<T>(&self, future: impl std::future::Future<Output = T>) -> T {
+        self.runtime.block_on(future)
+    }
+
+    pub fn enter(&'static self) {
         std::mem::forget(self.runtime.enter());
     }
 
-    fn backend(&self) -> Rc<HttpBackend> {
+    pub fn backend(&self) -> Rc<HttpBackend> {
         Rc::new(HttpBackend::new(self.address.clone()))
     }
 
-    /// The bundled Novels plugin with one novel and one chapter.
-    fn add_novels(&self) {
-        let package = serde_json::from_str(include_str!("../../../ferrisflow-server/plugins/local.novels.json")).unwrap();
+    /// The Library fixture with one book and one chapter.
+    fn add_books(&self) {
+        let package = serde_json::from_str(include_str!("../../../ferrisflow-server/tests/fixtures/library.plugin.json")).unwrap();
         self.runtime.block_on(async {
             self.core.plugins().install(package).await.unwrap();
             for (path, record) in [
                 (
-                    "/api/collections/local_novels_novel",
+                    "/api/collections/library_book",
                     json!({ "title": "Dune", "source": "https://example.com/dune", "synopsis": "Spice." }),
                 ),
                 (
-                    "/api/collections/local_novels_chapter",
+                    "/api/collections/library_chapter",
                     json!({
-                        "novel_source": "https://example.com/dune", "number": 1, "title": "Arrival",
-                        "source_url": "https://example.com/dune/1", "body": "<p>Sand.</p>",
+                        "book_source": "https://example.com/dune", "number": 1, "title": "Arrival",
+                        "body": "<p>Sand.</p>",
                     }),
                 ),
             ] {
@@ -129,9 +171,9 @@ fn sign_in(ui: &mut Ui, password: &str) {
 }
 
 #[gpui_kit::test]
-async fn a_visitor_reads_a_novel_and_gets_the_editing_actions_after_signing_in(cx: &mut TestAppContext) {
+async fn a_visitor_reads_a_book_and_gets_the_editing_actions_after_signing_in(cx: &mut TestAppContext) {
     let server = Server::start();
-    server.add_novels();
+    server.add_books();
     server.enter();
     let mut ui = Ui::open(cx, 1300., server.backend()).await;
 
@@ -141,8 +183,8 @@ async fn a_visitor_reads_a_novel_and_gets_the_editing_actions_after_signing_in(c
     }
     ui.click("Dune");
     ui.wait_for_label("Start reading");
-    ui.assert_no_load_error("the novel");
-    ui.click("Novels");
+    ui.assert_no_load_error("the book");
+    ui.click("Books");
     ui.wait_for_label("Dune");
 
     ui.click("Sign in");
@@ -162,7 +204,7 @@ async fn a_visitor_reads_a_novel_and_gets_the_editing_actions_after_signing_in(c
     ui.type_text(PASSWORD);
     ui.click_role(gpui_kit::Role::Button, "Sign in");
     ui.wait_for_label("Home");
-    ui.go("Novels");
+    ui.go("Books");
     ui.wait_for_label("Dune");
     ui.wait_for_label("Create…");
 
@@ -212,9 +254,9 @@ async fn a_visitor_reads_a_public_page_and_workflow_and_cannot_edit_them(cx: &mu
 #[gpui_kit::test]
 async fn a_narrow_window_keeps_the_public_menu_and_the_sign_in_button(cx: &mut TestAppContext) {
     let server = Server::start();
-    server.add_novels();
+    server.add_books();
     server.enter();
     let mut ui = Ui::open(cx, 390., server.backend()).await;
-    ui.wait_for_label("Novels");
+    ui.wait_for_label("Books");
     ui.wait_for_label("Sign in");
 }

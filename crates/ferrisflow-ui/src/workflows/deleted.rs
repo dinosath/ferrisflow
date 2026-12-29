@@ -11,7 +11,7 @@ use gpui_kit::{
     AnyElement, Context, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Window, div,
     component::{
         ActiveTheme as _, Sizable as _, WindowExt as _,
-        button::{Button, ButtonVariants as _},
+        button::{Button, ButtonVariant, ButtonVariants as _},
         empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle},
         h_flex,
         notification::NotificationType,
@@ -85,6 +85,7 @@ impl DeletedWorkflows {
                 .description("Its history is erased too, and it can’t be recovered. Its runs stay.")
                 .confirm()
                 .ok_text("Delete permanently")
+                .ok_variant(ButtonVariant::Danger)
                 .show_cancel(true)
                 .on_ok(move |_, window, cx| {
                     page.update(cx, |page, cx| page.purge(id, window, cx));

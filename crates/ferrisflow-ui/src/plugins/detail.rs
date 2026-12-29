@@ -14,7 +14,7 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Disableable as _, WindowExt as _,
         alert::Alert,
-        button::{Button, ButtonVariants as _},
+        button::{Button, ButtonVariant, ButtonVariants as _},
         dialog::DialogButtonProps,
         form::Field,
         h_flex,
@@ -137,7 +137,9 @@ impl PluginDetail {
                     "Make private",
                 )
             };
-            alert.title(title).description(description).confirm().ok_text(action).show_cancel(true).on_ok(
+            // Publishing exposes content, so Enter must not do it either.
+            let variant = if public { ButtonVariant::Danger } else { ButtonVariant::Primary };
+            alert.title(title).description(description).confirm().ok_text(action).ok_variant(variant).show_cancel(true).on_ok(
                 move |_, window, cx| {
                     detail.update(cx, |detail, cx| detail.set_public(public, window, cx));
                     true
@@ -273,6 +275,7 @@ impl PluginDetail {
                 .description("Its pages, views and workflows stop being available. You can install it again later.")
                 .confirm()
                 .ok_text("Remove")
+                .ok_variant(ButtonVariant::Danger)
                 .show_cancel(true)
                 .on_ok(move |_, window, cx| {
                     detail.update(cx, |detail, cx| detail.delete(window, cx));
@@ -616,11 +619,11 @@ mod tests {
     #[test]
     fn content_types_live_under_database() {
         let manifest = json!({
-            "database": { "content_types": [{ "name": "Novel" }, { "name": "Chapter" }] },
-            "menu_items": [{ "label": "Novels" }],
+            "database": { "content_types": [{ "name": "Book" }, { "name": "Loan" }] },
+            "menu_items": [{ "label": "Books" }],
         });
         assert_eq!(resources(&manifest, "databases").len(), 2);
-        assert_eq!(resource_label(&resources(&manifest, "menuItems")[0]), "Novels");
+        assert_eq!(resource_label(&resources(&manifest, "menuItems")[0]), "Books");
         assert!(resources(&manifest, "views").is_empty());
     }
 

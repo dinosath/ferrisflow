@@ -16,7 +16,7 @@ use gpui_kit::{
     ParentElement as _, Render, Styled as _, Subscription, Window, div, px,
     component::{
         ActiveTheme as _, Sizable as _, WindowExt as _,
-        button::{Button, ButtonVariants as _},
+        button::{Button, ButtonVariant, ButtonVariants as _},
         h_flex,
         input::{Textarea, TextareaState},
         notification::NotificationType,
@@ -123,6 +123,7 @@ impl WorkflowDetail {
                 .description("You can recover it later from Deleted workflows. Its runs stay.")
                 .confirm()
                 .ok_text("Delete")
+                .ok_variant(ButtonVariant::Danger)
                 .show_cancel(true)
                 .on_ok(move |_, window, cx| {
                     detail.update(cx, |detail, cx| detail.delete(window, cx));

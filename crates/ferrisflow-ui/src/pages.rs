@@ -10,7 +10,7 @@ use ferrisflow_client::tables::source_label;
 use ferrisflow_client::{Backend, ContentView, MenuItem, Remote};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestTextExt as _;
-use gpui_kit::component::{Disableable as _, WindowExt as _, button::ButtonVariants as _, notification::NotificationType};
+use gpui_kit::component::{Disableable as _, WindowExt as _, button::{ButtonVariant, ButtonVariants as _}, notification::NotificationType};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _,
@@ -100,6 +100,7 @@ impl Pages {
                 .description("Visitors can no longer open this page. The content it shows is not affected.")
                 .confirm()
                 .ok_text("Remove")
+                .ok_variant(ButtonVariant::Danger)
                 .show_cancel(true)
                 .on_ok(move |_, window, cx| {
                     let view = view.clone();

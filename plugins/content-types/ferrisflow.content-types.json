@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "ferrisflow.content-types",
   "name": "Content types",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Define content schemas, manage records, and create CRUD workflows.",
   "builtin": true,
   "database": {
@@ -1182,7 +1182,37 @@
           "workflow": "content-types-update"
         },
         "rowNavigation": {
-          "pathTemplate": "/content-types/{uid}"
+          "pathTemplate": "/plugins/ferrisflow.content-types/views/content-type/{uid}"
+        },
+        "dataTransfer": "content-types"
+      }
+    },
+    {
+      "id": "content-type",
+      "name": "Content type",
+      "type": "record",
+      "dataSource": {
+        "api": {
+          "method": "GET",
+          "path": "/api/content-type-registry"
+        }
+      },
+      "config": {
+        "key": "uid",
+        "title": "display_name",
+        "subtitle": "Content type {uid}",
+        "back": {
+          "label": "Content types",
+          "path": "/plugins/ferrisflow.content-types/pages/content-types"
+        },
+        "entriesTable": "uid",
+        "exportPlugin": "content-type",
+        "list": {
+          "title": "Fields",
+          "items": "schema.fields",
+          "label": "{label}",
+          "detail": "{name} · {type}",
+          "empty": "This content type has no fields."
         }
       }
     }

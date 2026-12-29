@@ -3,7 +3,7 @@
 
 use super::{
     view::{LoadedView, back_to_plugins, open_run},
-    view_model::{action_input, mapped_value, row_navigation_path, table_rows, workflow_named},
+    view_model::{action_input, cell_line, mapped_value, row_navigation_path, table_rows, workflow_named},
 };
 use crate::{
     data_transfer::{self, Data, Imported},
@@ -13,9 +13,10 @@ use crate::{
 };
 use ferrisflow_client::Backend;
 use gpui_kit::assets::IconName;
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::{
     Context, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, Task, Window, div,
+    Subscription, Task, Window, div, rems,
     component::{
         Sizable as _,
         button::{Button, ButtonVariants as _},
@@ -30,8 +31,15 @@ use gpui_kit::{
 use serde_json::Value;
 use std::rc::Rc;
 
-/// The route that lists the content types. A table of them can import and export them too.
-const CONTENT_TYPES: &str = "/api/content-type-registry";
+/// The narrowest a column gets, and the room each row action needs, in rems. A table wider than
+/// its page scrolls sideways rather than squeezing its cells into each other.
+const COLUMN_WIDTH: f32 = 12.;
+const ACTION_WIDTH: f32 = 6.5;
+
+/// A cell's content: one line that ends in an ellipsis where its column does.
+fn clipped(text: String) -> impl IntoElement {
+    div().w_full().min_w_0().truncate().child(text.clone()).test_text(text)
+}
 
 struct Column {
     label: String,
@@ -156,13 +164,18 @@ impl DataTableView {
     }
 
     fn render_table(&self, rows: &[Value], cx: &mut Context<Self>) -> impl IntoElement {
-        let has_row_actions = self.row_actions.iter().any(|action| self.can_run(action));
+        let action_count = self.row_actions.iter().filter(|action| self.can_run(action)).count();
+        let has_row_actions = action_count > 0;
+        let actions_width = rems(ACTION_WIDTH * action_count as f32);
+        let table_width = rems(COLUMN_WIDTH * self.columns.len() as f32 + ACTION_WIDTH * action_count as f32);
+        let column_head = || TableHead::new().w(rems(COLUMN_WIDTH)).flex_none().flex_grow_1().overflow_hidden();
+        let column_cell = || TableCell::new().w(rems(COLUMN_WIDTH)).flex_none().flex_grow_1().overflow_hidden();
         let mut head = TableRow::new();
         for column in &self.columns {
-            head = head.child(TableHead::new().child(column.label.clone()));
+            head = head.child(column_head().child(clipped(column.label.clone())));
         }
         if has_row_actions {
-            head = head.child(TableHead::new().w_32().flex_none().child(""));
+            head = head.child(TableHead::new().w(actions_width).flex_none().child(""));
         }
         let mut body = TableBody::new();
         for (index, row) in rows.iter().enumerate() {
@@ -179,20 +192,22 @@ impl DataTableView {
                 .filter(|route| !visitor::is_visiting(cx) || visitor::can_open(route));
             let mut line = TableRow::new().id(SharedString::from(format!("plugin-row-{key}")));
             for (column_index, column) in self.columns.iter().enumerate() {
-                let text = mapped_value(row, &column.mapping);
+                let text = cell_line(&mapped_value(row, &column.mapping));
                 let cell = match (&target, column_index) {
                     (Some(route), 0) => {
                         let route = route.clone();
                         Button::new(SharedString::from(format!("open-row-{key}")))
                             .ghost()
                             .small()
-                            .label(text)
+                            .max_w_full()
+                            .accessibility_label(text.clone())
+                            .child(clipped(text))
                             .on_click(cx.listener(move |_, _, _, cx| cx.emit(Navigate(route.clone()))))
                             .into_any_element()
                     }
-                    _ => div().child(text).into_any_element(),
+                    _ => clipped(text).into_any_element(),
                 };
-                line = line.child(TableCell::new().child(cell));
+                line = line.child(column_cell().child(cell));
             }
             if has_row_actions {
                 let mut buttons = h_flex().gap_1().justify_end();
@@ -206,11 +221,12 @@ impl DataTableView {
                             .on_click(cx.listener(move |this, _, window, cx| this.run_action(&action, &row, window, cx))),
                     );
                 }
-                line = line.child(TableCell::new().w_32().flex_none().child(buttons));
+                line = line.child(TableCell::new().w(actions_width).flex_none().child(buttons));
             }
             body = body.child(line);
         }
-        Table::new().child(TableHeader::new().child(head)).child(body)
+        let table = Table::new().min_w(table_width).child(TableHeader::new().child(head)).child(body);
+        div().w_full().child(table).overflow_x_scrollbar()
     }
 }
 
@@ -227,7 +243,8 @@ impl Render for DataTableView {
             ));
             actions = actions.child(if create { button.icon(IconName::Plus) } else { button.outline() });
         }
-        if self.source == CONTENT_TYPES && !visitor::is_visiting(cx) {
+        // A view asks for this; which plugin it belongs to plays no part.
+        if self.loaded.view["config"]["dataTransfer"] == "content-types" && !visitor::is_visiting(cx) {
             actions = actions
                 .child(
                     Button::new("import-content-types")

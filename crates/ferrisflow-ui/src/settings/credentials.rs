@@ -16,7 +16,7 @@ use gpui_kit::{
     SharedString, Styled as _, Subscription, Task, Window, div,
     component::{
         ActiveTheme as _, IndexPath, Sizable as _, WindowExt as _,
-        button::{Button, ButtonVariants as _},
+        button::{Button, ButtonVariant, ButtonVariants as _},
         empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle},
         form::{Field, Form},
         h_flex,
@@ -156,6 +156,7 @@ impl Credentials {
                 .description("Its saved secrets are removed with it. Workflows that read it will fail.")
                 .confirm()
                 .ok_text("Delete")
+                .ok_variant(ButtonVariant::Danger)
                 .show_cancel(true)
                 .on_ok(move |_, window, cx| {
                     view.update(cx, |this, cx| this.delete(id, window, cx));

@@ -12,7 +12,7 @@ use gpui_kit::{
     ParentElement as _, Render, Styled as _, Subscription, Task, Window, div,
     component::{
         ActiveTheme as _, Sizable as _, WindowExt as _,
-        button::{Button, ButtonVariants as _},
+        button::{Button, ButtonVariant, ButtonVariants as _},
         dialog::DialogButtonProps,
         empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle},
         h_flex,
@@ -318,6 +318,7 @@ impl WorkflowList {
                 .description("You can recover it later from Deleted workflows.")
                 .confirm()
                 .ok_text("Delete")
+                .ok_variant(ButtonVariant::Danger)
                 .show_cancel(true)
                 .on_ok(move |_, window, cx| {
                     list.update(cx, |list, cx| list.delete(id, window, cx));

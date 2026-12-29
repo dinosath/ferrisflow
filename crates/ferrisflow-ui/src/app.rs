@@ -12,9 +12,7 @@ use crate::{
     parts, plugin_menu,
     plugins::{
         Plugins,
-        content_type::ContentTypeViewer,
         detail::PluginDetail,
-        novel::NovelViewer,
         view::{PluginView, ViewTarget},
     },
     sign_in::{SignIn, SignInEvent},
@@ -322,12 +320,9 @@ impl Workspace {
                 let page = cx.new(|cx| PluginView::new(backend, target, window, cx));
                 self.mount(page, window, cx);
             }
-            Route::ContentType(uid) => {
-                let page = cx.new(|cx| ContentTypeViewer::new(backend, uid, cx));
-                self.mount(page, window, cx);
-            }
-            Route::Novel(id) => {
-                let page = cx.new(|cx| NovelViewer::new(backend, id, window, cx));
+            Route::PluginRecord(uid, view_id, id) => {
+                let target = ViewTarget::Record { uid, view_id, id };
+                let page = cx.new(|cx| PluginView::new(backend, target, window, cx));
                 self.mount(page, window, cx);
             }
             Route::PluginView(uid, view_id) => {

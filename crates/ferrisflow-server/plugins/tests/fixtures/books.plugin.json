@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "id": "example.novels",
-  "name": "Novels",
+  "id": "example.books",
+  "name": "Books",
   "version": "1.0.0",
   "dependencies": [
     {
@@ -13,8 +13,8 @@
     {
       "type": "content-type",
       "definition": {
-        "uid": "novels",
-        "display_name": "Novels",
+        "uid": "books",
+        "display_name": "Books",
         "schema": {
           "fields": [
             {
@@ -42,13 +42,13 @@
   ],
   "views": [
     {
-      "id": "novels-table",
-      "name": "Novels",
+      "id": "books-table",
+      "name": "Books",
       "type": "datatable",
       "dataSource": {
         "api": {
           "method": "GET",
-          "path": "/api/collections/novels"
+          "path": "/api/collections/books"
         }
       },
       "config": {
@@ -67,7 +67,7 @@
           }
         ],
         "createAction": {
-          "workflow": "novels-create",
+          "workflow": "books-create",
           "input": {
             "title": "",
             "author": "",
@@ -75,31 +75,31 @@
           }
         },
         "rowAction": {
-          "workflow": "novels-update"
+          "workflow": "books-update"
         },
         "workflowNames": [
-          "novels-list",
-          "novels-create",
-          "novels-read",
-          "novels-update",
-          "novels-delete"
+          "books-list",
+          "books-create",
+          "books-read",
+          "books-update",
+          "books-delete"
         ]
       }
     }
   ],
   "pages": [
     {
-      "id": "novels",
-      "title": "Novels",
-      "view": "novels-table"
+      "id": "books",
+      "title": "Books",
+      "view": "books-table"
     }
   ],
   "menuItems": [
     {
-      "label": "Novels",
-      "path": "/plugins/example.novels/pages/novels",
+      "label": "Books",
+      "path": "/plugins/example.books/pages/books",
       "icon": "table",
-      "page": "novels"
+      "page": "books"
     }
   ]
 }

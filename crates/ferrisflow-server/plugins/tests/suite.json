@@ -9,39 +9,13 @@
   },
   "plugins": [
     "fixtures/plugin.json",
-    "../local.novels.json"
+    "fixtures/books.plugin.json"
   ],
   "inputs": {
-    "novels": "../local.novels.json",
-    "example": "../example.novels.json",
-    "httpResponses": "fixtures/http-responses.json",
+    "example": "fixtures/books.plugin.json",
     "brokenWorkflow": "fixtures/broken-workflow.json"
   },
   "cases": [
-    {
-      "workflow": "novels/atomic-rollback.json"
-    },
-    {
-      "workflow": "novels/auto-refresh.json"
-    },
-    {
-      "workflow": "novels/import-refresh.json"
-    },
-    {
-      "workflow": "novels/invalid-input-and-download.json"
-    },
-    {
-      "workflow": "novels/lifecycle.json"
-    },
-    {
-      "workflow": "novels/schema-and-crud.json"
-    },
-    {
-      "workflow": "novels/upgrade.json",
-      "plugins": [
-        "fixtures/plugin.json"
-      ]
-    },
     {
       "workflow": "resources/custom-resource.json",
       "plugins": [
@@ -59,7 +33,7 @@
       "workflow": "resources/example-crud.json",
       "plugins": [
         "fixtures/plugin.json",
-        "../example.novels.json"
+        "fixtures/books.plugin.json"
       ]
     },
     {

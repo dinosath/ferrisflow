@@ -1,0 +1,320 @@
+{
+  "schemaVersion": 1,
+  "id": "test.library",
+  "name": "Library",
+  "version": "1.0.0",
+  "visibility": "public",
+  "dependencies": [
+    {
+      "id": "ferrisflow.content-types",
+      "version": "^1.1.0"
+    }
+  ],
+  "resources": [
+    {
+      "type": "content-type",
+      "definition": {
+        "uid": "library_book",
+        "display_name": "Books",
+        "schema": {
+          "fields": [
+            {
+              "name": "title",
+              "label": "Title",
+              "type": "text",
+              "required": true
+            },
+            {
+              "name": "author",
+              "label": "Author",
+              "type": "text",
+              "required": false
+            },
+            {
+              "name": "synopsis",
+              "label": "Synopsis",
+              "type": "richtext",
+              "required": false
+            },
+            {
+              "name": "cover",
+              "label": "Cover",
+              "type": "text",
+              "required": false
+            },
+            {
+              "name": "source",
+              "label": "Source",
+              "type": "text",
+              "required": true
+            },
+            {
+              "name": "source_site",
+              "label": "Source site",
+              "type": "text",
+              "required": false
+            },
+            {
+              "name": "last_chapter",
+              "label": "Last chapter",
+              "type": "integer",
+              "required": false
+            },
+            {
+              "name": "auto_update",
+              "label": "Auto update",
+              "type": "boolean",
+              "required": false
+            },
+            {
+              "name": "checked_at",
+              "label": "Last checked at",
+              "type": "date",
+              "required": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "content-type",
+      "definition": {
+        "uid": "library_chapter",
+        "display_name": "Chapters",
+        "schema": {
+          "fields": [
+            {
+              "name": "book_source",
+              "label": "Book source",
+              "type": "text",
+              "required": true
+            },
+            {
+              "name": "number",
+              "label": "Number",
+              "type": "integer",
+              "required": true
+            },
+            {
+              "name": "title",
+              "label": "Title",
+              "type": "text",
+              "required": true
+            },
+            {
+              "name": "body",
+              "label": "Body",
+              "type": "richtext",
+              "required": true
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "views": [
+    {
+      "id": "library_book-table",
+      "name": "Books",
+      "type": "datatable",
+      "dataSource": {
+        "api": {
+          "method": "GET",
+          "path": "/api/collections/library_book"
+        }
+      },
+      "config": {
+        "columns": [
+          {
+            "label": "Title",
+            "mapping": "title"
+          },
+          {
+            "label": "Author",
+            "mapping": "author"
+          },
+          {
+            "label": "Synopsis",
+            "mapping": "synopsis"
+          },
+          {
+            "label": "Cover",
+            "mapping": "cover"
+          },
+          {
+            "label": "Source",
+            "mapping": "source"
+          },
+          {
+            "label": "Source site",
+            "mapping": "source_site"
+          },
+          {
+            "label": "Last chapter",
+            "mapping": "last_chapter"
+          },
+          {
+            "label": "Auto update",
+            "mapping": "auto_update"
+          },
+          {
+            "label": "Last checked at",
+            "mapping": "checked_at"
+          }
+        ],
+        "workflowNames": [
+          "library_book-list",
+          "library_book-create",
+          "library_book-read",
+          "library_book-update",
+          "library_book-delete"
+        ],
+        "createAction": {
+          "workflow": "library_book-create",
+          "input": {}
+        },
+        "rowActions": [
+          {
+            "label": "Read",
+            "workflow": "library_book-read",
+            "inputMapping": {
+              "id": "id"
+            }
+          },
+          {
+            "label": "Edit",
+            "workflow": "library_book-update"
+          },
+          {
+            "label": "Delete",
+            "workflow": "library_book-delete",
+            "inputMapping": {
+              "id": "id"
+            }
+          }
+        ],
+        "rowNavigation": {
+          "pathTemplate": "/plugins/test.library/views/book/{id}"
+        }
+      }
+    },
+    {
+      "id": "library_chapter-table",
+      "name": "Chapters",
+      "type": "datatable",
+      "dataSource": {
+        "api": {
+          "method": "GET",
+          "path": "/api/collections/library_chapter"
+        }
+      },
+      "config": {
+        "columns": [
+          {
+            "label": "Book source",
+            "mapping": "book_source"
+          },
+          {
+            "label": "Number",
+            "mapping": "number"
+          },
+          {
+            "label": "Title",
+            "mapping": "title"
+          },
+          {
+            "label": "Body",
+            "mapping": "body"
+          }
+        ],
+        "workflowNames": [
+          "library_chapter-list",
+          "library_chapter-create",
+          "library_chapter-read",
+          "library_chapter-update",
+          "library_chapter-delete"
+        ],
+        "createAction": {
+          "workflow": "library_chapter-create",
+          "input": {}
+        },
+        "rowActions": [
+          {
+            "label": "Read",
+            "workflow": "library_chapter-read",
+            "inputMapping": {
+              "id": "id"
+            }
+          },
+          {
+            "label": "Edit",
+            "workflow": "library_chapter-update"
+          },
+          {
+            "label": "Delete",
+            "workflow": "library_chapter-delete",
+            "inputMapping": {
+              "id": "id"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "book",
+      "name": "Book",
+      "type": "record",
+      "dataSource": {
+        "api": {
+          "method": "GET",
+          "path": "/api/collections/library_book/{id}"
+        }
+      },
+      "config": {
+        "title": "title",
+        "image": "cover",
+        "text": "synopsis",
+        "facts": [
+          "{source_site}",
+          "{count} chapters",
+          "By {author}"
+        ],
+        "back": {
+          "label": "Books",
+          "path": "/plugins/test.library/pages/books"
+        },
+        "exportRecord": true,
+        "list": {
+          "title": "Chapters",
+          "source": "/api/collections/library_chapter",
+          "match": {
+            "field": "book_source",
+            "equals": "source"
+          },
+          "order": "number",
+          "search": true,
+          "label": "Chapter {number}",
+          "heading": "title",
+          "body": "body",
+          "first": "Start reading",
+          "latest": "Latest chapter"
+        }
+      }
+    }
+  ],
+  "pages": [
+    {
+      "id": "books",
+      "title": "Books",
+      "view": "library_book-table"
+    }
+  ],
+  "menuItems": [
+    {
+      "label": "Books",
+      "path": "/plugins/test.library/pages/books",
+      "icon": "table",
+      "page": "books"
+    }
+  ]
+}

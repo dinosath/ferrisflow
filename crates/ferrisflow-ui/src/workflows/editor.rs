@@ -16,7 +16,7 @@ use gpui_kit::{
     Subscription, Task, Window, div,
     component::{
         ActiveTheme as _, WindowExt as _,
-        button::{Button, ButtonVariants as _},
+        button::{Button, ButtonVariant, ButtonVariants as _},
         dialog::DialogButtonProps,
         h_flex,
         input::{Escape, Input, InputEvent, InputState},
@@ -192,7 +192,8 @@ impl WorkflowEditor {
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let definition = self.definition(cx);
         let (version, id) = (self.version, self.id);
-        let settings = cx.new(|cx| SettingsDialog::new(&definition, version, id, window, cx));
+        let backend = self.backend.clone();
+        let settings = cx.new(|cx| SettingsDialog::new(backend, &definition, version, id, window, cx));
         let editor = cx.entity();
         window.open_dialog(cx, move |dialog, _, _| {
             let (editor, settings_view) = (editor.clone(), settings.clone());
@@ -240,6 +241,7 @@ impl WorkflowEditor {
                 .description("The edits to this workflow haven’t been saved.")
                 .confirm()
                 .ok_text("Discard changes")
+                .ok_variant(ButtonVariant::Danger)
                 .show_cancel(true)
                 .on_ok(move |_, _, cx| {
                     editor.update(cx, |_, cx| cx.emit(Navigate(Route::Workflows)));

@@ -20,6 +20,9 @@ pub(crate) struct KeyState {
     pub source: Option<crate::vault::KeySource>,
 }
 
+/// The packages of `plugins/`, gathered by the build script.
+const BUNDLED_PLUGINS: &[&str] = include!(concat!(env!("OUT_DIR"), "/bundled_plugins.rs"));
+
 /// How [`Core::open`] prepares the store.
 #[derive(Clone, Debug)]
 pub struct OpenOptions {
@@ -87,7 +90,7 @@ impl Core {
             ensure_admin_user(&db).await;
         }
         // Built-in packages use the same resource lifecycle as imported packages.
-        for package in [include_str!("../plugins/ferrisflow.content-types.json")] {
+        for package in BUNDLED_PLUGINS {
             let manifest: serde_json::Value = serde_json::from_str(package)
                 .map_err(|error| CoreError::Internal(format!("invalid bundled plugin: {error}")))?;
             let uid = manifest["id"].as_str().ok_or_else(|| {

@@ -144,8 +144,8 @@ mod tests {
     #[test]
     fn plugins_open_their_detail_and_system_tables_are_left_out() {
         let tables_found = vec!["users".to_owned(), "content_entries".to_owned()];
-        let all = entries(&[], &[plugin("example.novels", "Novels")], &tables_found, &[]);
-        assert!(all.iter().any(|(label, route)| label == "Novels" && *route == Route::PluginDetail("example.novels".into())));
+        let all = entries(&[], &[plugin("example.books", "Books")], &tables_found, &[]);
+        assert!(all.iter().any(|(label, route)| label == "Books" && *route == Route::PluginDetail("example.books".into())));
         assert!(all.iter().any(|(label, _)| label == "Content entries"));
         assert!(!all.iter().any(|(label, _)| label == "Users"), "system tables are not offered");
     }
