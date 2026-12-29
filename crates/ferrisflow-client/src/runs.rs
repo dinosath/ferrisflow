@@ -35,8 +35,8 @@ fn text(document: &Value, key: &str) -> Option<String> {
     document.get(key)?.as_str().map(str::trim).filter(|text| !text.is_empty()).map(str::to_owned)
 }
 
-/// Turns a machine name into a sentence-case label: `check-brightnovels` becomes
-/// `Check brightnovels`. Dashes and underscores become spaces and runs of spaces collapse.
+/// Turns a machine name into a sentence-case label: `check-bookshop` becomes
+/// `Check bookshop`. Dashes and underscores become spaces and runs of spaces collapse.
 pub fn humanize(machine: &str) -> String {
     let words: Vec<&str> = machine.split(|c: char| c == '-' || c == '_' || c.is_whitespace()).filter(|word| !word.is_empty()).collect();
     let joined = words.join(" ");
@@ -342,14 +342,14 @@ mod tests {
     fn a_workflow_lands_in_the_tables_it_changes_once_each() {
         let definition = serde_json::json!({
             "do": [
-                { "load": { "call": "core.database", "with": { "table": "local_novels_novel", "operation": "list" } } },
-                { "save": { "call": "core.database", "with": { "table": "local_novels_novel", "operation": "upsert" } } },
-                { "again": { "call": "core.database", "with": { "table": "local_novels_novel", "operation": "update" } } },
+                { "load": { "call": "core.database", "with": { "table": "local_library_book", "operation": "list" } } },
+                { "save": { "call": "core.database", "with": { "table": "local_library_book", "operation": "upsert" } } },
+                { "again": { "call": "core.database", "with": { "table": "local_library_book", "operation": "update" } } },
                 { "log": { "call": "core.database", "with": { "table": "content_entries", "operation": "create" } } }
             ]
         })
         .to_string();
-        assert_eq!(super::lands_in(&definition), vec!["Novels novel", "Content entries"]);
+        assert_eq!(super::lands_in(&definition), vec!["Library book", "Content entries"]);
     }
 
     #[test]
@@ -371,7 +371,7 @@ mod tests {
             id: 1,
             execution_id: "1".into(),
             workflow_id: Some(1),
-            workflow_name: "check-brightnovels".into(),
+            workflow_name: "check-bookshop".into(),
             status: status.into(),
             started_at: started_at.into(),
             finished_at: None,
@@ -386,18 +386,18 @@ mod tests {
 
     #[test]
     fn humanize_turns_machine_names_into_sentences() {
-        assert_eq!(humanize("check-brightnovels"), "Check brightnovels");
+        assert_eq!(humanize("check-bookshop"), "Check bookshop");
         assert_eq!(humanize("daily_report  copy"), "Daily report copy");
         assert_eq!(humanize("  "), "");
     }
 
     #[test]
     fn display_name_prefers_the_title_then_the_humanized_document_name() {
-        let titled = r#"{"document":{"name":"check-brightnovels","title":"Check Bright Novels for new chapters"}}"#;
-        assert_eq!(display_name(titled, "check-brightnovels"), "Check Bright Novels for new chapters");
+        let titled = r#"{"document":{"name":"check-bookshop","title":"Check the bookshop for new books"}}"#;
+        assert_eq!(display_name(titled, "check-bookshop"), "Check the bookshop for new books");
 
-        let named = r#"{"document":{"name":"check-brightnovels"}}"#;
-        assert_eq!(display_name(named, "stored"), "Check brightnovels");
+        let named = r#"{"document":{"name":"check-bookshop"}}"#;
+        assert_eq!(display_name(named, "stored"), "Check bookshop");
 
         let blank_title = r#"{"document":{"name":"nightly-sync","title":"  "}}"#;
         assert_eq!(display_name(blank_title, "stored"), "Nightly sync");
@@ -411,8 +411,8 @@ mod tests {
 
     #[test]
     fn plugin_is_read_from_the_document_metadata() {
-        let owned = r#"{"document":{"name":"x","metadata":{"ferrisflow":{"plugin":"example.novels"}}}}"#;
-        assert_eq!(plugin_of(owned).as_deref(), Some("example.novels"));
+        let owned = r#"{"document":{"name":"x","metadata":{"ferrisflow":{"plugin":"example.books"}}}}"#;
+        assert_eq!(plugin_of(owned).as_deref(), Some("example.books"));
         assert_eq!(plugin_of(r#"{"document":{"name":"x"}}"#), None);
         assert_eq!(plugin_of("not json"), None);
     }

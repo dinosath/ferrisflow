@@ -9,6 +9,7 @@ mod data_tables;
 mod data_transfer;
 mod harness;
 mod pages;
+mod plugin_tables;
 mod plugins;
 mod runs;
 mod secrets;

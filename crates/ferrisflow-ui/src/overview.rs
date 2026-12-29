@@ -222,7 +222,7 @@ impl Overview {
     fn first_run(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let starts = [
-            ("Install a plugin", "Novels and content types ship with Ferrisflow. Add more from Plugins.", "start-plugin", "Browse plugins", Route::Plugins),
+            ("Install a plugin", "Content types ship with Ferrisflow. Add more from Plugins.", "start-plugin", "Browse plugins", Route::Plugins),
             ("Import a workflow", "Paste a workflow or fetch one from an HTTPS address.", "start-import", "Import", Route::Workflows),
             ("Start from blank", "Begin with an empty workflow and add steps as you go.", "start-blank", "New workflow", Route::NewWorkflow),
         ];

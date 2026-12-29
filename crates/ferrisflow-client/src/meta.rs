@@ -74,18 +74,20 @@ pub enum Access {
     Plugin(String),
 }
 
-/// Workflows the app creates for its content types carry this id. That plugin cannot be made
-/// public, so those workflows choose for themselves.
-const CONTENT_TYPES_PLUGIN: &str = "ferrisflow.content-types";
-
 impl Access {
     pub fn read(definition_json: &str) -> Self {
         let definition = parse(definition_json);
         let metadata = &definition["document"]["metadata"];
         match metadata["ferrisflow"]["plugin"].as_str() {
-            Some(plugin) if plugin != CONTENT_TYPES_PLUGIN => Self::Plugin(plugin.to_owned()),
-            _ => Self::Own { public: metadata["visibility"] == "public" },
+            Some(plugin) => Self::Plugin(plugin.to_owned()),
+            None => Self::own(definition_json),
         }
+    }
+
+    /// The workflow's own choice, whichever plugin it came from. A built-in plugin cannot be made
+    /// public, so what it owns chooses for itself.
+    pub fn own(definition_json: &str) -> Self {
+        Self::Own { public: parse(definition_json)["document"]["metadata"]["visibility"] == "public" }
     }
 
     /// Writes the choice into the definition. A workflow that follows its plugin stays as it is.
@@ -346,8 +348,7 @@ mod tests {
         let owned = r#"{"document":{"metadata":{"ferrisflow":{"plugin":"acme"}}}}"#;
         assert_eq!(Access::read(owned), Access::Plugin("acme".into()));
         assert_eq!(Access::read(owned).apply(owned), owned);
-        let built_in = owned.replace("acme", CONTENT_TYPES_PLUGIN);
-        assert_eq!(Access::read(&built_in), Access::Own { public: false });
+        assert_eq!(Access::own(owned), Access::Own { public: false });
     }
 
     #[test]

@@ -20,7 +20,7 @@ async fn record(core: &Core, status: &str) -> i32 {
     execution::ActiveModel {
         id: sea_orm::NotSet,
         workflow_id: Set(None),
-        workflow_name: Set("check-brightnovels".into()),
+        workflow_name: Set("check-books".into()),
         status: Set(status.into()),
         started_at: Set(chrono::Utc::now().naive_utc()),
         finished_at: Set(None),

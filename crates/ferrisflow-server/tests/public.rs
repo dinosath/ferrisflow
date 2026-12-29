@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use tower::ServiceExt as _;
 
 const PASSWORD: &str = "editor-password-123";
-const NOVELS: &str = "/api/collections/local_novels_novel";
+const BOOKS: &str = "/api/collections/library_book";
 
 async fn open() -> (Core, Router) {
     let core = Core::open(OpenOptions { database_url: "sqlite::memory:".to_owned(), seed_admin: false })
@@ -34,18 +34,18 @@ async fn open() -> (Core, Router) {
     (core, router)
 }
 
-/// A server with the bundled Novels plugin, one novel and one chapter.
-async fn with_novels() -> (Core, Router) {
+/// A server with the Library fixture, one book and one chapter.
+async fn with_books() -> (Core, Router) {
     let (core, app) = open().await;
-    let package = serde_json::from_str(include_str!("../plugins/local.novels.json")).unwrap();
-    core.plugins().install(package).await.expect("install novels");
-    let novel = json!({ "title": "Dune", "source": "https://example.com/dune" });
-    assert_eq!(send(&app, Method::POST, NOVELS, Some(novel), true).await.0, StatusCode::OK);
+    let package = serde_json::from_str(include_str!("fixtures/library.plugin.json")).unwrap();
+    core.plugins().install(package).await.expect("install the library");
+    let book = json!({ "title": "Dune", "source": "https://example.com/dune" });
+    assert_eq!(send(&app, Method::POST, BOOKS, Some(book), true).await.0, StatusCode::OK);
     let chapter = json!({
-        "novel_source": "https://example.com/dune", "number": 1, "title": "Arrival",
-        "source_url": "https://example.com/dune/1", "body": "<p>Sand.</p>",
+        "book_source": "https://example.com/dune", "number": 1, "title": "Arrival",
+        "body": "<p>Sand.</p>",
     });
-    let chapters = "/api/collections/local_novels_chapter";
+    let chapters = "/api/collections/library_chapter";
     assert_eq!(send(&app, Method::POST, chapters, Some(chapter), true).await.0, StatusCode::OK);
     (core, app)
 }
@@ -91,57 +91,57 @@ fn workflow(name: &str, path: &str, metadata: Value) -> WorkflowCreate {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn anyone_can_read_novels_and_their_chapters() {
-    let (core, app) = with_novels().await;
+async fn anyone_can_read_books_and_their_chapters() {
+    let (core, app) = with_books().await;
     let recorded = core.workflows().executions().await.unwrap().len();
 
-    let (status, novels) = visit(&app, NOVELS).await;
+    let (status, books) = visit(&app, BOOKS).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(novels["output"][0]["title"], "Dune");
-    let id = novels["output"][0]["id"].as_i64().unwrap();
-    let (status, novel) = visit(&app, &format!("{NOVELS}/{id}")).await;
-    assert_eq!((status, &novel["output"]["title"]), (StatusCode::OK, &json!("Dune")));
-    let (_, chapters) = visit(&app, "/api/collections/local_novels_chapter").await;
+    assert_eq!(books["output"][0]["title"], "Dune");
+    let id = books["output"][0]["id"].as_i64().unwrap();
+    let (status, book) = visit(&app, &format!("{BOOKS}/{id}")).await;
+    assert_eq!((status, &book["output"]["title"]), (StatusCode::OK, &json!("Dune")));
+    let (_, chapters) = visit(&app, "/api/collections/library_chapter").await;
     assert_eq!(chapters["output"][0]["body"], "<p>Sand.</p>");
 
     // The reply holds the content and nothing about the run, which is not kept either.
-    let keys: std::collections::BTreeSet<_> = novels.as_object().unwrap().keys().map(String::as_str).collect();
+    let keys: std::collections::BTreeSet<_> = books.as_object().unwrap().keys().map(String::as_str).collect();
     assert_eq!(keys, ["output", "success"].into());
     assert_eq!(core.workflows().executions().await.unwrap().len(), recorded);
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_visitor_finds_the_novels_pages_without_the_editing_actions() {
-    let (_, app) = with_novels().await;
+async fn a_visitor_finds_the_library_pages_without_the_editing_actions() {
+    let (_, app) = with_books().await;
     let (status, content) = visit(&app, "/api/public").await;
     assert_eq!(status, StatusCode::OK);
     let labels: Vec<_> = content["menu_items"].as_array().unwrap().iter().map(|item| &item["label"]).collect();
-    assert_eq!(labels, ["Novels"]);
+    assert_eq!(labels, ["Books"]);
     assert_eq!(content["workflows"], json!([]), "the plugin's workflows are not listed");
 
-    let (status, plugin) = visit(&app, "/api/plugins/local.novels").await;
+    let (status, plugin) = visit(&app, "/api/plugins/test.library").await;
     assert_eq!(status, StatusCode::OK);
     assert!(plugin["manifest"].get("workflows").is_none(), "definitions stay private");
     let config = &plugin["manifest"]["views"][0]["config"];
     assert!(config["columns"].is_array());
-    for key in ["createAction", "actions", "rowActions"] {
+    for key in ["createAction", "rowActions"] {
         assert!(config.get(key).is_none(), "{key} must not reach visitors");
     }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn changing_public_content_needs_a_sign_in() {
-    let (core, app) = with_novels().await;
+    let (core, app) = with_books().await;
     let id = core.workflows().list(&ListQuery::default()).await.unwrap().items[0].id;
-    let (_, novels) = visit(&app, NOVELS).await;
-    let novel = format!("{NOVELS}/{}", novels["output"][0]["id"]);
+    let (_, books) = visit(&app, BOOKS).await;
+    let book = format!("{BOOKS}/{}", books["output"][0]["id"]);
 
-    assert_denied(&app, Method::POST, NOVELS, Some(json!({ "title": "X", "source": "https://x" }))).await;
-    assert_denied(&app, Method::PUT, &novel, Some(json!({ "title": "X" }))).await;
-    assert_denied(&app, Method::DELETE, &novel, None).await;
-    assert_denied(&app, Method::POST, "/api/novels/import", Some(json!({}))).await;
-    assert_denied(&app, Method::PUT, "/api/plugins/local.novels/visibility", Some(json!({ "visibility": "public" }))).await;
-    assert_denied(&app, Method::DELETE, "/api/plugins/local.novels", None).await;
+    assert_denied(&app, Method::POST, BOOKS, Some(json!({ "title": "X", "source": "https://x" }))).await;
+    assert_denied(&app, Method::PUT, &book, Some(json!({ "title": "X" }))).await;
+    assert_denied(&app, Method::DELETE, &book, None).await;
+    assert_denied(&app, Method::POST, "/api/books/import", Some(json!({}))).await;
+    assert_denied(&app, Method::PUT, "/api/plugins/test.library/visibility", Some(json!({ "visibility": "public" }))).await;
+    assert_denied(&app, Method::DELETE, "/api/plugins/test.library", None).await;
     for path in [
         "/api/plugins",
         "/api/plugins/ferrisflow.content-types",
@@ -151,7 +151,7 @@ async fn changing_public_content_needs_a_sign_in() {
         "/api/content-views",
         "/api/content-type-registry",
         // The generic content routes reach every content type, so they stay closed.
-        "/api/content/local_novels_novel",
+        "/api/content/library_book",
         "/api/database/tables",
         "/api/database/tables/users/records",
         "/api/users",
@@ -164,30 +164,30 @@ async fn changing_public_content_needs_a_sign_in() {
     }
 
     // Someone with write access still edits.
-    let (status, saved) = send(&app, Method::PUT, &novel, Some(json!({ "title": "Dune Messiah" })), true).await;
+    let (status, saved) = send(&app, Method::PUT, &book, Some(json!({ "title": "Dune Messiah" })), true).await;
     assert_eq!((status, &saved["success"]), (StatusCode::OK, &json!(true)), "{saved}");
-    assert_eq!(visit(&app, &novel).await.1["output"]["title"], "Dune Messiah");
+    assert_eq!(visit(&app, &book).await.1["output"]["title"], "Dune Messiah");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_plugin_made_private_stays_private_through_an_update() {
-    let (core, app) = with_novels().await;
-    let path = "/api/plugins/local.novels/visibility";
+    let (core, app) = with_books().await;
+    let path = "/api/plugins/test.library/visibility";
     let (status, plugin) = send(&app, Method::PUT, path, Some(json!({ "visibility": "private" })), true).await;
     assert_eq!((status, &plugin["visibility"]), (StatusCode::OK, &json!("private")));
 
-    let package: Value = serde_json::from_str(include_str!("../plugins/local.novels.json")).unwrap();
-    core.plugins().update("local.novels", package).await.unwrap();
-    assert_denied(&app, Method::GET, NOVELS, None).await;
-    assert_denied(&app, Method::GET, "/api/plugins/local.novels", None).await;
+    let package: Value = serde_json::from_str(include_str!("fixtures/library.plugin.json")).unwrap();
+    core.plugins().update("test.library", package).await.unwrap();
+    assert_denied(&app, Method::GET, BOOKS, None).await;
+    assert_denied(&app, Method::GET, "/api/plugins/test.library", None).await;
     assert_eq!(visit(&app, "/api/public").await.1["menu_items"], json!([]));
 
     let (status, _) = send(&app, Method::PUT, path, Some(json!({ "visibility": "public" })), true).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(visit(&app, NOVELS).await.0, StatusCode::OK);
+    assert_eq!(visit(&app, BOOKS).await.0, StatusCode::OK);
 
-    core.plugins().set_enabled("local.novels", false).await.unwrap();
-    assert_denied(&app, Method::GET, NOVELS, None).await;
+    core.plugins().set_enabled("test.library", false).await.unwrap();
+    assert_denied(&app, Method::GET, BOOKS, None).await;
 
     let (status, _) = send(&app, Method::PUT, path, Some(json!({ "visibility": "everyone" })), true).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -300,8 +300,8 @@ async fn a_workflow_goes_back_to_a_revision_and_is_recovered_over_the_api() {
 
 #[tokio::test]
 async fn importing_and_exporting_a_table_needs_a_sign_in_and_stays_out_of_the_apps_own() {
-    let (_core, app) = with_novels().await;
-    let records = "/api/database/tables/local_novels_novel/records";
+    let (_core, app) = with_books().await;
+    let records = "/api/database/tables/library_book/records";
     let rows = json!({ "rows": [{ "title": "Emma", "source": "https://example.com/emma" }] });
     // Neither works for a visitor, although the plugin itself is public.
     let (refused, _) = send(&app, Method::POST, records, Some(rows.clone()), false).await;

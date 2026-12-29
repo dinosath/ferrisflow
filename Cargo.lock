@@ -3638,6 +3638,7 @@ dependencies = [
  "gpui-kit",
  "serde_json",
  "tempfile",
+ "testcontainers",
  "tokio",
 ]
 

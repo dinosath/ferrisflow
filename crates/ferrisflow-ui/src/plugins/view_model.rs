@@ -68,13 +68,18 @@ pub fn table_rows(response: &Value) -> Result<Vec<Value>, String> {
         .ok_or_else(|| "The data source must answer with an array, or an object holding an output or data array.".to_owned())
 }
 
+/// The value at a dotted path such as `$.author.name`.
+pub fn value_at<'a>(row: &'a Value, path: &str) -> Option<&'a Value> {
+    path.trim_start_matches('$')
+        .trim_start_matches('.')
+        .split('.')
+        .filter(|part| !part.is_empty())
+        .try_fold(row, |value, part| value.get(part))
+}
+
 /// A cell: the value at a dotted path in the row (`$.author.name` or `author.name`), as text.
 pub fn mapped_value(row: &Value, mapping: &str) -> String {
-    let mut value = row;
-    for part in mapping.trim_start_matches('$').trim_start_matches('.').split('.').filter(|part| !part.is_empty()) {
-        let Some(next) = value.get(part) else { return String::new() };
-        value = next;
-    }
+    let Some(value) = value_at(row, mapping) else { return String::new() };
     match value {
         Value::Null => String::new(),
         Value::String(text) => text.clone(),
@@ -82,7 +87,40 @@ pub fn mapped_value(row: &Value, mapping: &str) -> String {
     }
 }
 
-/// Where a row leads, from a template such as `/content-types/{uid}`. `None` when the row lacks
+/// A table cell's one line: markup removed, whitespace collapsed, long values cut. Crawled values
+/// such as a synopsis arrive as HTML, often with its brackets escaped.
+pub fn cell_line(text: &str) -> String {
+    const LIMIT: usize = 80;
+    let decoded = [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&#x27;", "'"), ("&apos;", "'"), ("&nbsp;", " "), ("&amp;", "&")]
+        .iter()
+        .fold(text.to_owned(), |text, (entity, plain)| text.replace(entity, plain));
+    let mut plain = String::with_capacity(decoded.len());
+    let mut rest = decoded.as_str();
+    while let Some(start) = rest.find('<') {
+        let (before, tag) = rest.split_at(start);
+        plain.push_str(before);
+        // Only what looks like a tag goes: “1 < 2” stays as it is.
+        let opens_tag = tag[1..].starts_with(|next: char| next.is_ascii_alphabetic() || next == '/' || next == '!');
+        match tag.find('>').filter(|_| opens_tag) {
+            Some(end) => {
+                plain.push(' ');
+                rest = &tag[end + 1..];
+            }
+            None => {
+                plain.push('<');
+                rest = &tag[1..];
+            }
+        }
+    }
+    plain.push_str(rest);
+    let line = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(LIMIT) {
+        Some((cut, _)) => format!("{}…", &line[..cut]),
+        None => line,
+    }
+}
+
+/// Where a row leads, from a template such as `/types/{uid}`. `None` when the row lacks
 /// a value the template needs.
 pub fn row_navigation_path(template: &str, row: &Value) -> Option<String> {
     let mut path = template.to_owned();
@@ -363,19 +401,28 @@ mod tests {
     }
 
     #[test]
+    fn cells_show_one_short_line_of_plain_text() {
+        assert_eq!(cell_line("&lt;p&gt;&lt;strong&gt;Max&lt;/strong&gt; &amp;amp; co&lt;/p&gt;"), "Max &amp; co");
+        assert_eq!(cell_line("<p>One</p>\n<p>Two</p>"), "One Two");
+        assert_eq!(cell_line("1 < 2 > 0, a<"), "1 < 2 > 0, a<");
+        assert_eq!(cell_line(&"é".repeat(200)), format!("{}…", "é".repeat(80)));
+        assert_eq!(cell_line(""), "");
+    }
+
+    #[test]
     fn rows_lead_where_their_template_says() {
-        let row = json!({ "uid": "novel", "id": 7 });
-        assert_eq!(row_navigation_path("/content-types/{uid}", &row).as_deref(), Some("/content-types/novel"));
-        assert_eq!(row_navigation_path("/novels/{id}", &row).as_deref(), Some("/novels/7"));
-        assert_eq!(row_navigation_path("/novels/{id}", &json!({})), None);
+        let row = json!({ "uid": "book", "id": 7 });
+        assert_eq!(row_navigation_path("/types/{uid}", &row).as_deref(), Some("/types/book"));
+        assert_eq!(row_navigation_path("/books/{id}", &row).as_deref(), Some("/books/7"));
+        assert_eq!(row_navigation_path("/books/{id}", &json!({})), None);
         assert_eq!(row_navigation_path("/x/{other}", &row), None);
     }
 
     #[test]
     fn actions_pick_their_input() {
         let row = json!({ "source": "https://x", "id": 1 });
-        let mapped = json!({ "inputMapping": { "novel_url": "source" } });
-        assert_eq!(action_input(&mapped, &row), json!({ "novel_url": "https://x" }));
+        let mapped = json!({ "inputMapping": { "book_url": "source" } });
+        assert_eq!(action_input(&mapped, &row), json!({ "book_url": "https://x" }));
         let fixed = json!({ "input": { "a": 1 } });
         assert_eq!(action_input(&fixed, &row), json!({ "a": 1 }));
         assert_eq!(action_input(&json!({}), &row), row);

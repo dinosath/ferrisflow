@@ -3,6 +3,7 @@
 
 use super::{
     data_table::DataTableView,
+    record::RecordView,
     view_model::{find_view, view_of_page, workflows_of_view},
     workflow_list::WorkflowListView,
 };
@@ -32,6 +33,8 @@ use std::rc::Rc;
 pub enum ViewTarget {
     View { uid: String, view_id: String },
     Page { uid: String, page_id: String },
+    /// One record, as a view of type `record` shows it.
+    Record { uid: String, view_id: String, id: String },
 }
 
 /// What a view screen needs once the plugin and the workflows it names are loaded.
@@ -89,7 +92,17 @@ impl PluginView {
 
     fn show(&mut self, loaded: LoadedView, window: &mut Window, cx: &mut Context<Self>) -> Body {
         let backend = self.backend.clone();
-        if loaded.view["type"].as_str() == Some("datatable") {
+        if loaded.view["type"].as_str() == Some("record") {
+            let ViewTarget::Record { id, .. } = &self.target else {
+                return Body::Failed("This screen shows one record. Open it from its table.".into());
+            };
+            let id = id.clone();
+            let screen = cx.new(|cx| RecordView::new(backend, loaded, id, window, cx));
+            self._forward = Some(cx.subscribe_in(&screen, window, |_, _, event: &Navigate, _, cx| {
+                cx.emit(Navigate(event.0.clone()))
+            }));
+            Body::Ready(screen.into())
+        } else if loaded.view["type"].as_str() == Some("datatable") {
             let screen = cx.new(|cx| DataTableView::new(backend, loaded, window, cx));
             self._forward = Some(cx.subscribe_in(&screen, window, |_, _, event: &Navigate, _, cx| {
                 cx.emit(Navigate(event.0.clone()))
@@ -155,16 +168,16 @@ pub(crate) async fn all_workflows(backend: &dyn Backend) -> BackendResult<Vec<Wo
 }
 
 async fn load_view(backend: &dyn Backend, target: &ViewTarget, visiting: bool) -> Result<LoadedView, String> {
-    let (ViewTarget::View { uid, .. } | ViewTarget::Page { uid, .. }) = target;
+    let (ViewTarget::View { uid, .. } | ViewTarget::Page { uid, .. } | ViewTarget::Record { uid, .. }) = target;
     let plugin =
         backend.plugin(uid).await.map_err(|error| format!("Couldn’t load the plugin. {}", error.message()))?;
     let view_id = match target {
-        ViewTarget::View { view_id, .. } => view_id.clone(),
+        ViewTarget::View { view_id, .. } | ViewTarget::Record { view_id, .. } => view_id.clone(),
         ViewTarget::Page { page_id, .. } => view_of_page(&plugin.manifest, page_id)?,
     };
     let view = find_view(&plugin.manifest, &view_id)?;
     // The workflows are there to be run, which a visitor cannot do.
-    let workflows = if visiting {
+    let workflows = if visiting || matches!(target, ViewTarget::Record { .. }) {
         Vec::new()
     } else {
         all_workflows(backend).await.map_err(|error| format!("Couldn’t load the workflows. {}", error.message()))?

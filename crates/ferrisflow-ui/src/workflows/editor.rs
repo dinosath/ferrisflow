@@ -192,7 +192,8 @@ impl WorkflowEditor {
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let definition = self.definition(cx);
         let (version, id) = (self.version, self.id);
-        let settings = cx.new(|cx| SettingsDialog::new(&definition, version, id, window, cx));
+        let backend = self.backend.clone();
+        let settings = cx.new(|cx| SettingsDialog::new(backend, &definition, version, id, window, cx));
         let editor = cx.entity();
         window.open_dialog(cx, move |dialog, _, _| {
             let (editor, settings_view) = (editor.clone(), settings.clone());

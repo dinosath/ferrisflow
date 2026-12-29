@@ -69,7 +69,7 @@ async fn a_content_type_imports_and_exports_its_entries(cx: &mut TestAppContext)
     ui.wait_for_label("Export type plugin");
 
     let source = dir.path().join("more.csv");
-    std::fs::write(&source, "title,pages\n\"Emma, a novel\",474\n").unwrap();
+    std::fs::write(&source, "title,pages\n\"Emma, a book\",474\n").unwrap();
     ui.click("Import entries…");
     ui.click("Choose a file…");
     ui.cx.simulate_path_prompt_response(|_| Some(vec![source.clone()]));
@@ -78,7 +78,7 @@ async fn a_content_type_imports_and_exports_its_entries(cx: &mut TestAppContext)
     ui.wait_until_gone("Choose a file…");
 
     let text = export_to(&mut ui, "Export entries", "All rows as CSV…", &dir.path().join("article.csv"));
-    assert_eq!(text, "id,title,pages\r\n1,Dune,412\r\n2,\"Emma, a novel\",474\r\n");
+    assert_eq!(text, "id,title,pages\r\n1,Dune,412\r\n2,\"Emma, a book\",474\r\n");
 }
 
 #[gpui_kit::test]

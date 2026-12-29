@@ -28,21 +28,21 @@ mod tests {
 
     #[test]
     fn items_group_under_their_plugin_in_first_seen_order() {
-        let items = [("a", Some("novels")), ("b", Some("content")), ("c", Some("novels"))];
+        let items = [("a", Some("books")), ("b", Some("content")), ("c", Some("books"))];
         let groups = group_by_plugin(&items, group);
         assert_eq!(groups.len(), 2);
-        assert_eq!(groups[0].0.as_deref(), Some("novels"));
+        assert_eq!(groups[0].0.as_deref(), Some("books"));
         assert_eq!(groups[0].1.iter().map(|item| item.0).collect::<Vec<_>>(), vec!["a", "c"]);
         assert_eq!(groups[1].0.as_deref(), Some("content"));
     }
 
     #[test]
     fn workspace_items_come_first_whatever_their_position() {
-        let items = [("a", Some("novels")), ("mine", None), ("also mine", None)];
+        let items = [("a", Some("books")), ("mine", None), ("also mine", None)];
         let groups = group_by_plugin(&items, group);
         assert_eq!(groups[0].0, None);
         assert_eq!(groups[0].1.len(), 2);
-        assert_eq!(groups[1].0.as_deref(), Some("novels"));
+        assert_eq!(groups[1].0.as_deref(), Some("books"));
     }
 
     #[test]

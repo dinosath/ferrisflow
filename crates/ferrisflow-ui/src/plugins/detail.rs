@@ -619,11 +619,11 @@ mod tests {
     #[test]
     fn content_types_live_under_database() {
         let manifest = json!({
-            "database": { "content_types": [{ "name": "Novel" }, { "name": "Chapter" }] },
-            "menu_items": [{ "label": "Novels" }],
+            "database": { "content_types": [{ "name": "Book" }, { "name": "Loan" }] },
+            "menu_items": [{ "label": "Books" }],
         });
         assert_eq!(resources(&manifest, "databases").len(), 2);
-        assert_eq!(resource_label(&resources(&manifest, "menuItems")[0]), "Novels");
+        assert_eq!(resource_label(&resources(&manifest, "menuItems")[0]), "Books");
         assert!(resources(&manifest, "views").is_empty());
     }
 

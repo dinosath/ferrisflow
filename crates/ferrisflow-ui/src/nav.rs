@@ -32,10 +32,8 @@ pub enum Route {
     PluginPage(String, String),
     /// A view a plugin adds: plugin uid and view id.
     PluginView(String, String),
-    /// One content type, by uid.
-    ContentType(String),
-    /// One novel, by id.
-    Novel(String),
+    /// One record a plugin view shows: plugin uid, view id and the record's id.
+    PluginRecord(String, String, String),
     /// The settings hub, on one of its tabs.
     Settings(SettingsTab),
 }
@@ -62,11 +60,11 @@ impl Route {
     pub fn destination(&self) -> Option<Destination> {
         Some(match self {
             Self::Overview => Destination::Overview,
-            Self::DataTables | Self::ContentType(_) => Destination::DataTables,
-            Self::Pages | Self::PageNew | Self::PageEdit(_) | Self::PluginPage(..) | Self::PluginView(..) => {
+            Self::DataTables => Destination::DataTables,
+            Self::Pages | Self::PageNew | Self::PageEdit(_) | Self::PluginPage(..) | Self::PluginView(..)
+            | Self::PluginRecord(..) => {
                 Destination::Pages
             }
-            Self::Novel(_) => Destination::Pages,
             Self::Workflows
             | Self::NewWorkflow
             | Self::DeletedWorkflows
@@ -103,8 +101,9 @@ impl Route {
             ["plugins", uid] => Some(Self::PluginDetail((*uid).to_owned())),
             ["plugins", uid, "pages", page] => Some(Self::PluginPage((*uid).to_owned(), (*page).to_owned())),
             ["plugins", uid, "views", view] => Some(Self::PluginView((*uid).to_owned(), (*view).to_owned())),
-            ["content-types", uid] => Some(Self::ContentType((*uid).to_owned())),
-            ["novels", id] => Some(Self::Novel((*id).to_owned())),
+            ["plugins", uid, "views", view, id] => {
+                Some(Self::PluginRecord((*uid).to_owned(), (*view).to_owned(), (*id).to_owned()))
+            }
             _ => None,
         }
     }
@@ -221,16 +220,18 @@ mod tests {
     #[test]
     fn plugin_paths_lead_to_their_screens() {
         assert_eq!(
-            Route::from_path("/plugins/local.novels/pages/local_novels_novel"),
-            Some(Route::PluginPage("local.novels".into(), "local_novels_novel".into()))
+            Route::from_path("/plugins/acme.books/pages/books"),
+            Some(Route::PluginPage("acme.books".into(), "books".into()))
         );
         assert_eq!(
             Route::from_path("/plugins/acme/views/table?tab=1"),
             Some(Route::PluginView("acme".into(), "table".into()))
         );
         assert_eq!(Route::from_path("/plugins/acme"), Some(Route::PluginDetail("acme".into())));
-        assert_eq!(Route::from_path("/content-types/article"), Some(Route::ContentType("article".into())));
-        assert_eq!(Route::from_path("/novels/7"), Some(Route::Novel("7".into())));
+        assert_eq!(
+            Route::from_path("/plugins/acme.books/views/book/7"),
+            Some(Route::PluginRecord("acme.books".into(), "book".into(), "7".into()))
+        );
         assert_eq!(Route::from_path("/"), Some(Route::Overview));
         assert_eq!(Route::from_path("/somewhere/else"), None);
     }

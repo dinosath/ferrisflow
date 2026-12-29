@@ -20,8 +20,9 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
-/// The parts of a data table's config that change records. Visitors do not get them.
-const EDITING_CONFIG: [&str; 4] = ["createAction", "actions", "rowActions", "rowAction"];
+/// The parts of a view's config that change or export records. Visitors do not get them.
+const EDITING_CONFIG: [&str; 7] =
+    ["createAction", "actions", "rowActions", "rowAction", "dataTransfer", "entriesTable", "exportPlugin"];
 
 /// What a visitor sees when public content cannot be loaded. The reason may name internals.
 const FAILED: &str = "This content could not be loaded.";

@@ -185,13 +185,13 @@ mod tests {
     fn a_content_type_resource_counts_as_a_database_schema() {
         let manifest = json!({
             "resources": [
-                { "type": "content-type", "definition": { "uid": "novels" } },
+                { "type": "content-type", "definition": { "uid": "books" } },
                 { "type": "workflow", "definition": { "name": "other" } }
             ]
         });
         let schemas = database_schemas(&manifest);
         assert_eq!(schemas.len(), 1);
-        assert_eq!(schemas[0]["uid"], "novels");
+        assert_eq!(schemas[0]["uid"], "books");
     }
 
     #[test]
@@ -204,10 +204,10 @@ mod tests {
     fn a_package_previews_what_it_adds() {
         let package = json!({
             "manifest": {
-                "plugin": { "id": "example.novels", "name": "Novels", "version": "1.2.0" },
+                "plugin": { "id": "example.books", "name": "Books", "version": "1.2.0" },
                 "workflows": [{}, {}],
                 "resources": [
-                    { "type": "content-type", "definition": { "uid": "novels" } },
+                    { "type": "content-type", "definition": { "uid": "books" } },
                     { "type": "workflow", "definition": {} }
                 ],
                 "pages": [{}],
@@ -216,7 +216,7 @@ mod tests {
             }
         });
         let preview = package_preview(&package).expect("a plugin");
-        assert_eq!((preview.name.as_str(), preview.version.as_str()), ("Novels", "1.2.0"));
+        assert_eq!((preview.name.as_str(), preview.version.as_str()), ("Books", "1.2.0"));
         assert_eq!((preview.workflows, preview.tables, preview.pages, preview.menu_items), (3, 1, 1, 1));
         assert_eq!(preview.themes, 2);
         assert_eq!(preview.summary().as_deref(), Some("3 workflows · 1 table · 1 page · 1 menu item · 2 themes"));
@@ -225,8 +225,8 @@ mod tests {
     #[test]
     fn a_package_previews_whether_anyone_can_view_it() {
         let public = |package: Value| package_preview(&package).expect("a plugin").public;
-        assert!(public(json!({ "manifest": { "name": "Novels", "visibility": "public" } })));
-        assert!(public(json!({ "plugin": { "name": "Novels", "visibility": "public" } })));
+        assert!(public(json!({ "manifest": { "name": "Books", "visibility": "public" } })));
+        assert!(public(json!({ "plugin": { "name": "Books", "visibility": "public" } })));
         assert!(!public(json!({ "name": "Notes" })));
         assert!(!public(json!({ "visibility": "private", "plugin": { "name": "Notes", "visibility": "public" } })));
     }
@@ -246,20 +246,20 @@ mod tests {
     #[test]
     fn only_the_plugins_own_workflows_are_counted() {
         let workflows = [
-            workflow("novels-list", Some("example.novels")),
-            workflow("novels-create", Some("example.novels")),
+            workflow("books-list", Some("example.books")),
+            workflow("books-create", Some("example.books")),
             workflow("daily", Some("ferrisflow.content-types")),
             workflow("manual", None),
         ];
-        let listed = workflows_of("example.novels", &workflows);
-        assert_eq!(listed, vec![json!({ "name": "novels-list" }), json!({ "name": "novels-create" })]);
+        let listed = workflows_of("example.books", &workflows);
+        assert_eq!(listed, vec![json!({ "name": "books-list" }), json!({ "name": "books-create" })]);
     }
 
     #[test]
     fn a_workflow_with_broken_json_is_skipped() {
-        let mut broken = workflow("x", Some("example.novels"));
+        let mut broken = workflow("x", Some("example.books"));
         broken.definition_json = "not json".into();
-        assert!(workflows_of("example.novels", &[broken]).is_empty());
+        assert!(workflows_of("example.books", &[broken]).is_empty());
     }
 
     fn entry(plugin: &str, name: &str, label: &str, position: usize) -> MenuItem {

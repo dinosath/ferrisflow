@@ -132,7 +132,7 @@ pub trait Backend {
     /// A preference kept on this device, such as the sidebar width. `None` when never set.
     async fn preference(&self, key: &str) -> BackendResult<Option<String>>;
     async fn set_preference(&self, key: &str, value: &str) -> BackendResult<()>;
-    /// The address a stored asset path (an image a page or novel refers to) loads from.
+    /// The address a stored asset path (an image a page or record refers to) loads from.
     /// Absolute addresses and file paths come back unchanged.
     fn asset_url(&self, path: &str) -> String {
         path.to_owned()

@@ -29,11 +29,10 @@ use gpui_kit::{
 use serde_json::Value;
 use std::rc::Rc;
 
-pub mod content_type;
 pub mod data_table;
 pub mod detail;
 pub mod list_settings;
-pub mod novel;
+pub mod record;
 pub mod view;
 pub mod view_model;
 pub mod workflow_list;
