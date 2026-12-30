@@ -53,8 +53,17 @@ Anything checked by hand in the running app must also exist as a test, in the sa
 - Web: `cargo check -p ferrisflow-web --target wasm32-unknown-unknown`; bundle with `mise run frontend-build` (trunk).
 - Desktop on Linux needs system libraries for GPUI (fontconfig, freetype, xkbcommon, wayland, xcb, alsa, vulkan). Without the fontconfig and xkbcommon development packages, build with `RUST_FONTCONFIG_DLOPEN=1` and a `LIBRARY_PATH` that holds `libxkbcommon.so` and `libxkbcommon-x11.so` symlinks. The mobile crate targets iOS only: GPUI has no Android backend.
 
+## CI
+
+- Pull requests and `main` use debug builds only. `--release`, `dist build` and the container images run for `v*` tags and manual runs of the CI workflow.
+- In the `Rust checks` job, select the whole workspace (`--workspace --all-targets`) in every step that builds or runs tests. `-p <crate>` selects other dependency features and compiles most dependencies again.
+- Mark a test that starts containers `#[ignore]`; CI runs ignored tests too. Tests run with cargo-nextest, each in its own process.
+- The versions of trunk, wasm-bindgen and wasm-opt are pinned with checksums in the `Dockerfile`. When `wasm-bindgen` changes in `Cargo.lock`, change it there too.
+- Do not add `paths-ignore` to a workflow with required checks: a check that never starts blocks the pull request.
+
 ## cargo-dist release workflow
 
 - `.github/workflows/release.yml` is generated from `dist-workspace.toml`; regenerate it with `dist generate --mode ci` after changing dist configuration.
+- The steps before the build are in `.github/dist-build-setup.yml`. dist silently drops keys it does not know from them, such as `working-directory`; read the generated workflow after a change.
 - Verify generated CI with `dist generate --mode ci --check`. Do not set `allow-dirty = ["ci"]` unless intentionally maintaining a hand-edited workflow; it disables this check and can leave a custom release workflow in place instead of the plan/build/host/announce pipeline.
 - Keep release-plz version/tag preparation separate from cargo-dist artifact build and GitHub Release hosting. Avoid duplicate custom workflows that build and publish the same tags.

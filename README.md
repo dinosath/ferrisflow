@@ -589,10 +589,12 @@ mount persistent storage there or set `DATABASE_URL` for an external database.
 The frontend image proxies `/api/` to `FERRIS_WORKFLOW_API_URL`, which defaults
 to `http://server:8080` for a Docker Compose service named `server`.
 
-CI builds all three images for every pull request and branch push. It publishes
-them to GitHub Container Registry on `main` and on `v*` version tags. The same
-CI run tests and builds the Rust workspace and the web app and packages the Helm chart as
-a downloadable workflow artifact. The chart defaults to the versioned server
+CI checks every pull request and every push to `main` with debug builds: it lints
+and tests the Rust workspace, type-checks the web app and packages the Helm chart as
+a downloadable workflow artifact. Optimized builds run only for `v*` version tags
+and when the CI workflow is started by hand. Those runs build all three images at
+once from `docker-bake.hcl`, publish them to GitHub Container Registry, and keep the
+compiled dependencies there as `ferrisflow-buildcache` for the next release. The chart defaults to the versioned server
 image `ghcr.io/dinosath/ferrisflow:v<appVersion>`; override `image.repository`
 and/or `image.tag` when using another registry or image version. CI renders the
 packaged chart to verify this default and explicit overrides.
@@ -608,7 +610,7 @@ The cargo-dist workflow at `.github/workflows/release.yml` is generated from
 to verify it is current. It runs the release plan on pull requests and builds,
 hosts, and announces artifacts when a version tag is pushed.
 
-The moving image tags are `edge` for `main`, `stable` and `latest` for stable
+The moving image tags are `edge` for the last run started by hand on `main`, `stable` and `latest` for stable
 version tags, and `beta` for prerelease tags such as `v0.2.0-rc.1`. GitHub
 prereleases older than 30 days are removed weekly along with their tags.
 
@@ -619,6 +621,8 @@ docker build --target server -t ferrisflow .
 docker build --target frontend -t ferrisflow-frontend .
 docker build --target fullstack -t ferrisflow-fullstack .
 ```
+
+`docker buildx bake -f docker-bake.hcl` builds all three and compiles the server and the web app once.
 
 The server and fullstack targets use Docker Hardened Images when credentials are
 available. Authenticate with `docker login dhi.io` before building locally.
@@ -631,10 +635,11 @@ Pull request commits must follow Conventional Commits, for example
 `feat: add a node editor` or `fix(api): handle empty input`. Commits that start
 with `feat`, `fix`, `perf`, `refactor`, or `revert` prepare a version and
 changelog update through release-plz. The generated release pull request runs
-the same CI checks as other pull requests. When the workspace version changes,
-update both `version` and `appVersion` in `helm/Chart.yaml` to match it before
-merging the release PR (including any prerelease suffix). Release-plz updates
-Cargo manifests, not Helm metadata; the chart check prevents stale images.
+the same CI checks as other pull requests. Release-plz updates Cargo manifests,
+not Helm metadata, so the Release-plz workflow then sets `version` and `appVersion`
+in `helm/Chart.yaml` on the release PR. If you change the version by hand, for
+example to add a prerelease suffix, change the chart too; the chart check prevents
+stale images.
 After the PR is merged, release-plz creates a version tag and GitHub release.
 Releases are git-only; no Cargo registry publishing is configured.
 
@@ -647,9 +652,8 @@ The release workflow needs a repository secret named `RELEASE_PLZ_TOKEN`. It
 must be a token with permission to create and update pull requests and push
 release tags. A personal access token or GitHub App token is needed so the
 release pull request and tags trigger their normal CI workflows. Configure the
-`main` branch ruleset to require the `Rust checks`, `Package Helm chart`,
-`Build server image`, `Build frontend image`, `Build fullstack image`, and
-`Conventional Commits` checks before merging.
+`main` branch ruleset to require the `Conventional Commits`, `Rust checks`,
+`Package Helm chart`, and `plan` checks before merging.
 
 `definition_json` must contain a canonical OWS document. The service accepts
 JSON (and YAML input for normalization), parses it with the official
