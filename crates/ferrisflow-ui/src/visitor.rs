@@ -203,7 +203,7 @@ impl Render for Visitor {
         let sign_in =
             Button::new("visitor-sign-in").label("Sign in").on_click(cx.listener(|_, _, _, cx| cx.emit(SignInAsked)));
         let entries = self.render_entries(cx);
-        let (rail, border) = (theme::rail(cx).0, cx.theme().border);
+        let (rail, border) = (theme::rail(cx), cx.theme().border);
         match Layout::for_width(f32::from(window.viewport_size().width)) {
             Layout::Rail => h_flex()
                 .size_full()
@@ -216,8 +216,8 @@ impl Render for Visitor {
                         .gap_1()
                         .items_center()
                         .border_r_1()
-                        .border_color(border)
-                        .bg(rail)
+                        .border_color(rail.border)
+                        .bg(rail.background)
                         // The entries scroll, so a long menu cannot push the button off the window.
                         .child(
                             v_flex()
@@ -242,7 +242,7 @@ impl Render for Visitor {
                     .items_center()
                     .border_t_1()
                     .border_color(border)
-                    .bg(rail)
+                    .bg(rail.background)
                     .child(
                         h_flex().id("visitor-menu").flex_1().min_w_0().gap_1().overflow_x_scroll().children(entries),
                     )

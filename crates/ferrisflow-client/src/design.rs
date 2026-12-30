@@ -12,10 +12,11 @@ use std::sync::{Arc, OnceLock};
 /// The preference key the chosen design is stored under.
 pub const DESIGN_PREFERENCE: &str = "ui.design";
 /// The design used until one is chosen, and when the chosen one is gone.
-pub const DEFAULT_DESIGN: &str = "sea-glass";
+pub const DEFAULT_DESIGN: &str = "shadcn";
 
 /// Every bundled theme file, in the order the picker lists them.
-const FILES: [&str; 3] = [
+const FILES: [&str; 4] = [
+    include_str!("../themes/shadcn.yaml"),
     include_str!("../themes/sea-glass.yaml"),
     include_str!("../themes/canon.yaml"),
     include_str!("../themes/gate-board.yaml"),
@@ -25,6 +26,11 @@ const FILES: [&str; 3] = [
 const AA: f32 = 4.5;
 /// The widest corner radius a design may ask for.
 const MAX_RADIUS: f32 = 24.0;
+
+/// The faces the app bundles for its interface. A design may name one of these; the first is the default.
+pub const UI_FONTS: [&str; 2] = ["Bricolage Grotesque", "Geist"];
+/// The faces the app bundles for code. A design may name one of these; the first is the default.
+pub const CODE_FONTS: [&str; 2] = ["Martian Mono", "Geist Mono"];
 
 fn default_radius() -> f32 {
     6.0
@@ -45,6 +51,12 @@ pub struct Design {
     pub radius: f32,
     #[serde(default = "default_radius_lg")]
     pub radius_lg: f32,
+    /// The interface face, one of [`UI_FONTS`].
+    #[serde(default)]
+    pub font: Option<String>,
+    /// The face for code, one of [`CODE_FONTS`].
+    #[serde(default)]
+    pub mono_font: Option<String>,
     pub light: Palette,
     pub dark: Palette,
     /// The plugin that brought this design. `None` for the bundled ones.
@@ -58,7 +70,18 @@ impl Design {
         if dark { &self.dark } else { &self.light }
     }
 
-    /// Whether the design may be offered: a plain id, a name, sane corners, and readable text in both modes.
+    /// The interface face.
+    pub fn ui_font(&self) -> &str {
+        self.font.as_deref().unwrap_or(UI_FONTS[0])
+    }
+
+    /// The face for code, definitions and log lines.
+    pub fn code_font(&self) -> &str {
+        self.mono_font.as_deref().unwrap_or(CODE_FONTS[0])
+    }
+
+    /// Whether the design may be offered: a plain id, a name, sane corners, bundled fonts, and readable
+    /// text in both modes.
     pub fn check(&self) -> Result<(), String> {
         let plain = |id: &str| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'));
         if !plain(&self.id) {
@@ -70,6 +93,11 @@ impl Design {
         for (what, radius) in [("radius", self.radius), ("radius_lg", self.radius_lg)] {
             if !(0.0..=MAX_RADIUS).contains(&radius) {
                 return Err(format!("{what} {radius} is outside 0 to {MAX_RADIUS}"));
+            }
+        }
+        for (what, font, bundled) in [("font", &self.font, UI_FONTS), ("mono_font", &self.mono_font, CODE_FONTS)] {
+            if let Some(font) = font.as_deref().filter(|font| !bundled.contains(font)) {
+                return Err(format!("{what} “{font}” is not bundled with the app; use {}", bundled.join(" or ")));
             }
         }
         for (mode, palette) in [("light", &self.light), ("dark", &self.dark)] {
@@ -97,6 +125,33 @@ fn check_palette(palette: &Palette) -> Result<(), String> {
     let ratio = contrast(palette.accent_ink, palette.accent);
     if ratio < AA {
         return Err(format!("accent_ink is {ratio:.2}:1 on the accent, and text needs {AA}:1"));
+    }
+    // The optional tokens are only checked when a design sets them, so designs without them are
+    // held to the same rules as before.
+    for (token, ground) in palette.named_text_grounds() {
+        for (ink, colour) in [("ink", palette.ink), ("ink_2", palette.ink_2)] {
+            // A button's own text is always the first ink.
+            if ink == "ink_2" && token.starts_with("button") {
+                continue;
+            }
+            let ratio = contrast(colour, ground);
+            if ratio < AA {
+                return Err(format!("{ink} is {ratio:.2}:1 on {token}, and text needs {AA}:1"));
+            }
+        }
+    }
+    let surface = palette.surface();
+    if let Some(hover) = palette.primary_hover {
+        let ratio = contrast(palette.accent_ink, hover.over(surface));
+        if ratio < AA {
+            return Err(format!("accent_ink is {ratio:.2}:1 on primary_hover, and text needs {AA}:1"));
+        }
+    }
+    if let Some(link) = palette.link {
+        let ratio = contrast(link.over(surface), surface);
+        if ratio < AA {
+            return Err(format!("link is {ratio:.2}:1 on the surface, and text needs {AA}:1"));
+        }
     }
     if let Some(rail) = palette.rail {
         if rail.background.a < 1.0 {
@@ -418,6 +473,57 @@ mod tests {
         )]);
         assert_eq!(catalogue.designs.len(), FILES.len());
         assert_eq!(catalogue.problems.len(), 3, "{:?}", catalogue.problems);
+    }
+
+    #[test]
+    fn a_new_install_starts_on_shadcn_and_a_stored_choice_wins() {
+        let catalogue = Catalogue::bundled();
+        assert_eq!(catalogue.designs[0].id, "shadcn", "the picker lists the default first");
+        assert_eq!(catalogue.resolve(None).id, "shadcn");
+        for stored in ["sea-glass", "canon", "gate-board"] {
+            assert_eq!(catalogue.resolve(Some(stored)).id, stored);
+        }
+    }
+
+    #[test]
+    fn a_font_that_is_not_bundled_is_refused_and_no_font_keeps_the_first_faces() {
+        let plain = theme("plain");
+        let mut named = theme("named");
+        named["font"] = serde_json::json!("Geist");
+        named["mono_font"] = serde_json::json!("Geist Mono");
+        let mut unknown = theme("unknown");
+        unknown["font"] = serde_json::json!("Comic Sans MS");
+        let mut swapped = theme("swapped");
+        swapped["mono_font"] = serde_json::json!("Geist");
+        let catalogue =
+            Catalogue::with_plugins(&[plugin("acme.ocean", true, serde_json::json!([plain, named, unknown, swapped]))]);
+        let plain = catalogue.find("acme.ocean/plain").unwrap();
+        assert_eq!((plain.ui_font(), plain.code_font()), ("Bricolage Grotesque", "Martian Mono"));
+        let named = catalogue.find("acme.ocean/named").unwrap();
+        assert_eq!((named.ui_font(), named.code_font()), ("Geist", "Geist Mono"));
+        assert_eq!(catalogue.problems.len(), 2, "{:?}", catalogue.problems);
+        assert!(catalogue.problems[0].contains("Comic Sans MS"), "{:?}", catalogue.problems);
+        assert!(catalogue.problems[1].contains("mono_font"), "{:?}", catalogue.problems);
+    }
+
+    #[test]
+    fn the_optional_tokens_that_carry_text_are_checked() {
+        for (token, colour) in [
+            ("muted", "#777777"),
+            ("hover", "#777777"),
+            ("table_head", "#777777"),
+            ("table_active", "#777777"),
+            ("button", "#333333"),
+            ("button_hover", "#333333"),
+            ("primary_hover", "#DDE8FF"),
+            ("link", "#DDDDDD"),
+        ] {
+            let mut bad = theme("bad");
+            bad["light"][token] = serde_json::json!(colour);
+            let catalogue = Catalogue::with_plugins(&[plugin("acme.ocean", true, serde_json::json!([bad]))]);
+            assert_eq!(catalogue.problems.len(), 1, "{token} should be refused");
+            assert!(catalogue.problems[0].contains(token), "{:?}", catalogue.problems);
+        }
     }
 
     #[test]

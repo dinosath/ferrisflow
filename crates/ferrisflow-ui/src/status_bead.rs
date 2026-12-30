@@ -16,12 +16,21 @@ pub fn status_bead(status: &str, cx: &App) -> impl IntoElement {
     let shape = match kind {
         Bead::Done => shape.bg(theme.success),
         Bead::Failed => shape.bg(theme.danger).text_color(theme.background).text_xs().child("×"),
-        Bead::Running => shape.border_2().border_color(theme.accent),
+        Bead::Running => shape.border_2().border_color(theme.primary),
         Bead::Queued | Bead::Skipped => shape.border_1().border_dashed().border_color(theme.muted_foreground),
         Bead::Disabled => shape.bg(theme.muted),
     };
     let tag_colour = if kind == Bead::Failed { theme.danger } else { theme.muted_foreground };
     let tag = div().text_sm().text_color(tag_colour).child(state_word(status)).test_text(state_word(status));
     let tag = if kind == Bead::Disabled { tag.line_through() } else { tag };
-    h_flex().gap_2().items_center().child(shape).child(tag)
+    h_flex()
+        .flex_none()
+        .gap_1p5()
+        .items_center()
+        .px_2()
+        .border_1()
+        .border_color(theme.border)
+        .rounded_full()
+        .child(shape)
+        .child(tag)
 }

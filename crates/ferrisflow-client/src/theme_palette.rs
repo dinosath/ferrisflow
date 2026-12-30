@@ -1,4 +1,4 @@
-//! The sea-glass colour tokens, light (Sea glass) and dark (Deep water), as plain values.
+//! The colour tokens of a design, one palette for light and one for dark, as plain values.
 //!
 //! The UI turns these into its theme; keeping them here lets the contrast rules be tested
 //! without a window. Glass is translucent, so text is checked against the glass composited over
@@ -91,6 +91,9 @@ pub struct Rail {
     pub ink: Rgba,
     /// The highlight behind the open page's item.
     pub active: Rgba,
+    /// The hairline beside the rail. A rail that names one also paints gpui-kit's own sidebars.
+    #[serde(default)]
+    pub border: Option<Rgba>,
 }
 
 /// One mode's tokens. Field names follow the plan's token names.
@@ -116,12 +119,78 @@ pub struct Palette {
     /// Absent means the rail takes the page surface.
     #[serde(default)]
     pub rail: Option<Rail>,
+
+    // Optional tokens. Without them the theme derives the colour from the ones above, so a design
+    // that leaves them out looks the way it always has.
+    /// Quiet fills: skeletons, tab bars, group boxes. Otherwise `glass` over the page.
+    #[serde(default)]
+    pub muted: Option<Rgba>,
+    /// What the pointer is on. Otherwise a tint of the accent.
+    #[serde(default)]
+    pub hover: Option<Rgba>,
+    /// Lines between and around surfaces. Otherwise `hair` over the surface.
+    #[serde(default)]
+    pub border: Option<Rgba>,
+    /// The edge of fields and outline buttons. Otherwise a tint of the ink.
+    #[serde(default)]
+    pub input_border: Option<Rgba>,
+    /// The focus ring. Otherwise the accent.
+    #[serde(default)]
+    pub ring: Option<Rgba>,
+    /// A primary button under the pointer. Otherwise a lighter accent.
+    #[serde(default)]
+    pub primary_hover: Option<Rgba>,
+    /// Links. Otherwise the accent.
+    #[serde(default)]
+    pub link: Option<Rgba>,
+    /// Behind a table's column names. Otherwise `muted`.
+    #[serde(default)]
+    pub table_head: Option<Rgba>,
+    /// The line between rows. Otherwise `border`.
+    #[serde(default)]
+    pub table_row_border: Option<Rgba>,
+    /// Behind a selected row. Otherwise `hover`.
+    #[serde(default)]
+    pub table_active: Option<Rgba>,
+    /// Around a selected row or cell. Otherwise the accent.
+    #[serde(default)]
+    pub table_active_border: Option<Rgba>,
+    /// Behind selected text. Otherwise a tint of the accent.
+    #[serde(default)]
+    pub selection: Option<Rgba>,
+    /// A plain button. Otherwise `muted`.
+    #[serde(default)]
+    pub button: Option<Rgba>,
+    /// A plain button under the pointer. Otherwise `hover`.
+    #[serde(default)]
+    pub button_hover: Option<Rgba>,
 }
 
 impl Palette {
     /// The colours text can sit on: the glass surface composited over each backdrop stop.
     pub fn text_surfaces(&self) -> Vec<Rgba> {
         self.backdrop.iter().map(|stop| self.glass_strong.over(*stop)).collect()
+    }
+
+    /// The opaque surface that cards, tables and dialogs are painted with.
+    pub fn surface(&self) -> Rgba {
+        self.glass_strong.over(self.backdrop[3])
+    }
+
+    /// The optional grounds a design sets that body text sits on, each with its token's name.
+    pub fn named_text_grounds(&self) -> Vec<(&'static str, Rgba)> {
+        let surface = self.surface();
+        [
+            ("muted", self.muted),
+            ("hover", self.hover),
+            ("table_head", self.table_head),
+            ("table_active", self.table_active),
+            ("button", self.button),
+            ("button_hover", self.button_hover),
+        ]
+        .into_iter()
+        .filter_map(|(token, colour)| colour.map(|colour| (token, colour.over(surface))))
+        .collect()
     }
 }
 

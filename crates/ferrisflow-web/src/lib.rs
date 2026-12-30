@@ -18,7 +18,7 @@ mod browser {
         console_error_panic_hook::set_once();
         web_init();
 
-        // The browser has no system fonts GPUI can use, so the UI font ships with the app.
+        // The browser has no system fonts GPUI can use, so the fonts ship with the app.
         // Emoji and anything outside it fall back to the browser's own text rendering.
         let platform = Rc::new(WebPlatform::new_with_backend_and_font_fallback(
             false,
@@ -35,12 +35,9 @@ mod browser {
         let backend = Rc::new(HttpBackend::new(origin));
 
         let handle = application.run_embedded(move |cx| {
-            let fonts = vec![
-                Cow::Borrowed(include_bytes!("../fonts/Inter-Regular.ttf").as_slice()),
-                Cow::Borrowed(include_bytes!("../fonts/JetBrainsMono-Regular.ttf").as_slice()),
-                // GPUI's `.SystemUIFont` alias resolves to IBM Plex Sans on the web.
-                Cow::Borrowed(include_bytes!("../fonts/IBMPlexSans-Regular.ttf").as_slice()),
-            ];
+            // The designs' own faces come with `ferrisflow_ui::init`, as on every platform. This one is what
+            // GPUI's `.SystemUIFont` alias resolves to on the web.
+            let fonts = vec![Cow::Borrowed(include_bytes!("../fonts/IBMPlexSans-Regular.ttf").as_slice())];
             cx.text_system().add_fonts(fonts).expect("the bundled fonts are valid");
             ferrisflow_ui::init(cx);
             ferrisflow_ui::open_main_window(backend, cx);

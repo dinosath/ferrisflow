@@ -378,6 +378,7 @@ impl Workspace {
 
     fn render_rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let initial = self.principal.display_name().chars().next().unwrap_or('U').to_uppercase().to_string();
+        let paint = theme::rail(cx);
         let mut rail = v_flex()
             .w(px(76.))
             .h_full()
@@ -386,8 +387,8 @@ impl Workspace {
             .gap_1()
             .items_center()
             .border_r_1()
-            .border_color(cx.theme().border)
-            .bg(theme::rail(cx).0);
+            .border_color(paint.border)
+            .bg(paint.background);
         // The entries scroll, so a plugin with many cannot push the account button off the window.
         let mut items = v_flex().id("rail-items").w_full().flex_1().min_h_0().gap_1().items_center().overflow_y_scroll();
         for destination in Destination::RAIL {
@@ -537,7 +538,7 @@ impl Render for Blank {
 pub(crate) fn rail_button(
     id: SharedString, label: SharedString, icon: IconName, active: bool, cx: &App,
 ) -> impl StatefulInteractiveElement + IntoElement {
-    let (_, ink, active_fill) = theme::rail(cx);
+    let theme::RailPaint { ink, active: active_fill, .. } = theme::rail(cx);
     let (text, muted) = if theme::current(cx).rail.is_some() { (ink, ink) } else { (cx.theme().foreground, ink) };
     div()
         .id(id)
@@ -556,5 +557,5 @@ pub(crate) fn rail_button(
         .when(active, |item| item.bg(active_fill))
         .text_color(if active { text } else { muted })
         .child(Icon::new(icon))
-        .child(div().text_xs().text_center().w_full().px_1().child(label.clone()).test_text(label))
+        .child(div().text_xs().text_center().w_full().child(label.clone()).test_text(label))
 }
