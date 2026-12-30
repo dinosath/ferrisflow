@@ -395,3 +395,22 @@ fn texts_shown(ui: &mut Ui, text: &str) -> bool {
     ui.settle();
     ui.with(|window, _| texts(window).iter().any(|shown| shown.text() == text))
 }
+
+#[gpui_kit::test]
+async fn the_line_above_a_table_counts_what_the_search_leaves(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let mut ui = Ui::start_prepared(cx, 1300., async |backend| {
+        for name in ["Alpha", "Beta"] {
+            let id = backend.create_workflow(&WorkflowDraft::blank(name)).await.unwrap().id;
+            backend.run_workflow(id, None).await.unwrap();
+        }
+    })
+    .await;
+    ui.go("Workflows");
+    ui.fill("Search workflows", "alpha");
+    ui.wait_for_text("1 workflow");
+    ui.go("Runs");
+    ui.wait_for_text("2 runs");
+    ui.fill("Search runs", "alpha");
+    ui.wait_for_text("1 of 2 runs");
+}

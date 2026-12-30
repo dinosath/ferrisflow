@@ -81,7 +81,7 @@ impl Variables {
 fn table_spec(backend: &Rc<dyn Backend>, view: WeakEntity<Variables>) -> RecordTableSpec<Variable> {
     let delete = records::delete(
         Wording::delete("variable", "variables"),
-        "Workflows that read it will fail until it is defined again.",
+        "Workflows that read a deleted variable will fail until it is defined again.",
         backend,
         view.clone(),
         |backend, variable: Rc<Variable>| async move { backend.delete_variable(variable.id).await },

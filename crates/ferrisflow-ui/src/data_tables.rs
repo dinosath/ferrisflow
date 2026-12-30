@@ -599,9 +599,9 @@ impl DataTables {
             (true, true) => format!("{table} · the first {LOADED} records"),
             (true, false) => format!("{table} · {matching} of the first {LOADED} records"),
         };
-        let muted = cx.theme().muted_foreground;
         let inspected = self.record.as_ref().and_then(|key| shown.iter().find(|record| record.key == *key).cloned());
         let grid = records::table(&sheet.state, &self.records, "records-error", retry)
+            .filter(records::count(summary, cx))
             .empty(records::nothing_yet("No records", "This table is empty.", None));
         let grid = if beside || inspected.is_none() { grid } else { grid.max_rows(6) };
         div()
@@ -616,7 +616,6 @@ impl DataTables {
                     .gap_3()
                     .min_w_0()
                     .when(beside, |list| list.flex_1().min_h_0())
-                    .child(div().text_sm().text_color(muted).child(summary.clone()).test_text(summary))
                     .child(grid),
             )
             .when_some(inspected, |row, record| row.child(self.record_inspector(&sheet.columns, &record.row, beside, cx)))

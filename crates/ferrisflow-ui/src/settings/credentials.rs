@@ -203,7 +203,7 @@ fn table_spec(backend: &Rc<dyn Backend>, connections: bool, view: WeakEntity<Cre
     };
     let delete = records::delete(
         Wording::delete(one, many),
-        "The saved secrets are removed with it. Workflows that read it will fail.",
+        "The saved secrets are removed too. Workflows that read a deleted credential will fail.",
         backend,
         view.clone(),
         |backend, entry: Rc<Entry>| async move { backend.delete_credential(entry.credential.id).await },

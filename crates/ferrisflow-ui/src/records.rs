@@ -98,6 +98,11 @@ pub(crate) fn line(text: impl Into<SharedString>) -> gpui_kit::Div {
     div().min_w_0().truncate().child(div().truncate().child(text.clone()).test_text(text))
 }
 
+/// How many records there are, beside the buttons above the table.
+pub(crate) fn count(text: String, cx: &App) -> gpui_kit::Div {
+    line(text).text_sm().text_color(cx.theme().muted_foreground)
+}
+
 /// A cell with a quieter line below the first.
 pub(crate) fn two_lines(first: impl IntoElement, second: Option<impl Into<SharedString>>, cx: &App) -> AnyElement {
     v_flex()

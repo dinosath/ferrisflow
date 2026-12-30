@@ -435,6 +435,13 @@ impl Render for ExecutionList {
         let table =
             records::table(&self.table, &self.executions, "executions-error", cx.listener(|this, _, window, cx| this.reload(window, cx)))
                 .empty(records::nothing_yet("No runs yet", "Run a workflow and its history appears here.", None));
+        let (shown, all) = (self.table.read(cx).shown(cx).len(), self.table.read(cx).len(cx));
+        let count = match (shown == all, all) {
+            (true, 1) => "1 run".to_owned(),
+            (true, _) => format!("{all} runs"),
+            (false, _) => format!("{shown} of {all} runs"),
+        };
+        let table = if all > 0 { table.filter(records::count(count, cx)) } else { table };
         // Below a short table, the details of a run are still in view.
         let table = if beside || self.selected.is_none() { table } else { table.max_rows(6) };
         let selected = self.selected.and_then(|id| self.find(id));
@@ -453,10 +460,11 @@ impl Render for ExecutionList {
             ))
             .child(
                 h_flex()
+                    .flex_wrap()
                     .gap_2()
                     .px_6()
                     .pt_4()
-                    .child(div().flex_1().child(Input::new(&self.search)))
+                    .child(div().flex_1().min_w_40().child(Input::new(&self.search)))
                     .child(div().w_56().child(Select::new(&self.workflow).menu_width(gpui_kit::rems(24.))))
                     .child(div().w_40().child(Select::new(&self.status)))
                     .child(div().w_64().child(Input::new(&self.started_after))),

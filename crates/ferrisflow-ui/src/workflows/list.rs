@@ -495,8 +495,11 @@ impl Render for WorkflowList {
                 .on_click(cx.listener(|this, _, window, cx| this.ask_for_name(window, cx)));
             records::nothing_yet("No workflows yet", "Create one to automate a task.", Some(add))
         };
+        let total = self.workflows.value().map_or(0, |page| page.total);
+        let count = if total == 1 { "1 workflow".to_owned() } else { format!("{total} workflows") };
         let table = records::table(&self.table, &self.workflows, "workflows-error", cx.listener(|this, _, _, cx| this.reload(cx)))
             .empty(empty);
+        let table = if total > 0 { table.filter(records::count(count, cx)) } else { table };
         v_flex()
             .size_full()
             .child(parts::page_header(
