@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Delete prereleases older than 30 days
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         with:
           script: |
             const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
