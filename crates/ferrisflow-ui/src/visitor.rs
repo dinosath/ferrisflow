@@ -7,7 +7,7 @@
 use crate::{
     app::rail_button,
     nav::{Layout, Navigate, Route},
-    page_editor::PageEditor,
+    page_screen::PageScreen,
     parts, plugin_menu,
     plugins::{
         view::{PluginView, ViewTarget},
@@ -50,7 +50,7 @@ pub fn set_visiting(visiting: bool, cx: &mut App) {
 
 /// Whether a visitor has a screen for this route. The rest belong to the workspace.
 pub fn can_open(route: &Route) -> bool {
-    matches!(route, Route::PluginPage(..) | Route::PluginView(..) | Route::PluginRecord(..))
+    matches!(route, Route::Page(..) | Route::PluginPage(..) | Route::PluginView(..) | Route::PluginRecord(..))
 }
 
 /// Emitted when the visitor wants to sign in.
@@ -61,8 +61,6 @@ pub struct SignInAsked;
 enum Place {
     /// A screen a plugin adds.
     Screen(Route),
-    /// A stored page, by record id.
-    Page(i32),
     Workflow(i32),
     /// An address outside the app.
     Link(String),
@@ -97,7 +95,7 @@ fn entries_of(content: &PublicContent) -> Vec<Entry> {
             id: format!("public-page-{record_id}").into(),
             label: page.name.clone().into(),
             icon: IconName::SquarePen,
-            place: Place::Page(record_id),
+            place: Place::Screen(Route::Page(record_id, Vec::new())),
         })
     });
     let workflows = content.workflows.iter().map(|workflow| Entry {
@@ -134,9 +132,9 @@ impl Visitor {
         let backend = self.backend.clone();
         let screen: AnyView = match place.clone() {
             Place::Link(url) => return cx.open_url(&url),
-            Place::Page(record_id) => {
-                self._screen = None;
-                cx.new(|cx| PageEditor::viewer(backend, record_id, window, cx)).into()
+            Place::Screen(Route::Page(record_id, params)) => {
+                let screen = cx.new(|cx| PageScreen::new(backend, record_id, params, window, cx));
+                self.follow(screen, window, cx)
             }
             Place::Workflow(id) => {
                 self._screen = None;
@@ -147,8 +145,9 @@ impl Visitor {
                 let screen = cx.new(|cx| PluginView::new(backend, target, window, cx));
                 self.follow(screen, window, cx)
             }
-            Place::Screen(Route::PluginPage(uid, page_id)) => {
-                let screen = cx.new(|cx| PluginView::new(backend, ViewTarget::Page { uid, page_id }, window, cx));
+            Place::Screen(Route::PluginPage(uid, page_id, params)) => {
+                let target = ViewTarget::Page { uid, page_id, params };
+                let screen = cx.new(|cx| PluginView::new(backend, target, window, cx));
                 self.follow(screen, window, cx)
             }
             Place::Screen(Route::PluginView(uid, view_id)) => {
@@ -356,9 +355,9 @@ mod tests {
         assert_eq!(
             places,
             [
-                Place::Screen(Route::PluginPage("acme".into(), "board".into())),
+                Place::Screen(Route::PluginPage("acme".into(), "board".into(), vec![])),
                 Place::Link("https://example.com".into()),
-                Place::Page(4),
+                Place::Screen(Route::Page(4, vec![])),
                 Place::Workflow(9),
             ]
         );

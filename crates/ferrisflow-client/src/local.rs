@@ -5,7 +5,7 @@ use crate::{
     DatabaseTables, TableImport, TableRecords,
     AiProvider, AiProviderDraft, AuthOptions, Backend, Credential, CredentialDraft, CredentialKind, EncryptionStatus, KeyRotation, Variable, VariableDraft, User, UserDraft, BackendError, BackendKind, BackendResult,
     ChatReply, ChatTurn, ErrorKind, Execution, ListQuery, NextRuns, Page, Principal, RunOutcome, Validation,
-    DeletedWorkflow, Workflow, WorkflowDraft, WorkflowRevision,
+    DeletedWorkflow, PageAddress, Workflow, WorkflowDraft, WorkflowRevision, WorkflowSummary,
 };
 use async_trait::async_trait;
 use ferrisflow_core::{
@@ -161,6 +161,20 @@ impl Backend for LocalBackend {
     async fn run_workflow(&self, id: i32, input: Option<Value>) -> BackendResult<RunOutcome> {
         self.on_core(move |core| async move { convert(core.workflows().run_saved(id, input).await?) })
             .await
+    }
+
+    async fn workflow_summaries(&self) -> BackendResult<Vec<WorkflowSummary>> {
+        self.on_core(|core| async move { convert(core.page_data().workflows().await?) }).await
+    }
+
+    async fn page_data(&self, page: &PageAddress, source: &str, context: &Value) -> BackendResult<Value> {
+        let address = match page.clone() {
+            PageAddress::Stored(id) => services::page_data::PageAddress::Stored(id),
+            PageAddress::Plugin { uid, page } => services::page_data::PageAddress::Plugin { uid, page },
+        };
+        let (source, context) = (source.to_owned(), context.clone());
+        let reply = self.on_core(move |core| async move { core.page_data().load(&address, &source, &context).await });
+        crate::page_output(reply.await?)
     }
 
     async fn executions(&self) -> BackendResult<Vec<Execution>> {

@@ -278,7 +278,7 @@ impl PageEditor {
                 _ => Ok(Vec::new()),
             }
         };
-        let search = self.list_searches.get(id).filter(|_| show_search).cloned();
+        let search = self.list_searches.get(id).filter(|_| show_search).map(|held| held.state.clone());
         let query = search.as_ref().map(|state| state.read(cx).value().to_string()).unwrap_or_default();
         let rows = rows.map(|rows| pd::filter_items(rows, &item_label, &query));
         let mut section = v_flex().gap_2().w_full().child(div().font_weight(gpui_kit::FontWeight::SEMIBOLD).child(title));

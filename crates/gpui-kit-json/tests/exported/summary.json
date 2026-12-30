@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 2, "id": "summary", "name": "Summary",
+  "data": [{ "id": "sales", "type": "workflow", "workflow": { "namespace": "shop", "name": "sales" } }],
+  "root": { "id": "root", "component": "v_flex", "style": { "gap": 4, "p": 4 }, "children": [
+    { "id": "title", "component": "heading", "props": { "text": "Summary" } },
+    { "id": "cards", "component": "grid", "props": { "columns": 2 }, "style": { "gap": 4 }, "children": [
+      { "id": "total", "component": "Stat", "props": { "label": "Total", "value": "{{ data.sales.total | number }}", "hint": "This month", "tone": "success" } },
+      { "id": "note", "component": "text", "style": { "color": "muted_foreground", "background": "muted", "rounded": "rounded_md", "p": 2 }, "props": { "text": "Updated {{ data.sales.updated }}" } }
+    ] },
+    { "id": "chart", "component": "LineChart", "props": { "title": "By month", "rows": "{{ data.sales.months }}", "x": "month", "series": [{ "field": "total", "label": "Sales" }] } }
+  ] }
+}

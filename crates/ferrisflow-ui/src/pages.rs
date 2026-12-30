@@ -153,6 +153,17 @@ impl Pages {
                     .child(
                         h_flex()
                             .gap_1()
+                            .when_some(record_id.filter(|_| is_page), |row, record_id| {
+                                row.child(
+                                    Button::new(("open-page", index))
+                                        .ghost()
+                                        .icon(IconName::Eye)
+                                        .tooltip(format!("Open {}", view.name))
+                                        .on_click(cx.listener(move |_, _, _, cx| {
+                                            cx.emit(Navigate(Route::Page(record_id, Vec::new())));
+                                        })),
+                                )
+                            })
                             .child(
                                 Button::new(("edit-page", index))
                                     .ghost()

@@ -1,0 +1,1288 @@
+{
+  "schemaVersion": 1,
+  "id": "example.reading-log",
+  "name": "Reading log",
+  "version": "1.0.0",
+  "description": "Keeps track of books. An example of a dashboard, forms and workflow actions made from typed pages.",
+  "dependencies": [
+    {
+      "id": "ferrisflow.content-types",
+      "version": "^1.1.0"
+    }
+  ],
+  "resources": [
+    {
+      "type": "content-type",
+      "definition": {
+        "uid": "reading_log_book",
+        "display_name": "Books read",
+        "schema": {
+          "fields": [
+            {
+              "name": "title",
+              "label": "Title",
+              "type": "text",
+              "required": true
+            },
+            {
+              "name": "author",
+              "label": "Author",
+              "type": "text",
+              "required": true
+            },
+            {
+              "name": "status",
+              "label": "Status",
+              "type": "text",
+              "required": true
+            },
+            {
+              "name": "pages",
+              "label": "Pages",
+              "type": "integer",
+              "required": false
+            },
+            {
+              "name": "rating",
+              "label": "Rating",
+              "type": "integer",
+              "required": false
+            },
+            {
+              "name": "finished_on",
+              "label": "Finished on",
+              "type": "text",
+              "required": false
+            },
+            {
+              "name": "notes",
+              "label": "Notes",
+              "type": "richtext",
+              "required": false
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "workflows": [
+    {
+      "document": {
+        "dsl": "1.0.3",
+        "namespace": "example_reading_log",
+        "name": "summary",
+        "version": "1.0.0",
+        "title": "Reading log summary",
+        "metadata": {
+          "ferrisflow": {
+            "plugin": "example.reading-log",
+            "description": "Counts the books for the dashboard."
+          },
+          "exposedTo": [
+            "view"
+          ]
+        }
+      },
+      "do": [
+        {
+          "books": {
+            "call": "core.database",
+            "with": {
+              "operation": "select",
+              "table": "reading_log_book",
+              "returnAll": true
+            },
+            "output": {
+              "as": "${ {total: length, finished: (map(select(.status == \"Finished\")) | length), progress: ((map(select(.status == \"Finished\")) | length) * 100 / 12), pages: ([0] + map(select(.status == \"Finished\" and .pages != null) | .pages) | add), statuses: ([{status: \"Want to read\", books: (map(select(.status == \"Want to read\")) | length)}, {status: \"Reading\", books: (map(select(.status == \"Reading\")) | length)}, {status: \"Finished\", books: (map(select(.status == \"Finished\")) | length)}] | if 0 == (map(.books) | add) then [] else (.) end), ratings: ([{rating: \"1\", books: (map(select(.rating == 1)) | length)}, {rating: \"2\", books: (map(select(.rating == 2)) | length)}, {rating: \"3\", books: (map(select(.rating == 3)) | length)}, {rating: \"4\", books: (map(select(.rating == 4)) | length)}, {rating: \"5\", books: (map(select(.rating == 5)) | length)}] | if 0 == (map(.books) | add) then [] else (.) end)} }"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "document": {
+        "dsl": "1.0.3",
+        "namespace": "example_reading_log",
+        "name": "book",
+        "version": "1.0.0",
+        "title": "Read one book",
+        "metadata": {
+          "ferrisflow": {
+            "plugin": "example.reading-log",
+            "description": "Finds the book a page is about."
+          },
+          "exposedTo": [
+            "view"
+          ]
+        }
+      },
+      "input": {
+        "schema": {
+          "format": "json",
+          "document": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "title": "Book"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          }
+        }
+      },
+      "do": [
+        {
+          "book": {
+            "call": "core.database",
+            "with": {
+              "operation": "select",
+              "table": "reading_log_book",
+              "returnAll": true,
+              "requireRows": true,
+              "where": [
+                {
+                  "column": "id",
+                  "value": "${ .id | tonumber }"
+                }
+              ]
+            },
+            "output": {
+              "as": "${ .[0] }"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "document": {
+        "dsl": "1.0.3",
+        "namespace": "example_reading_log",
+        "name": "finish",
+        "version": "1.0.0",
+        "title": "Mark a book as finished",
+        "metadata": {
+          "ferrisflow": {
+            "plugin": "example.reading-log",
+            "description": "Sets a book's status, its rating and the day it was finished."
+          }
+        }
+      },
+      "input": {
+        "schema": {
+          "format": "json",
+          "document": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "title": "Book"
+              },
+              "rating": {
+                "title": "Rating",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id"
+            ]
+          }
+        }
+      },
+      "do": [
+        {
+          "today": {
+            "call": "ferrisflow.primitive",
+            "with": {
+              "primitive": "clock.now"
+            },
+            "output": {
+              "as": "${ {id: ($input.id | tonumber), status: \"Finished\", finished_on: (. | split(\"T\") | .[0])} + (if $input.rating == null then {} else {rating: $input.rating} end) }"
+            }
+          }
+        },
+        {
+          "save": {
+            "call": "core.database",
+            "with": {
+              "operation": "update",
+              "table": "reading_log_book",
+              "dataMode": "defineBelow",
+              "columnsToMatchOn": [
+                "id"
+              ],
+              "requireRows": true,
+              "valuesToSend": "${ . }"
+            },
+            "output": {
+              "as": "${ .[0] }"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "document": {
+        "dsl": "1.0.3",
+        "namespace": "example_reading_log",
+        "name": "samples",
+        "version": "1.0.0",
+        "title": "Add sample books",
+        "metadata": {
+          "ferrisflow": {
+            "plugin": "example.reading-log",
+            "description": "Fills an empty reading log to try it out."
+          }
+        }
+      },
+      "do": [
+        {
+          "add": {
+            "call": "core.database",
+            "with": {
+              "operation": "transaction",
+              "statements": [
+                {
+                  "operation": "insert",
+                  "table": "reading_log_book",
+                  "dataMode": "defineBelow",
+                  "valuesToSend": {
+                    "title": "Dune",
+                    "author": "Frank Herbert",
+                    "status": "Finished",
+                    "pages": 612,
+                    "rating": 5,
+                    "finished_on": "2026-08-14"
+                  }
+                },
+                {
+                  "operation": "insert",
+                  "table": "reading_log_book",
+                  "dataMode": "defineBelow",
+                  "valuesToSend": {
+                    "title": "Emma",
+                    "author": "Jane Austen",
+                    "status": "Finished",
+                    "pages": 474,
+                    "rating": 4,
+                    "finished_on": "2026-09-02"
+                  }
+                },
+                {
+                  "operation": "insert",
+                  "table": "reading_log_book",
+                  "dataMode": "defineBelow",
+                  "valuesToSend": {
+                    "title": "Middlemarch",
+                    "author": "George Eliot",
+                    "status": "Finished",
+                    "pages": 880,
+                    "rating": 5,
+                    "finished_on": "2026-10-21"
+                  }
+                },
+                {
+                  "operation": "insert",
+                  "table": "reading_log_book",
+                  "dataMode": "defineBelow",
+                  "valuesToSend": {
+                    "title": "The Left Hand of Darkness",
+                    "author": "Ursula K. Le Guin",
+                    "status": "Finished",
+                    "pages": 304,
+                    "rating": 5,
+                    "finished_on": "2026-10-29"
+                  }
+                },
+                {
+                  "operation": "insert",
+                  "table": "reading_log_book",
+                  "dataMode": "defineBelow",
+                  "valuesToSend": {
+                    "title": "Piranesi",
+                    "author": "Susanna Clarke",
+                    "status": "Finished",
+                    "pages": 272,
+                    "rating": 4,
+                    "finished_on": "2026-11-11"
+                  }
+                },
+                {
+                  "operation": "insert",
+                  "table": "reading_log_book",
+                  "dataMode": "defineBelow",
+                  "valuesToSend": {
+                    "title": "Kindred",
+                    "author": "Octavia E. Butler",
+                    "status": "Finished",
+                    "pages": 287,
+                    "rating": 5,
+                    "finished_on": "2026-11-25"
+                  }
+                },
+                {
+                  "operation": "insert",
+                  "table": "reading_log_book",
+                  "dataMode": "defineBelow",
+                  "valuesToSend": {
+                    "title": "Beloved",
+                    "author": "Toni Morrison",
+                    "status": "Finished",
+                    "pages": 324,
+                    "rating": 5,
+                    "finished_on": "2026-12-19"
+                  }
+                },
+                {
+                  "operation": "insert",
+                  "table": "reading_log_book",
+                  "dataMode": "defineBelow",
+                  "valuesToSend": {
+                    "title": "Ulysses",
+                    "author": "James Joyce",
+                    "status": "Reading",
+                    "pages": 730
+                  }
+                },
+                {
+                  "operation": "insert",
+                  "table": "reading_log_book",
+                  "dataMode": "defineBelow",
+                  "valuesToSend": {
+                    "title": "Hopscotch",
+                    "author": "Julio Cortázar",
+                    "status": "Want to read",
+                    "pages": 564
+                  }
+                }
+              ]
+            },
+            "output": {
+              "as": "${ {added: 9} }"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "widgets": [
+    {
+      "id": "goal",
+      "name": "Goal",
+      "description": "How far something is on its way to a number.",
+      "icon": "trending-up",
+      "inputs": [
+        {
+          "name": "title",
+          "label": "Title",
+          "default": "Goal"
+        },
+        {
+          "name": "value",
+          "label": "So far"
+        },
+        {
+          "name": "percent",
+          "label": "Percent done",
+          "type": "number",
+          "default": 0
+        }
+      ],
+      "root": {
+        "id": "box",
+        "component": "GroupBox",
+        "style": {
+          "gap": 2
+        },
+        "children": [
+          {
+            "id": "name",
+            "component": "text",
+            "props": {
+              "text": "{{ props.title }}"
+            },
+            "style": {
+              "color": "muted_foreground"
+            }
+          },
+          {
+            "id": "sofar",
+            "component": "text",
+            "props": {
+              "text": "{{ props.value }}"
+            },
+            "style": {
+              "text": "text_2xl",
+              "weight": "semibold"
+            }
+          },
+          {
+            "id": "bar",
+            "component": "Progress",
+            "props": {
+              "value": "{{ props.percent }}"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "pages": [
+    {
+      "schemaVersion": 2,
+      "id": "dashboard",
+      "name": "Reading log",
+      "data": [
+        {
+          "id": "summary",
+          "type": "workflow",
+          "workflow": {
+            "namespace": "example_reading_log",
+            "name": "summary"
+          }
+        },
+        {
+          "id": "books",
+          "type": "collection",
+          "collection": "reading_log_book"
+        }
+      ],
+      "root": {
+        "id": "page",
+        "component": "v_flex",
+        "style": {
+          "gap": 6,
+          "p": 6
+        },
+        "children": [
+          {
+            "id": "top",
+            "component": "h_flex",
+            "style": {
+              "justify": "between",
+              "items": "center",
+              "gap": 3,
+              "wrap": true
+            },
+            "children": [
+              {
+                "id": "intro",
+                "component": "text",
+                "props": {
+                  "text": "What you have read, and what comes next."
+                },
+                "style": {
+                  "color": "muted_foreground"
+                }
+              },
+              {
+                "id": "add",
+                "component": "Button",
+                "props": {
+                  "label": "Add book…",
+                  "icon": "plus",
+                  "look": "primary",
+                  "onClick": {
+                    "type": "open",
+                    "overlay": "add-book"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "id": "numbers",
+            "component": "grid",
+            "props": {
+              "columns": {
+                "compact": 1,
+                "medium": 3,
+                "expanded": 3
+              }
+            },
+            "style": {
+              "gap": 4
+            },
+            "children": [
+              {
+                "id": "finished",
+                "component": "Stat",
+                "props": {
+                  "label": "Books finished",
+                  "value": "{{ data.summary.finished }}",
+                  "hint": "of {{ data.summary.total }} in the log",
+                  "icon": "book-open"
+                }
+              },
+              {
+                "id": "pages",
+                "component": "Stat",
+                "props": {
+                  "label": "Pages read",
+                  "value": "{{ data.summary.pages | number }}",
+                  "icon": "file-text"
+                }
+              },
+              {
+                "id": "goal",
+                "component": "Widget",
+                "props": {
+                  "name": "example.reading-log/goal",
+                  "inputs": {
+                    "title": "Towards 12 books",
+                    "value": "{{ data.summary.finished }} finished",
+                    "percent": "{{ data.summary.progress }}"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "id": "charts",
+            "component": "grid",
+            "props": {
+              "columns": {
+                "compact": 1,
+                "medium": 2,
+                "expanded": 2
+              }
+            },
+            "style": {
+              "gap": 4
+            },
+            "children": [
+              {
+                "id": "ratings",
+                "component": "GroupBox",
+                "props": {
+                  "title": "Books by rating"
+                },
+                "children": [
+                  {
+                    "id": "ratings-chart",
+                    "component": "BarChart",
+                    "props": {
+                      "rows": "{{ data.summary.ratings }}",
+                      "x": "rating",
+                      "series": [
+                        {
+                          "field": "books",
+                          "label": "Books"
+                        }
+                      ],
+                      "empty": "Rate a book to see it here."
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "statuses",
+                "component": "GroupBox",
+                "props": {
+                  "title": "Where the books are"
+                },
+                "children": [
+                  {
+                    "id": "statuses-chart",
+                    "component": "PieChart",
+                    "props": {
+                      "rows": "{{ data.summary.statuses }}",
+                      "x": "status",
+                      "series": [
+                        {
+                          "field": "books",
+                          "label": "Books"
+                        }
+                      ],
+                      "donut": true,
+                      "empty": "The log is empty."
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "table",
+            "component": "DataTable",
+            "props": {
+              "title": "Books",
+              "rows": "{{ data.books }}",
+              "searchable": true,
+              "empty": "No books yet. Add one, or start with samples.",
+              "columns": [
+                {
+                  "field": "title",
+                  "label": "Title",
+                  "sortable": true
+                },
+                {
+                  "field": "author",
+                  "label": "Author",
+                  "sortable": true
+                },
+                {
+                  "field": "status",
+                  "label": "Status",
+                  "sortable": true
+                },
+                {
+                  "field": "pages",
+                  "label": "Pages",
+                  "format": "number",
+                  "align": "right",
+                  "sortable": true
+                },
+                {
+                  "field": "rating",
+                  "label": "Rating",
+                  "format": "number",
+                  "align": "right",
+                  "sortable": true
+                }
+              ],
+              "toolbar": [
+                {
+                  "label": "Add samples",
+                  "onClick": {
+                    "type": "workflow",
+                    "workflow": {
+                      "namespace": "example_reading_log",
+                      "name": "samples"
+                    },
+                    "then": [
+                      {
+                        "type": "refresh",
+                        "sources": [
+                          "summary",
+                          "books"
+                        ]
+                      },
+                      {
+                        "type": "notify",
+                        "message": "Added {{ result.added }} books.",
+                        "tone": "success"
+                      }
+                    ]
+                  }
+                }
+              ],
+              "rowActions": [
+                {
+                  "label": "Finish…",
+                  "onClick": {
+                    "type": "open",
+                    "overlay": "finish-book"
+                  }
+                },
+                {
+                  "label": "Delete",
+                  "look": "ghost",
+                  "onClick": {
+                    "type": "workflow",
+                    "workflow": {
+                      "namespace": "ferrisflow_core",
+                      "name": "reading_log_book-delete"
+                    },
+                    "input": {
+                      "id": "{{ item.id }}"
+                    },
+                    "confirm": "Delete “{{ item.title }}”? This cannot be undone.",
+                    "then": [
+                      {
+                        "type": "refresh",
+                        "sources": [
+                          "summary",
+                          "books"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ],
+              "onRowClick": {
+                "type": "navigate",
+                "to": "/plugins/example.reading-log/pages/book/{{ item.id }}"
+              }
+            }
+          }
+        ]
+      },
+      "overlays": [
+        {
+          "id": "add-book",
+          "kind": "sheet",
+          "title": "Add book",
+          "root": {
+            "id": "add-root",
+            "component": "v_flex",
+            "children": [
+              {
+                "id": "add-form",
+                "component": "Form",
+                "props": {
+                  "columns": 2,
+                  "submit": "Add book",
+                  "onSubmit": {
+                    "type": "workflow",
+                    "workflow": {
+                      "namespace": "ferrisflow_core",
+                      "name": "reading_log_book-create"
+                    },
+                    "input": {
+                      "title": "{{ form.title }}",
+                      "author": "{{ form.author }}",
+                      "status": "{{ form.status }}",
+                      "pages": "{{ form.pages }}",
+                      "notes": "{{ form.notes }}"
+                    },
+                    "then": [
+                      {
+                        "type": "refresh",
+                        "sources": [
+                          "summary",
+                          "books"
+                        ]
+                      },
+                      {
+                        "type": "close"
+                      },
+                      {
+                        "type": "notify",
+                        "message": "Added “{{ form.title }}”.",
+                        "tone": "success"
+                      }
+                    ]
+                  }
+                },
+                "children": [
+                  {
+                    "id": "f-title",
+                    "component": "Field",
+                    "props": {
+                      "label": "Title",
+                      "wide": true
+                    },
+                    "children": [
+                      {
+                        "id": "i-title",
+                        "component": "Input",
+                        "props": {
+                          "name": "title",
+                          "required": true,
+                          "placeholder": "Title of the book"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "f-author",
+                    "component": "Field",
+                    "props": {
+                      "label": "Author",
+                      "wide": true
+                    },
+                    "children": [
+                      {
+                        "id": "i-author",
+                        "component": "Input",
+                        "props": {
+                          "name": "author",
+                          "required": true
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "f-status",
+                    "component": "Field",
+                    "props": {
+                      "label": "Status"
+                    },
+                    "children": [
+                      {
+                        "id": "i-status",
+                        "component": "Select",
+                        "props": {
+                          "name": "status",
+                          "options": [
+                            {
+                              "value": "Want to read",
+                              "label": "Want to read"
+                            },
+                            {
+                              "value": "Reading",
+                              "label": "Reading"
+                            },
+                            {
+                              "value": "Finished",
+                              "label": "Finished"
+                            }
+                          ],
+                          "required": true,
+                          "default": "Want to read"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "f-pages",
+                    "component": "Field",
+                    "props": {
+                      "label": "Pages"
+                    },
+                    "children": [
+                      {
+                        "id": "i-pages",
+                        "component": "NumberInput",
+                        "props": {
+                          "name": "pages",
+                          "min": 1,
+                          "step": 1
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "f-notes",
+                    "component": "Field",
+                    "props": {
+                      "label": "Notes",
+                      "description": "Markdown works here.",
+                      "wide": true
+                    },
+                    "children": [
+                      {
+                        "id": "i-notes",
+                        "component": "Textarea",
+                        "props": {
+                          "name": "notes",
+                          "lines": 4
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "finish-book",
+          "kind": "dialog",
+          "title": "Finished “{{ item.title }}”",
+          "root": {
+            "id": "finish-root",
+            "component": "v_flex",
+            "children": [
+              {
+                "id": "finish-form",
+                "component": "Form",
+                "props": {
+                  "submit": "Mark as finished",
+                  "onSubmit": {
+                    "type": "workflow",
+                    "workflow": {
+                      "namespace": "example_reading_log",
+                      "name": "finish"
+                    },
+                    "input": {
+                      "id": "{{ item.id }}",
+                      "rating": "{{ form.rating }}"
+                    },
+                    "then": [
+                      {
+                        "type": "refresh",
+                        "sources": [
+                          "summary",
+                          "books"
+                        ]
+                      },
+                      {
+                        "type": "close"
+                      }
+                    ]
+                  }
+                },
+                "children": [
+                  {
+                    "id": "f-rating",
+                    "component": "Field",
+                    "props": {
+                      "label": "Rating",
+                      "description": "From 1 to 5."
+                    },
+                    "children": [
+                      {
+                        "id": "i-rating",
+                        "component": "Slider",
+                        "props": {
+                          "name": "rating",
+                          "min": 1,
+                          "max": 5,
+                          "step": 1,
+                          "default": 4
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schemaVersion": 2,
+      "id": "book",
+      "name": "Book",
+      "params": [
+        {
+          "name": "id"
+        }
+      ],
+      "data": [
+        {
+          "id": "book",
+          "type": "workflow",
+          "workflow": {
+            "namespace": "example_reading_log",
+            "name": "book"
+          },
+          "input": {
+            "id": "{{ params.id }}"
+          }
+        }
+      ],
+      "root": {
+        "id": "page",
+        "component": "v_flex",
+        "style": {
+          "gap": 6,
+          "p": 6
+        },
+        "children": [
+          {
+            "id": "top",
+            "component": "h_flex",
+            "style": {
+              "justify": "between",
+              "items": "start",
+              "gap": 4,
+              "wrap": true
+            },
+            "children": [
+              {
+                "id": "names",
+                "component": "v_flex",
+                "style": {
+                  "gap": 1,
+                  "flex_1": true
+                },
+                "children": [
+                  {
+                    "id": "title",
+                    "component": "heading",
+                    "props": {
+                      "text": "{{ data.book.title }}"
+                    }
+                  },
+                  {
+                    "id": "author",
+                    "component": "text",
+                    "props": {
+                      "text": "by {{ data.book.author }}"
+                    },
+                    "style": {
+                      "color": "muted_foreground"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "buttons",
+                "component": "h_flex",
+                "style": {
+                  "gap": 2
+                },
+                "children": [
+                  {
+                    "id": "back",
+                    "component": "Button",
+                    "props": {
+                      "label": "All books",
+                      "icon": "arrow-left",
+                      "look": "ghost",
+                      "onClick": {
+                        "type": "navigate",
+                        "to": "/plugins/example.reading-log/pages/dashboard"
+                      }
+                    }
+                  },
+                  {
+                    "id": "finish",
+                    "component": "Button",
+                    "props": {
+                      "label": "Mark as finished",
+                      "look": "primary",
+                      "onClick": {
+                        "type": "workflow",
+                        "workflow": {
+                          "namespace": "example_reading_log",
+                          "name": "finish"
+                        },
+                        "input": {
+                          "id": "{{ params.id }}"
+                        },
+                        "then": [
+                          {
+                            "type": "refresh",
+                            "sources": [
+                              "book"
+                            ]
+                          },
+                          {
+                            "type": "notify",
+                            "message": "Finished.",
+                            "tone": "success"
+                          }
+                        ]
+                      }
+                    },
+                    "visibleWhen": {
+                      "value": "{{ data.book.status }}",
+                      "equals": "Finished",
+                      "not": true
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "tabs",
+            "component": "Tabs",
+            "props": {
+              "look": "segmented"
+            },
+            "children": [
+              {
+                "id": "about",
+                "component": "Tab",
+                "props": {
+                  "title": "About"
+                },
+                "style": {
+                  "gap": 4
+                },
+                "children": [
+                  {
+                    "id": "facts",
+                    "component": "DescriptionList",
+                    "props": {
+                      "columns": 2,
+                      "items": [
+                        {
+                          "label": "Status",
+                          "value": "{{ data.book.status }}"
+                        },
+                        {
+                          "label": "Pages",
+                          "value": "{{ data.book.pages | default: \"Not known\" }}"
+                        },
+                        {
+                          "label": "Rating",
+                          "value": "{{ data.book.rating | default: \"Not rated\" }}"
+                        },
+                        {
+                          "label": "Finished on",
+                          "value": "{{ data.book.finished_on | default: \"Not yet\" }}"
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "notes",
+                    "component": "TextView",
+                    "props": {
+                      "text": "{{ data.book.notes }}"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "edit",
+                "component": "Tab",
+                "props": {
+                  "title": "Edit"
+                },
+                "children": [
+                  {
+                    "id": "edit-form",
+                    "component": "Form",
+                    "props": {
+                      "columns": 2,
+                      "submit": "Save changes",
+                      "onSubmit": {
+                        "type": "workflow",
+                        "workflow": {
+                          "namespace": "ferrisflow_core",
+                          "name": "reading_log_book-update"
+                        },
+                        "input": {
+                          "id": "{{ params.id }}",
+                          "title": "{{ form.title }}",
+                          "author": "{{ form.author }}",
+                          "status": "{{ form.status }}",
+                          "pages": "{{ form.pages }}",
+                          "notes": "{{ form.notes }}"
+                        },
+                        "then": [
+                          {
+                            "type": "refresh",
+                            "sources": [
+                              "book"
+                            ]
+                          },
+                          {
+                            "type": "notify",
+                            "message": "Saved.",
+                            "tone": "success"
+                          }
+                        ]
+                      }
+                    },
+                    "children": [
+                      {
+                        "id": "f-title",
+                        "component": "Field",
+                        "props": {
+                          "label": "Title",
+                          "wide": true
+                        },
+                        "children": [
+                          {
+                            "id": "i-title",
+                            "component": "Input",
+                            "props": {
+                              "name": "title",
+                              "required": true,
+                              "placeholder": "Title of the book",
+                              "default": "{{ data.book.title }}"
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "id": "f-author",
+                        "component": "Field",
+                        "props": {
+                          "label": "Author",
+                          "wide": true
+                        },
+                        "children": [
+                          {
+                            "id": "i-author",
+                            "component": "Input",
+                            "props": {
+                              "name": "author",
+                              "required": true,
+                              "default": "{{ data.book.author }}"
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "id": "f-status",
+                        "component": "Field",
+                        "props": {
+                          "label": "Status"
+                        },
+                        "children": [
+                          {
+                            "id": "i-status",
+                            "component": "Select",
+                            "props": {
+                              "name": "status",
+                              "options": [
+                                {
+                                  "value": "Want to read",
+                                  "label": "Want to read"
+                                },
+                                {
+                                  "value": "Reading",
+                                  "label": "Reading"
+                                },
+                                {
+                                  "value": "Finished",
+                                  "label": "Finished"
+                                }
+                              ],
+                              "required": true,
+                              "default": "{{ data.book.status }}"
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "id": "f-pages",
+                        "component": "Field",
+                        "props": {
+                          "label": "Pages"
+                        },
+                        "children": [
+                          {
+                            "id": "i-pages",
+                            "component": "NumberInput",
+                            "props": {
+                              "name": "pages",
+                              "min": 1,
+                              "step": 1,
+                              "default": "{{ data.book.pages }}"
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "id": "f-notes",
+                        "component": "Field",
+                        "props": {
+                          "label": "Notes",
+                          "description": "Markdown works here.",
+                          "wide": true
+                        },
+                        "children": [
+                          {
+                            "id": "i-notes",
+                            "component": "Textarea",
+                            "props": {
+                              "name": "notes",
+                              "lines": 4,
+                              "default": "{{ data.book.notes }}"
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "menuItems": [
+    {
+      "label": "Reading log",
+      "path": "/plugins/example.reading-log/pages/dashboard",
+      "icon": "book-open",
+      "page": "dashboard"
+    }
+  ]
+}

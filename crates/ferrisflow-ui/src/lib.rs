@@ -15,7 +15,10 @@ mod images;
 mod nav;
 mod overview;
 mod palette;
+mod page_builder;
 mod page_editor;
+mod page_host;
+mod page_screen;
 mod pages;
 mod plugin_menu;
 mod plugins;
@@ -48,6 +51,7 @@ pub fn init(cx: &mut App) {
     ows_gpui_editor::follow_app_theme(cx);
     palette::bind_keys(cx);
     executions::bind_keys(cx);
+    page_builder::bind_keys(cx);
 }
 
 /// Open the main window showing the whole app, backed by `backend`.

@@ -7,7 +7,8 @@ use crate::{
     nav::{BOTTOM_TABS, Destination, Layout, Navigate, Route, SettingsTab},
     overview::Overview,
     palette::{OpenPalette, Palette},
-    page_editor::PageEditor,
+    page_builder::PageEditing,
+    page_screen::PageScreen,
     pages::Pages,
     parts, plugin_menu,
     plugins::{
@@ -308,15 +309,19 @@ impl Workspace {
                 self.mount(page, window, cx);
             }
             Route::PageNew => {
-                let page = cx.new(|cx| PageEditor::new(backend, None, window, cx));
+                let page = cx.new(|cx| PageEditing::new(backend, None, window, cx));
                 self.mount(page, window, cx);
             }
             Route::PageEdit(record_id) => {
-                let page = cx.new(|cx| PageEditor::new(backend, Some(record_id), window, cx));
+                let page = cx.new(|cx| PageEditing::new(backend, Some(record_id), window, cx));
                 self.mount(page, window, cx);
             }
-            Route::PluginPage(uid, page_id) => {
-                let target = ViewTarget::Page { uid, page_id };
+            Route::Page(record_id, params) => {
+                let page = cx.new(|cx| PageScreen::new(backend, record_id, params, window, cx));
+                self.mount(page, window, cx);
+            }
+            Route::PluginPage(uid, page_id, params) => {
+                let target = ViewTarget::Page { uid, page_id, params };
                 let page = cx.new(|cx| PluginView::new(backend, target, window, cx));
                 self.mount(page, window, cx);
             }

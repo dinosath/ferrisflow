@@ -256,6 +256,9 @@ impl<'a> ContentViews<'a> {
             if show_content {
                 return Err(CoreError::Invalid("standalone pages cannot show a content data view".to_owned()));
             }
+            if gpui_kit_json::PageDocument::is_page(doc) {
+                return self.core.page_data().validate(doc).await;
+            }
             Vec::new()
         } else {
             self.field_names(content_type_uid).await?

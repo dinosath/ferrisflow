@@ -64,6 +64,23 @@ struct ActionState {
     error: Option<String>,
 }
 
+/// The element a control belongs to, and the control's key.
+type Slot = (String, String);
+
+/// A control, with the subscription that writes its edits into the document.
+struct Held<S> {
+    state: S,
+    /// The entries of a choice.
+    entries: Vec<(String, String)>,
+    _subscription: Subscription,
+}
+
+impl<S> Held<S> {
+    fn new(state: S, subscription: Subscription) -> Self {
+        Self { state, entries: Vec::new(), _subscription: subscription }
+    }
+}
+
 pub struct PageEditor {
     backend: Rc<dyn Backend>,
     /// The stored record being edited, or `None` while creating one.
@@ -84,13 +101,12 @@ pub struct PageEditor {
     saving: bool,
     json: Entity<TextareaState>,
     json_error: Option<String>,
-    /// Inspector controls for the selection, keyed by control key.
-    lines: HashMap<String, Entity<InputState>>,
-    areas: HashMap<String, Entity<TextareaState>>,
-    choices: HashMap<String, ChoiceState>,
+    /// Inspector controls by element and control key. They stay when something else is selected.
+    lines: HashMap<Slot, Held<Entity<InputState>>>,
+    areas: HashMap<Slot, Held<Entity<TextareaState>>>,
+    choices: HashMap<Slot, Held<ChoiceState>>,
     /// The search box of each list that shows one, by component id. Its text filters the preview.
-    list_searches: HashMap<String, Entity<InputState>>,
-    control_subscriptions: Vec<Subscription>,
+    list_searches: HashMap<String, Held<Entity<InputState>>>,
     /// Records the data view shows in its preview.
     preview: Remote<Vec<Value>>,
     /// Items of each workflow-backed list, by component id.
@@ -100,6 +116,11 @@ pub struct PageEditor {
 }
 
 impl EventEmitter<Navigate> for PageEditor {}
+
+/// Someone chose a blank page as the source of a new view. The page builder makes those.
+pub struct BlankPage;
+
+impl EventEmitter<BlankPage> for PageEditor {}
 
 /// A canvas element being dragged to a new position.
 #[derive(Clone)]
@@ -124,10 +145,10 @@ impl Render for DragChip {
 
 /// Fetches what the editor needs: the document, the content types and the workflows that views
 /// may use. A viewer only needs the document, and the content types if they are public.
-async fn load_all(backend: &dyn Backend, record_id: Option<i32>, viewing: bool) -> BackendResult<Loaded> {
+async fn load_all(backend: &dyn Backend, record_id: Option<i32>, start: Value, viewing: bool) -> BackendResult<Loaded> {
     let doc = match record_id {
         Some(record_id) => pd::normalize(backend.content_view_document(record_id).await?),
-        None => pd::blank_page(),
+        None => start,
     };
     let registry = match backend.api_get("/api/content-type-registry").await {
         Err(_) if viewing => Value::Null,
@@ -174,16 +195,22 @@ pub(crate) fn is_json(text: &str) -> bool {
 
 impl PageEditor {
     pub fn new(backend: Rc<dyn Backend>, record_id: Option<i32>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::open(backend, record_id, false, window, cx)
+        Self::open(backend, record_id, None, false, window, cx)
+    }
+
+    /// A new view that starts as `doc`.
+    pub fn starting_with(backend: Rc<dyn Backend>, doc: Value, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::open(backend, None, Some(doc), false, window, cx)
     }
 
     /// A public page as visitors see it, without anything that edits it.
     pub fn viewer(backend: Rc<dyn Backend>, record_id: i32, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::open(backend, Some(record_id), true, window, cx)
+        Self::open(backend, Some(record_id), None, true, window, cx)
     }
 
     fn open(
-        backend: Rc<dyn Backend>, record_id: Option<i32>, viewing: bool, window: &mut Window, cx: &mut Context<Self>,
+        backend: Rc<dyn Backend>, record_id: Option<i32>, start: Option<Value>, viewing: bool, window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Self {
         let json = cx.new(|cx| TextareaState::new(window, cx).rows(24));
         let subscriptions = vec![cx.subscribe_in(&json, window, |this, json, event: &InputEvent, window, cx| {
@@ -196,7 +223,7 @@ impl PageEditor {
             record_id,
             stored: None,
             status: Remote::default(),
-            doc: pd::blank_page(),
+            doc: start.unwrap_or_else(pd::blank_page),
             content_types: Vec::new(),
             workflows: Vec::new(),
             mode: if viewing { Mode::Preview } else { Mode::Build },
@@ -210,7 +237,6 @@ impl PageEditor {
             areas: HashMap::new(),
             choices: HashMap::new(),
             list_searches: HashMap::new(),
-            control_subscriptions: Vec::new(),
             preview: Remote::default(),
             lists: HashMap::new(),
             action: ActionState::default(),
@@ -223,9 +249,9 @@ impl PageEditor {
     fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let revision = self.status.begin();
         let backend = self.backend.clone();
-        let (record_id, viewing) = (self.record_id, self.viewing);
+        let (record_id, start, viewing) = (self.record_id, self.doc.clone(), self.viewing);
         cx.spawn_in(window, async move |this, cx| {
-            let result = load_all(backend.as_ref(), record_id, viewing).await;
+            let result = load_all(backend.as_ref(), record_id, start, viewing).await;
             this.update_in(cx, |this, window, cx| {
                 match result {
                     Ok(loaded) => {
@@ -257,7 +283,7 @@ impl PageEditor {
         self.content_types = loaded.content_types;
         self.workflows = loaded.workflows;
         self.selected = PAGE.to_owned();
-        self.rebuild_controls(window, cx);
+        self.update_controls(window, cx);
         self.refresh_previews(cx);
     }
 
@@ -290,106 +316,127 @@ impl PageEditor {
         cx.notify();
     }
 
-    /// Selects an element. Its controls are rebuilt with the element's current values.
+    /// Selects an element. Its controls show the element's current values.
     fn select(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         if self.mode != Mode::Build || self.selected == id {
             return;
         }
         self.selected = id;
-        self.rebuild_controls(window, cx);
+        self.update_controls(window, cx);
         cx.notify();
     }
 
-    /// Replaces the controls of the selection. Each one shows the document's current value.
-    fn rebuild_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.lines.clear();
-        self.areas.clear();
-        self.choices.clear();
-        self.control_subscriptions.clear();
+    /// The control of the selection with this key.
+    fn slot(&self, key: &str) -> Slot {
+        (self.selected.clone(), key.to_owned())
+    }
+
+    /// Brings the controls of the selection up to date with the document. A control that is already
+    /// there is kept, and only changes when it says something else than the document.
+    fn update_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let controls = fields::controls(&self.doc, &self.selected);
-        for control in controls {
-            let key = control.key.clone();
+        let order = pd::canvas_order(&self.doc);
+        let selected = self.selected.clone();
+        let wanted = |slot: &Slot| {
+            if slot.0 == selected {
+                controls.iter().any(|control| control.key == slot.1)
+            } else {
+                slot.0 == PAGE || slot.0 == fields::CONTENT || order.contains(&slot.0)
+            }
+        };
+        self.lines.retain(|slot, _| wanted(slot));
+        self.areas.retain(|slot, _| wanted(slot));
+        self.choices.retain(|slot, _| wanted(slot));
+        for control in &controls {
+            let (slot, key) = (self.slot(&control.key), control.key.clone());
             match control.kind {
                 Kind::Line => {
                     let value = fields::text_value(&self.doc, &self.selected, &key);
+                    if let Some(held) = self.lines.get(&slot) {
+                        if held.state.read(cx).value().as_ref() != value {
+                            held.state.update(cx, |state, cx| state.set_value(value, window, cx));
+                        }
+                        continue;
+                    }
                     let state = text_entity(window, cx, &value);
-                    let handler_key = key.clone();
-                    self.control_subscriptions.push(cx.subscribe_in(
-                        &state,
-                        window,
-                        move |this, state, event: &InputEvent, window, cx| {
+                    let subscription =
+                        cx.subscribe_in(&state, window, move |this, state, event: &InputEvent, window, cx| {
                             if matches!(event, InputEvent::Change) {
                                 let text = state.read(cx).value().to_string();
-                                this.edit_text(&handler_key, &text, window, cx);
+                                this.edit_text(&key, &text, window, cx);
                             }
-                        },
-                    ));
-                    self.lines.insert(key, state);
+                        });
+                    self.lines.insert(slot, Held::new(state, subscription));
                 }
                 Kind::Area => {
                     let value = fields::text_value(&self.doc, &self.selected, &key);
+                    if let Some(held) = self.areas.get(&slot) {
+                        if held.state.read(cx).value().as_ref() != value {
+                            held.state.update(cx, |state, cx| state.set_value(value, window, cx));
+                        }
+                        continue;
+                    }
                     let state = area_entity(window, cx, &value);
-                    let handler_key = key.clone();
-                    self.control_subscriptions.push(cx.subscribe_in(
-                        &state,
-                        window,
-                        move |this, state, event: &InputEvent, window, cx| {
+                    let subscription =
+                        cx.subscribe_in(&state, window, move |this, state, event: &InputEvent, window, cx| {
                             if matches!(event, InputEvent::Change) {
                                 let text = state.read(cx).value().to_string();
-                                this.edit_text(&handler_key, &text, window, cx);
+                                this.edit_text(&key, &text, window, cx);
                             }
-                        },
-                    ));
-                    self.areas.insert(key, state);
+                        });
+                    self.areas.insert(slot, Held::new(state, subscription));
                 }
                 Kind::Choice => {
-                    let options = fields::choice_options(
-                        &self.doc,
-                        &self.selected,
-                        &key,
-                        &self.content_types,
-                        &self.workflows,
-                    );
+                    let entries =
+                        fields::choice_options(&self.doc, &self.selected, &key, &self.content_types, &self.workflows);
                     let current = fields::choice_value(&self.doc, &self.selected, &key);
+                    if let Some(held) = self.choices.get(&slot).filter(|held| held.entries == entries) {
+                        if held.state.read(cx).selected_value().is_none_or(|value| *value != current) {
+                            let current = SharedString::from(current);
+                            held.state.update(cx, |state, cx| state.set_selected_value(&current, window, cx));
+                        }
+                        continue;
+                    }
                     let pairs: Vec<(&str, &str)> =
-                        options.iter().map(|(value, title)| (value.as_str(), title.as_str())).collect();
+                        entries.iter().map(|(value, title)| (value.as_str(), title.as_str())).collect();
                     let state = parts::choice_state(&pairs, &current, window, cx);
-                    let handler_key = key.clone();
-                    self.control_subscriptions.push(cx.subscribe_in(
+                    let subscription = cx.subscribe_in(
                         &state,
                         window,
                         move |this, _, event: &SelectEvent<Vec<parts::Choice>>, window, cx| {
                             if let SelectEvent::Confirm(Some(value)) = event {
-                                this.edit_choice(&handler_key, &value.to_string(), window, cx);
+                                this.edit_choice(&key, value, window, cx);
                             }
                         },
-                    ));
-                    self.choices.insert(key, state);
+                    );
+                    self.choices.insert(slot, Held { entries, ..Held::new(state, subscription) });
                 }
             }
         }
-        self.list_searches.clear();
-        for id in pd::canvas_order(&self.doc) {
-            let shows_search = pd::component_kind_of(&self.doc, &id).as_deref() == Some("list")
-                && pd::component_property(&self.doc, &id, "showSearch").as_bool() == Some(true);
-            if shows_search {
-                let state = text_entity(window, cx, "");
-                self.control_subscriptions.push(cx.subscribe_in(
-                    &state,
-                    window,
-                    |_, _, event: &InputEvent, _, cx| {
-                        if matches!(event, InputEvent::Change) {
-                            cx.notify();
-                        }
-                    },
-                ));
-                self.list_searches.insert(id, state);
+        let searched: Vec<String> = order
+            .into_iter()
+            .filter(|id| {
+                pd::component_kind_of(&self.doc, id).as_deref() == Some("list")
+                    && pd::component_property(&self.doc, id, "showSearch").as_bool() == Some(true)
+            })
+            .collect();
+        self.list_searches.retain(|id, _| searched.contains(id));
+        for id in searched {
+            if self.list_searches.contains_key(&id) {
+                continue;
             }
+            let state = text_entity(window, cx, "");
+            let subscription = cx.subscribe_in(&state, window, |_, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            });
+            self.list_searches.insert(id, Held::new(state, subscription));
         }
         cx.notify();
     }
 
-    /// Writes a line or area control into the document. Typing does not rebuild the controls,
+    /// Writes a line or area control into the document. Typing does not touch the controls,
     /// so the field keeps its focus.
     fn edit_text(&mut self, key: &str, text: &str, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(next) = fields::write_text(&self.doc, &self.selected, key, text, self.is_stored()) else {
@@ -402,6 +449,10 @@ impl PageEditor {
     }
 
     fn edit_choice(&mut self, key: &str, value: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if key == "source" && value == pd::PAGE_TYPE && !self.is_stored() {
+            cx.emit(BlankPage);
+            return;
+        }
         let Some(next) = fields::write_choice(&self.doc, &self.selected, key, value, &self.content_types, &self.workflows)
         else {
             return;
@@ -414,19 +465,19 @@ impl PageEditor {
         if changes_source {
             self.refresh_previews(cx);
         }
-        // The choice that changed is inside its own event. Rebuilding after the event is safe.
-        cx.defer_in(window, |this, window, cx| this.rebuild_controls(window, cx));
+        // The choice that changed is inside its own event. Changing it after the event is safe.
+        cx.defer_in(window, |this, window, cx| this.update_controls(window, cx));
         cx.notify();
     }
 
     /// Applies an edit made by a switch, button or the canvas. Their controls may change, so
-    /// the inspector is rebuilt.
+    /// the inspector is brought up to date.
     fn apply(&mut self, next: Value, window: &mut Window, cx: &mut Context<Self>) {
         if next == self.doc {
             return;
         }
         self.doc = next;
-        self.rebuild_controls(window, cx);
+        self.update_controls(window, cx);
     }
 
     fn edit_json(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -440,7 +491,7 @@ impl PageEditor {
                 }
                 self.json_error = None;
                 self.doc = next;
-                self.rebuild_controls(window, cx);
+                self.update_controls(window, cx);
             }
             Ok(_) => self.json_error = Some("The page document must be a JSON object.".into()),
             Err(error) => self.json_error = Some(error.to_string()),

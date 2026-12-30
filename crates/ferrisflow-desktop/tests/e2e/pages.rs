@@ -1,29 +1,52 @@
+//! Making pages: in the builder for a page of its own, in the view editor for a content type's entries.
+
 use crate::harness::Ui;
-use gpui_kit::TestAppContext;
+use ferrisflow_client::Backend;
+use gpui_kit::{Role, TestAppContext};
+
+fn open_builder(ui: &mut Ui) {
+    ui.go("Pages");
+    ui.click("New page");
+    ui.wait_for_label("Components");
+}
+
+/// Adds a component from the palette, then shows the layers again.
+fn add(ui: &mut Ui, component: &str) {
+    find(ui, component);
+    ui.click_role(Role::Button, component);
+    ui.click("Layers");
+}
+
+fn find(ui: &mut Ui, component: &str) {
+    ui.click("Components");
+    rewrite(ui, "Find a component", component);
+}
+
+/// Replaces what a field says.
+fn rewrite(ui: &mut Ui, label: &str, text: &str) {
+    ui.click(label);
+    ui.press("secondary-a");
+    ui.type_text(text);
+}
 
 /// Start a new page named `name` with one heading reading `heading`, and save it. The list
 /// shows the saved page through its row actions, since a row's name is not a label.
 fn create_page(ui: &mut Ui, name: &str, heading: &str) {
-    ui.go("Pages");
-    ui.click("New page");
-    ui.wait_for_label("Add…");
-    ui.click("Title");
-    ui.press("secondary-a");
-    ui.type_text(name);
-    ui.click("Add…");
-    ui.click("Heading · Title text");
-    ui.click("Text");
-    ui.press("secondary-a");
-    ui.type_text(heading);
+    open_builder(ui);
+    rewrite(ui, "Title", name);
+    add(ui, "Heading");
+    rewrite(ui, "Text", heading);
     ui.click("Save");
     ui.wait_for_label(&format!("Edit {name}"));
 }
 
 #[gpui_kit::test]
-async fn a_page_built_from_the_add_menu_is_saved_and_listed(cx: &mut TestAppContext) {
+async fn a_page_built_from_the_palette_is_saved_and_listed(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx).await;
     create_page(&mut ui, "Team home", "Welcome");
-    assert!(!ui.has("Add…"), "saving a new page returns to the list");
+    assert!(!ui.has("Components"), "saving a new page returns to the list");
+    ui.click("Open Team home");
+    ui.wait_for_text("Welcome");
 }
 
 #[gpui_kit::test]
@@ -38,16 +61,26 @@ async fn a_page_card_names_its_kind_and_its_content_type(cx: &mut TestAppContext
 #[gpui_kit::test]
 async fn a_page_needs_a_name_before_it_is_saved(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx).await;
-    ui.go("Pages");
-    ui.click("New page");
-    ui.wait_for_label("Add…");
+    open_builder(&mut ui);
     ui.click("Title");
     ui.press("secondary-a");
     ui.press("backspace");
     ui.click("Save");
     ui.settle();
-    assert!(ui.has("Add…"), "a blank name must keep the editor open");
-    assert!(!ui.has("New page"), "nothing should be saved without a name");
+    assert!(ui.has("Components"), "a blank name must keep the editor open");
+}
+
+#[gpui_kit::test]
+async fn a_page_that_would_not_work_is_not_saved(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    open_builder(&mut ui);
+    add(&mut ui, "Heading");
+    rewrite(&mut ui, "Text", "{{ data.nothing }}");
+    ui.click("Page settings");
+    ui.click("Save");
+    // The editor stays, on the component that has the problem.
+    ui.wait_for_label("Remove component");
+    assert_eq!(ui.value_of("Text").as_deref(), Some("{{ data.nothing }}"));
 }
 
 #[gpui_kit::test]
@@ -55,25 +88,23 @@ async fn a_saved_page_opens_for_editing_with_its_name(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx).await;
     create_page(&mut ui, "Team home", "Welcome");
     ui.click("Edit Team home");
-    ui.wait_for_label("Add…");
+    ui.wait_for_label("Components");
     assert_eq!(ui.value_of("Title").as_deref(), Some("Team home"));
     ui.click("Save");
     ui.wait_for_label("Edit Team home");
-    assert!(!ui.has("Add…"), "saving a stored page returns to the list");
+    assert!(!ui.has("Components"), "saving a stored page returns to the list");
 }
 
 #[gpui_kit::test]
-async fn a_heading_can_be_removed_from_the_canvas(cx: &mut TestAppContext) {
+async fn a_heading_can_be_removed_and_brought_back(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx).await;
-    ui.go("Pages");
-    ui.click("New page");
-    ui.wait_for_label("Add…");
-    ui.click("Add…");
-    ui.click("Heading · Title text");
-    ui.wait_for_label("Remove component");
+    open_builder(&mut ui);
+    add(&mut ui, "Heading");
+    rewrite(&mut ui, "Text", "Welcome");
     ui.click("Remove component");
-    ui.wait_until_gone("Remove component");
-    assert!(ui.has("Add…"), "the editor stays open after removing an element");
+    ui.wait_until_gone("Welcome on the canvas");
+    ui.click("Undo");
+    ui.wait_for_label("Welcome on the canvas");
 }
 
 #[gpui_kit::test]
@@ -88,62 +119,123 @@ async fn a_stored_page_can_be_removed_from_the_list(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn an_element_moves_up_the_canvas_from_the_inspector(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx).await;
-    ui.go("Pages");
-    ui.click("New page");
-    ui.wait_for_label("Add…");
-    ui.click("Add…");
-    ui.click("Heading · Title text");
-    ui.click("Add…");
-    ui.click("Text · Paragraph");
+    open_builder(&mut ui);
+    add(&mut ui, "Heading");
+    rewrite(&mut ui, "Text", "First");
+    add(&mut ui, "Text");
+    rewrite(&mut ui, "Text", "Second");
     // The paragraph is last, so it can move up but not down.
-    ui.wait_for_label("Move up");
-    assert!(!ui.has("Move down"), "the last element has nothing below it");
+    assert!(ui.disabled("Move down") && !ui.disabled("Move up"));
     ui.click("Move up");
-    // Now it is first, so the only move left is down.
-    ui.wait_until_gone("Move up");
-    assert!(ui.has("Move down"), "the first element can move down");
+    assert!(ui.disabled("Move up") && !ui.disabled("Move down"));
+    let (first, second) = (ui.center_of("First on the canvas"), ui.center_of("Second on the canvas"));
+    assert!(second.1 < first.1, "the second one is drawn above the first now");
 }
 
 #[gpui_kit::test]
-async fn preview_shows_the_page_without_the_inspector(cx: &mut TestAppContext) {
+async fn preview_shows_the_page_without_the_panels(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx).await;
-    ui.go("Pages");
-    ui.click("New page");
-    ui.wait_for_label("Add…");
-    ui.click("Add…");
-    ui.click("Heading · Title text");
-    ui.wait_for_label("Remove component");
+    open_builder(&mut ui);
+    add(&mut ui, "Heading");
+    rewrite(&mut ui, "Text", "Welcome");
     ui.click("Preview");
-    ui.wait_until_gone("Remove component");
+    ui.wait_until_gone("Layers");
+    assert!(!ui.has("Remove component") && !ui.has("Welcome on the canvas"));
+    ui.wait_for_text("Welcome");
     ui.click("Build");
     ui.wait_for_label("Remove component");
 }
 
 #[gpui_kit::test]
-async fn an_element_dragged_onto_another_takes_its_place(cx: &mut TestAppContext) {
+async fn a_component_dragged_from_the_palette_lands_where_it_is_dropped(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx).await;
-    ui.go("Pages");
-    ui.click("New page");
-    ui.wait_for_label("Add…");
-    ui.click("Add…");
-    ui.click("Heading · Title text");
-    ui.click("Add…");
-    ui.click("Text · Paragraph");
-    ui.wait_for_label("Drag Text");
-    // The paragraph starts last, so it can move up but not down.
-    ui.wait_for_label("Move up");
-    ui.drag_label_onto("Drag Text", "Drag Heading");
-    // Dropped onto the heading, the paragraph now comes first and stays selected.
-    ui.wait_until_gone("Move up");
-    assert!(ui.has("Move down"), "the dragged paragraph should now sit first on the canvas");
+    open_builder(&mut ui);
+    add(&mut ui, "Group box");
+    rewrite(&mut ui, "Title", "Summary");
+    find(&mut ui, "Heading");
+    ui.drag_label_onto("Heading", "Summary on the canvas");
+    ui.click("Layers");
+    rewrite(&mut ui, "Text", "Inside");
+    let (group, heading) = (ui.center_of("Summary on the canvas"), ui.center_of("Inside on the canvas"));
+    // It is in the box and not after it.
+    ui.click_role(Role::TreeItem, "Summary");
+    ui.click("Close Summary");
+    assert!(!ui.has_role(Role::TreeItem, "Inside"), "closing the box's layer hides what is in it");
+    assert!((group.0 - heading.0).abs() < 400. && (group.1 - heading.1).abs() < 100.);
 }
 
 #[gpui_kit::test]
-async fn the_grid_outline_can_be_shown_and_hidden_while_building(cx: &mut TestAppContext) {
+async fn the_page_is_drawn_as_wide_as_the_chosen_size(cx: &mut TestAppContext) {
+    let mut ui = Ui::start_with_width(cx, 1600.).await;
+    open_builder(&mut ui);
+    add(&mut ui, "Grid");
+    add(&mut ui, "Stat card");
+    add(&mut ui, "Stat card");
+    // The starting grid has one column on a phone and more on a wide page.
+    let rows = |ui: &mut Ui| {
+        let tops = ui.with(|window, _| {
+            use gpui_kit::test::TestQueryExt as _;
+            window.find_all_by_label("Total on the canvas").iter().map(|e| f32::from(e.bounds().top())).collect::<Vec<_>>()
+        });
+        assert_eq!(tops.len(), 2);
+        if tops[0] == tops[1] { 1 } else { 2 }
+    };
+    assert_eq!(rows(&mut ui), 1);
+    ui.click("Compact width");
+    assert_eq!(rows(&mut ui), 2);
+    ui.click("Full width");
+    assert_eq!(rows(&mut ui), 1);
+}
+
+#[gpui_kit::test]
+async fn a_page_is_shown_as_rust_code_to_copy(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx).await;
+    open_builder(&mut ui);
+    rewrite(&mut ui, "Title", "Team home");
+    add(&mut ui, "Heading");
+    rewrite(&mut ui, "Text", "Welcome");
+    ui.click("Export Rust…");
+    ui.wait_for_label("Exported Rust code");
+    let code = ui.value_of("Exported Rust code").unwrap_or_default();
+    assert!(code.contains("impl RenderOnce for TeamHome") && code.contains("\"Welcome\""), "{code}");
+    ui.click("Copy code");
+    let copied = ui.with(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied.as_deref(), Some(code.as_str()));
+}
+
+#[gpui_kit::test]
+async fn a_narrow_window_shows_one_part_of_the_builder_at_a_time(cx: &mut TestAppContext) {
+    let mut ui = Ui::start_with_width(cx, 820.).await;
     ui.go("Pages");
     ui.click("New page");
+    ui.wait_for_label("Layers and components");
+    ui.click("Layers and components");
+    find(&mut ui, "Heading");
+    ui.click_role(Role::Button, "Heading");
+    ui.click_role(Role::Button, "Settings");
+    rewrite(&mut ui, "Text", "Welcome");
+    ui.click_role(Role::Button, "Page");
+    ui.wait_for_label("Welcome on the canvas");
+}
+
+async fn install_library(backend: &dyn Backend) {
+    let package = include_str!("../../../ferrisflow-server/tests/fixtures/library.plugin.json");
+    backend.install_plugin(&serde_json::from_str(package).unwrap()).await.unwrap();
+}
+
+/// Starts a view of a content type, which opens the view editor.
+async fn open_view_editor(ui: &mut Ui<'_>) {
+    install_library(&*ui.backend()).await;
+    open_builder(ui);
+    ui.click("Source");
+    ui.click("Books");
     ui.wait_for_label("Add…");
+}
+
+#[gpui_kit::test]
+async fn a_content_type_as_the_source_opens_the_view_editor_and_a_blank_page_leaves_it(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    open_view_editor(&mut ui).await;
     ui.click("Show grid");
     ui.wait_for_label("Hide grid");
     ui.click("Hide grid");
@@ -151,14 +243,16 @@ async fn the_grid_outline_can_be_shown_and_hidden_while_building(cx: &mut TestAp
     // The grid is a build-time aid, so it is not offered in the preview.
     ui.click("Preview");
     ui.wait_until_gone("Show grid");
+    ui.click("Build");
+    ui.click("Source");
+    ui.click("Blank page");
+    ui.wait_for_label("Components");
 }
 
 #[gpui_kit::test]
-async fn a_list_with_search_takes_text_in_its_search_box(cx: &mut TestAppContext) {
+async fn a_list_in_a_view_takes_text_in_its_search_box(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx).await;
-    ui.go("Pages");
-    ui.click("New page");
-    ui.wait_for_label("Add…");
+    open_view_editor(&mut ui).await;
     ui.click("Add…");
     ui.click("List · Static items or workflow output");
     ui.wait_for_label("Items (JSON array)");
@@ -179,7 +273,7 @@ async fn a_page_made_public_stays_public_when_it_is_opened_again(cx: &mut TestAp
     create_page(&mut ui, "Team home", "Welcome");
     for (before, after) in [(false, true), (true, false)] {
         ui.click("Edit Team home");
-        ui.wait_for_label("Add…");
+        ui.wait_for_label("Components");
         ui.click("JSON");
         ui.wait_for_label("Page document");
         let stored = ui.value_of("Page document").unwrap_or_default();

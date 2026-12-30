@@ -69,3 +69,66 @@ async fn unknown_view_types_are_refused() {
     let result = core.content_views().create("core.page", view).await;
     assert!(matches!(result, Err(CoreError::Invalid(message)) if message.contains("unsupported view type")));
 }
+
+fn echo_workflow(name: &str, metadata: Value) -> ferrisflow_core::models::workflow::WorkflowCreate {
+    let definition = json!({
+        "document": { "dsl": "1.0.0", "namespace": "tests", "name": name, "version": "1.0.0", "metadata": metadata },
+        "do": [{ "answer": { "set": { "got": "${ . }", "rows": [{ "name": "Ada" }] } } }],
+    });
+    ferrisflow_core::models::workflow::WorkflowCreate {
+        active: true,
+        definition_json: definition.to_string(),
+        description: None,
+        name: name.to_owned(),
+        version: 1,
+    }
+}
+
+fn typed_page(id: &str, workflow: &str, action: &str) -> Value {
+    let mut page = standalone_page(id, id);
+    page["schemaVersion"] = json!(2);
+    page["params"] = json!([{ "name": "region" }]);
+    page["state"] = json!({ "query": "" });
+    page["data"] = json!([{
+        "id": "people", "type": "workflow", "workflow": { "namespace": "tests", "name": workflow },
+        "input": { "region": "{{ params.region }}", "query": "{{ state.query }}" },
+    }]);
+    page["root"] = json!({ "id": "root", "component": "v_flex", "children": [{
+        "id": "go", "component": "Button", "props": { "label": "Go", "onClick": {
+            "type": "workflow", "workflow": { "namespace": "tests", "name": action },
+        } },
+    }] });
+    page
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_typed_page_loads_its_data_with_its_parameters() {
+    use ferrisflow_core::services::page_data::PageAddress;
+    let core = open().await;
+    core.workflows().create(echo_workflow("people", json!({ "exposedTo": ["view"] }))).await.unwrap();
+    core.workflows().create(echo_workflow("wipe", json!({}))).await.unwrap();
+    let views = core.content_views();
+    let id = views.create("core.page", typed_page("home", "people", "wipe")).await.unwrap().record_id;
+
+    let context = json!({ "params": { "region": "north" }, "state": { "query": "a" }, "form": { "query": "no" } });
+    let data = core.page_data().load(&PageAddress::Stored(id), "people", &context).await.unwrap();
+    assert_eq!(data["output"]["got"], json!({ "region": "north", "query": "a" }), "{data}");
+    assert!(core.workflows().executions().await.unwrap().is_empty(), "loading a page is not a run people made");
+    let missing = core.page_data().load(&PageAddress::Stored(id), "go", &context).await;
+    assert!(matches!(missing, Err(CoreError::NotFound(_))), "an action is not data");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_typed_page_needs_workflows_that_exist_and_are_open_to_pages() {
+    let core = open().await;
+    core.workflows().create(echo_workflow("people", json!({ "exposedTo": ["view"] }))).await.unwrap();
+    core.workflows().create(echo_workflow("wipe", json!({}))).await.unwrap();
+    let views = core.content_views();
+    let refused = views.create("core.page", typed_page("a", "wipe", "wipe")).await.unwrap_err().to_string();
+    assert!(refused.contains("not available to pages"), "{refused}");
+    let refused = views.create("core.page", typed_page("a", "people", "gone")).await.unwrap_err().to_string();
+    assert!(refused.contains("no active workflow “gone”"), "{refused}");
+    let mut broken = typed_page("a", "people", "wipe");
+    broken["root"]["children"][0]["props"]["colour"] = json!("#ff0000");
+    assert!(matches!(views.create("core.page", broken).await, Err(CoreError::Invalid(_))));
+}

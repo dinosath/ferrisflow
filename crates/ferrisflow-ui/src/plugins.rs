@@ -96,6 +96,7 @@ fn provides(plugin: &Plugin) -> String {
     let parts: Vec<String> = [
         (count(manifest, "views"), "view"),
         (count(manifest, "pages"), "page"),
+        (count(manifest, "widgets"), "widget"),
         (count(manifest, "themes"), "theme"),
         (menu, "menu item"),
     ]
@@ -489,8 +490,8 @@ mod tests {
 
     #[test]
     fn summarises_what_a_plugin_provides() {
-        let manifest = serde_json::json!({ "views": [{}, {}], "menuItems": [{}] });
-        assert_eq!(provides(&plugin(manifest)), "2 views · 1 menu item");
+        let manifest = serde_json::json!({ "views": [{}, {}], "widgets": [{}], "menuItems": [{}] });
+        assert_eq!(provides(&plugin(manifest)), "2 views · 1 widget · 1 menu item");
         assert_eq!(provides(&plugin(serde_json::json!({}))), "");
     }
 }

@@ -1,7 +1,7 @@
 //! The inspector: the properties of the page, its content, or the selected component.
 
 use super::fields::{self, CONTENT, Kind, PAGE};
-use super::{PageEditor, is_json};
+use super::{Held, PageEditor, is_json};
 use ferrisflow_client::page_document::{self as pd, component_label, set_sparse_setting, view_kind_label};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _,
@@ -71,10 +71,10 @@ impl PageEditor {
 
     /// A line, area or drop-down control by key, if the selection has it.
     fn control(&self, key: &str, label: &'static str, cx: &Context<Self>) -> Option<AnyElement> {
-        if let Some(state) = self.lines.get(key) {
+        if let Some(Held { state, .. }) = self.lines.get(&self.slot(key)) {
             return Some(labelled(label, Input::new(state).aria_label(label).into_any_element(), cx));
         }
-        if let Some(state) = self.areas.get(key) {
+        if let Some(Held { state, .. }) = self.areas.get(&self.slot(key)) {
             let mut column = v_flex().w_full().gap_1().child(
                 div()
                     .text_sm()
@@ -96,8 +96,8 @@ impl PageEditor {
             }
             return Some(column.into_any_element());
         }
-        if let Some(state) = self.choices.get(key) {
-            return Some(labelled(label, Select::new(state).w_full().into_any_element(), cx));
+        if let Some(Held { state, .. }) = self.choices.get(&self.slot(key)) {
+            return Some(labelled(label, Select::new(state).w_full().accessibility_label(label).into_any_element(), cx));
         }
         None
     }

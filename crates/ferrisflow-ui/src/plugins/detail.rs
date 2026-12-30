@@ -29,10 +29,11 @@ use serde_json::{Value, json};
 use std::rc::Rc;
 
 /// The parts of a manifest that the screen counts and lists, with their labels.
-const KINDS: [(&str, &str); 6] = [
+const KINDS: [(&str, &str); 7] = [
     ("Database schemas", "databases"),
     ("Workflows", "workflows"),
     ("Pages", "pages"),
+    ("Widgets", "widgets"),
     ("Themes", "themes"),
     ("Menu items", "menuItems"),
     ("Views", "views"),

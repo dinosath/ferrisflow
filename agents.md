@@ -42,6 +42,7 @@ Anything checked by hand in the running app must also exist as a test, in the sa
   - Test the failure case too (blank name, invalid input), not only the happy path.
   - After writing a test, break the code under test once and confirm the test fails.
   - Text without an accessible label cannot be asserted; add a label to the control instead of testing pixels.
+- Pages are typed JSON (`schemaVersion: 2`). `crates/gpui-kit-json` holds the format, the renderer (feature `render`) and the Rust export, and must not depend on a Ferrisflow crate. `page_screen` shows a page, `page_builder` edits one, `page_editor` edits the older views of a content type. After a change to the export run `UPDATE_EXPORTED=1 cargo test -p gpui-kit-json --features render --test export` and read the difference.
 - The real binary can be driven with the `driver` feature. Run `crates/ferrisflow-desktop/e2e/smoke.txt` with `FERRISFLOW_DATA_DIR=$(mktemp -d) GPUI_KIT_DRIVER=stdin GPUI_KIT_DRIVER_SIZE=1300x800 cargo run -q -p ferrisflow-desktop --features driver < crates/ferrisflow-desktop/e2e/smoke.txt`. It needs a display and starts with `wait 6000` because a cold build races start-up. Screenshots are not supported on every platform; `click label:zzz` lists the visible labels.
 
 ## Building and checking

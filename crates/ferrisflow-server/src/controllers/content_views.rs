@@ -1,10 +1,11 @@
 use crate::{app_state::AppState, error::api_error};
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     routing::get,
 };
+use ferrisflow_core::services::page_data::PageAddress;
 use serde_json::Value;
 
 type ApiResult<T> = Result<T, (StatusCode, Json<Value>)>;
@@ -32,6 +33,8 @@ pub fn routes() -> Router<AppState> {
             "/api/content-views/{record_id}",
             get(read_view_record).put(update_view_record).delete(delete_view_record),
         )
+        .route("/api/content-views/{record_id}/data/{source}", get(load_page_data))
+        .route("/api/plugins/{uid}/pages/{page}/data/{source}", get(load_plugin_page_data))
         .route("/api/content-types/{uid}/views", get(list_views).post(create_view))
         .route(
             "/api/content-types/{uid}/views/{view_id}",
@@ -41,6 +44,34 @@ pub fn routes() -> Router<AppState> {
             "/api/content-types/{uid}/views/{view_id}/workflows/{slot}/execute",
             axum::routing::post(execute_view_workflow),
         )
+}
+
+/// What a page's data sources may use: its parameters and state, as JSON in `context`.
+#[derive(Default, serde::Deserialize)]
+pub struct PageContext {
+    #[serde(default)]
+    context: String,
+}
+
+impl PageContext {
+    pub fn value(&self) -> Value {
+        serde_json::from_str(&self.context).unwrap_or_default()
+    }
+}
+
+async fn load_page_data(
+    State(state): State<AppState>, Path((record_id, source)): Path<(i32, String)>, Query(context): Query<PageContext>,
+) -> ApiResult<Json<Value>> {
+    let data = state.page_data().load(&PageAddress::Stored(record_id), &source, &context.value()).await;
+    data.map(Json).map_err(api_error)
+}
+
+async fn load_plugin_page_data(
+    State(state): State<AppState>, Path((uid, page, source)): Path<(String, String, String)>,
+    Query(context): Query<PageContext>,
+) -> ApiResult<Json<Value>> {
+    let data = state.page_data().load(&PageAddress::Plugin { uid, page }, &source, &context.value()).await;
+    data.map(Json).map_err(api_error)
 }
 
 async fn list_views(

@@ -49,6 +49,11 @@ async fn list(
     Ok((StatusCode::OK, headers, Json(page.items)))
 }
 
+/// Every active workflow without its definition, for choosing one.
+async fn summaries(State(state): State<AppState>) -> Result<impl IntoResponse, ApiError> {
+    state.page_data().workflows().await.map(Json).map_err(api_error)
+}
+
 async fn create(
     State(state): State<AppState>, Json(input): Json<WorkflowCreate>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -273,6 +278,7 @@ async fn fetch_definition(
 pub fn routes() -> axum::Router<AppState> {
     axum::Router::new()
         .route("/api/workflows", get(list).post(create))
+        .route("/api/workflows/summaries", get(summaries))
         .route("/api/workflows/validate", post(validate_ows))
         .route("/api/workflows/fetch", post(fetch_definition))
         .route("/api/database/tables", get(database_tables))

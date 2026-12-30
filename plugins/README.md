@@ -88,3 +88,45 @@ imported and exported, and `exportPlugin: "content-type"` packages a content typ
 (a REST path) with `match: {field, equals}`. `label` and `detail` are templates,
 `order` a number field, `search` adds a filter, and `body` opens an item in a reader,
 titled by `heading`, with `first` and `latest` buttons.
+
+## Pages
+
+`pages` holds pages written as typed JSON. `examples/plugins/reading-log.json` is a whole
+plugin to start from: a dashboard, forms, a page about one record and a widget. Import it on
+the Plugins screen. The page builder writes the same format, so the easiest way to make a
+page is to build it in the app and copy its JSON.
+
+A page has `schemaVersion: 2`, an `id`, a `name`, `data`, `root` and, when it needs them,
+`params`, `state` and `overlays`. It opens at `/plugins/<plugin>/pages/<id>`; the values of
+its `params` follow as further parts of the address, in order, so `params: [{"name":"id"}]`
+reads `42` from `/plugins/<plugin>/pages/book/42` as `{{ params.id }}`.
+
+- **Nodes** are `{id, component, props, style, children}`. Components and their settings
+  have the names of GPUI Kit. `style` takes tokens such as `"gap": 4`, `"text": "text_xl"`
+  or `"color": "muted_foreground"`, never a color code or a position.
+- **Data** is loaded from a `workflow`, or from a `collection` (a content type). A workflow
+  must be exposed to views (`"exposedTo": ["view"]` in `document.metadata`) or answer a
+  `GET` route. Each source loads on its own, and what shows it says when it is loading,
+  empty or failed.
+- **Expressions** are `{{ data.<source>.<field> }}`, `{{ form.<control> }}`,
+  `{{ item.<field> }}`, `{{ params.<name> }}`, `{{ state.<name> }}`, `{{ props.<input> }}`
+  and, after a workflow ran, `{{ result.<field> }}`. A filter may follow: `count`,
+  `sum: <field>`, `number`, `json` or `default: "text"`. There is no other code in a page.
+- **Actions** run a workflow and nothing else changes data. `input` maps values, `confirm`
+  asks first, and `then` lists what follows: `refresh`, `notify`, `close`, `navigate`,
+  `showOutput`, `setState` or `resetForm`. `open`, `close`, `navigate`, `setState` and
+  `refresh` also work without a workflow. An optional number or date that was left empty
+  is not sent. Visitors can look at a public page, but not run its actions.
+
+A page may still name a view with `{"id", "view"}`, and pages in the first format
+(`"source": "core.page"`) are converted when they open.
+
+## Widgets
+
+`widgets` holds parts that pages can reuse. A widget has an `id`, a `name`, `inputs`
+(`{name, label, type, default}`) and a `root` like that of a page. It reads its inputs as
+`{{ props.<name> }}`, and a `Slot` node marks where the children it is given go. Widgets of
+enabled plugins are in the page builder under Plugin widgets, and any page can use one with
+`{"component": "Widget", "props": {"name": "<plugin>/<widget>", "inputs": {...}}}`.
+
+Typed pages and widgets are checked on import, so a mistake is reported with its place.

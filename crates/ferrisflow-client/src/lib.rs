@@ -11,6 +11,8 @@ pub mod history;
 pub mod meta;
 pub mod ows_canvas;
 pub mod page_document;
+pub mod page_inspector;
+pub mod page_migration;
 pub mod page_preview;
 pub mod plugin_contents;
 pub mod runs;
@@ -35,7 +37,7 @@ pub use local::LocalBackend;
 pub use types::{
     AiProvider, AiProviderDraft, AuthOptions, ChatReply, Credential, CredentialDraft, CredentialField,
     CredentialFieldType, CredentialKind, EncryptionStatus, KeyRotation, Variable, VariableDraft, ChatTurn, ContentView, Labels, DatabaseTables, Execution,
-    ExecutionStep, ListQuery, MenuItem, NextRuns, Page, Plugin, Principal, PublicContent, PublicWorkflow, RunOutcome, TableImport, TableRecords, User, UserDraft, Validation, Workflow, WorkflowDraft, WorkflowRevision, DeletedWorkflow,
+    ExecutionStep, ListQuery, MenuItem, NextRuns, Page, PageAddress, Plugin, Principal, PublicContent, PublicWorkflow, RunOutcome, TableImport, TableRecords, User, UserDraft, Validation, Workflow, WorkflowDraft, WorkflowRevision, WorkflowSummary, DeletedWorkflow,
 };
 
 use async_trait::async_trait;
@@ -43,6 +45,15 @@ use serde_json::Value;
 
 /// Result type returned by every backend call.
 pub type BackendResult<T> = Result<T, BackendError>;
+
+/// The output in the reply to loading a page's data, or why there is none.
+fn page_output(mut reply: Value) -> BackendResult<Value> {
+    if reply["success"] == true {
+        return Ok(reply["output"].take());
+    }
+    let message = reply["error"].as_str().unwrap_or("The workflow failed.");
+    Err(BackendError::new(ErrorKind::Failed, message))
+}
 
 /// Where a backend keeps its data, which decides what the UI offers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,6 +101,10 @@ pub trait Backend {
     async fn fetch_workflow_url(&self, url: &str) -> BackendResult<String>;
     async fn validate_workflow(&self, definition_json: &str) -> BackendResult<Validation>;
     async fn run_workflow(&self, id: i32, input: Option<Value>) -> BackendResult<RunOutcome>;
+    /// Every active workflow without its definition, in one call.
+    async fn workflow_summaries(&self) -> BackendResult<Vec<WorkflowSummary>>;
+    /// Loads one data source of a stored page. `context` holds the page's `params` and `state`.
+    async fn page_data(&self, page: &PageAddress, source: &str, context: &Value) -> BackendResult<Value>;
     /// Runs a definition without saving it as a workflow. The run is kept in the history.
     async fn run_definition(&self, definition_json: &str, input: Option<Value>) -> BackendResult<RunOutcome>;
 

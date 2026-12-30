@@ -4,18 +4,19 @@
 //! middleware asks [`respond`] before it turns an unauthenticated read away. The normal handlers
 //! never see such a request, so a new route is private until it is added here on purpose.
 
+use super::content_views::PageContext;
 use crate::app_state::AppState;
 use axum::{
     Json, Router,
     body::{Body, to_bytes},
-    extract::State,
+    extract::{Query, State},
     http::{Method, Request, StatusCode, header},
     response::{IntoResponse, Response},
     routing::get,
 };
 use ferrisflow_core::{
     CoreError, CoreResult,
-    services::workflows::RestCall,
+    services::{page_data::PageAddress, workflows::RestCall},
 };
 use serde_json::{Value, json};
 
@@ -50,6 +51,11 @@ pub async fn respond(core: &AppState, request: Request<Body>) -> Option<Response
     }
 }
 
+/// The page's parameters and state, which a visitor's page sends along when it loads data.
+fn page_context(request: &Request<Body>) -> Value {
+    Query::<PageContext>::try_from_uri(request.uri()).map(|query| query.0.value()).unwrap_or_default()
+}
+
 async fn answer(core: &AppState, request: Request<Body>) -> CoreResult<Option<Value>> {
     let public = core.public();
     let path = request.uri().path().to_owned();
@@ -76,6 +82,14 @@ async fn answer(core: &AppState, request: Request<Body>) -> CoreResult<Option<Va
             Ok(id) => public.page(id).await,
             Err(_) => Ok(None),
         },
+        ["content-views" | "pages", id, "data", source] => match id.parse() {
+            Ok(id) => public.load_page_data(&PageAddress::Stored(id), source, &page_context(&request)).await,
+            Err(_) => Ok(None),
+        },
+        ["plugins", uid, "pages", page, "data", source] => {
+            let address = PageAddress::Plugin { uid: (*uid).to_owned(), page: (*page).to_owned() };
+            public.load_page_data(&address, source, &page_context(&request)).await
+        }
         ["content-type-registry"] => {
             let types = public.content_types().await?;
             Ok((!types.is_empty()).then(|| json!({ "success": true, "output": types })))

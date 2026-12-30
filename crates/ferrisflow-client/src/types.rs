@@ -418,6 +418,58 @@ pub struct UserDraft {
     pub password: Option<String>,
 }
 
+/// Where a page is stored, for loading its data.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum PageAddress {
+    /// A page someone made, by its record id.
+    Stored(i32),
+    /// A page a plugin brings.
+    Plugin { uid: String, page: String },
+}
+
+/// What a page needs to know about a workflow to use it, without its definition.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowSummary {
+    pub id: i32,
+    /// The name people gave it.
+    pub title: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    pub namespace: String,
+    pub name: String,
+    pub version: String,
+    /// The plugin that owns it.
+    #[serde(default)]
+    pub plugin: Option<String>,
+    /// Whether pages may load data from it.
+    pub loads: bool,
+    #[serde(default)]
+    pub input_schema: Option<serde_json::Value>,
+}
+
+impl WorkflowSummary {
+    /// The reference a page keeps to this workflow. Any version of it will do.
+    pub fn reference(&self) -> gpui_kit_json::WorkflowRef {
+        let mut reference = gpui_kit_json::WorkflowRef::default();
+        reference.namespace = self.namespace.as_str().into();
+        reference.name = self.name.as_str().into();
+        reference
+    }
+
+    /// The newest workflow a reference means.
+    pub fn newest<'a>(all: &'a [Self], reference: &gpui_kit_json::WorkflowRef) -> Option<&'a Self> {
+        let range = if reference.version.is_empty() { "*" } else { &*reference.version };
+        let range = semver::VersionReq::parse(range).ok()?;
+        all.iter()
+            .filter(|workflow| *workflow.name == *reference.name && *workflow.namespace == *reference.namespace)
+            .filter_map(|workflow| Some((semver::Version::parse(&workflow.version).ok()?, workflow)))
+            .filter(|(version, _)| range.matches(version))
+            .max_by(|(a, _), (b, _)| a.cmp(b))
+            .map(|(_, workflow)| workflow)
+    }
+}
+
 /// How a credential field is entered.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

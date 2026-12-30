@@ -9,7 +9,7 @@ use base64::Engine as _;
 use ferrisflow_core::{
     Core, OpenOptions,
     models::workflow::WorkflowCreate,
-    services::{ListQuery, users::UserInput},
+    services::{ListQuery, public::Visibility, users::UserInput},
 };
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
@@ -264,6 +264,72 @@ async fn a_public_page_loads_its_rows_but_runs_no_actions() {
     assert_denied(&app, Method::POST, &run("open", "pageAction"), Some(json!({}))).await;
     assert_denied(&app, Method::POST, &run("inner", "component-a"), Some(json!({}))).await;
     assert!(core.workflows().executions().await.unwrap().is_empty());
+}
+
+/// A page in the typed format with one data source and one button.
+fn typed_page(id: &str, visibility: &str, workflow: &str) -> Value {
+    let reference = json!({ "namespace": "tests", "name": workflow });
+    json!({
+        "schemaVersion": 2, "id": id, "source": "core.page", "type": "grid", "name": id, "visibility": visibility,
+        "options": { "showContent": false },
+        "data": [{ "id": "people", "type": "workflow", "workflow": reference }],
+        "root": { "id": "root", "component": "v_flex", "children": [{
+            "id": "go", "component": "Button",
+            "props": { "label": "Go", "onClick": { "type": "workflow", "workflow": reference } },
+        }] },
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_visitor_loads_the_data_of_a_public_typed_page_and_nothing_else() {
+    let (core, app) = open().await;
+    let view = json!({ "exposedTo": ["view"] });
+    let closed = json!({ "exposedTo": ["view"], "visibility": "private" });
+    core.workflows().create(workflow("people", "/api/people", view)).await.unwrap();
+    core.workflows().create(workflow("staff", "/api/staff", closed)).await.unwrap();
+    let views = core.content_views();
+    let open = views.create("core.page", typed_page("open", "public", "people")).await.unwrap().record_id;
+    let inner = views.create("core.page", typed_page("inner", "private", "people")).await.unwrap().record_id;
+    let staff = views.create("core.page", typed_page("staff", "public", "staff")).await.unwrap().record_id;
+    let data = |id: i32, source: &str| format!("/api/content-views/{id}/data/{source}?context=%7B%7D");
+
+    let (status, reply) = visit(&app, &data(open, "people")).await;
+    assert_eq!((status, &reply["output"]["rows"][0]["name"]), (StatusCode::OK, &json!("Ada")), "{reply}");
+    assert_denied(&app, Method::GET, &data(open, "go"), None).await;
+    assert_denied(&app, Method::GET, &data(inner, "people"), None).await;
+    assert_denied(&app, Method::GET, &data(staff, "people"), None).await;
+    assert_denied(&app, Method::POST, &data(open, "people"), Some(json!({}))).await;
+    assert_denied(&app, Method::POST, "/api/executions", Some(json!({ "workflow_id": 1 }))).await;
+    assert_denied(&app, Method::GET, "/api/workflows/summaries", None).await;
+
+    let (status, reply) = send(&app, Method::GET, &data(staff, "people"), None, true).await;
+    assert_eq!((status, &reply["success"]), (StatusCode::OK, &json!(true)), "{reply}");
+    let (_, summaries) = send(&app, Method::GET, "/api/workflows/summaries", None, true).await;
+    let people = summaries.as_array().unwrap().iter().find(|item| item["name"] == "people").unwrap();
+    assert_eq!((&people["namespace"], &people["loads"]), (&json!("tests"), &json!(true)));
+    assert!(people.get("definition_json").is_none(), "summaries stay light");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_page_loads_collections_as_its_plugin_allows() {
+    let (core, app) = open().await;
+    let mut package: Value = serde_json::from_str(include_str!("fixtures/library.plugin.json")).unwrap();
+    package["pages"].as_array_mut().unwrap().push(json!({
+        "schemaVersion": 2, "id": "shelf", "name": "Shelf",
+        "data": [{ "id": "books", "type": "collection", "collection": "library_book" }],
+        "root": { "id": "root", "component": "v_flex" },
+    }));
+    core.plugins().install(package).await.expect("install the library");
+    let book = json!({ "title": "Dune", "source": "https://example.com/dune" });
+    assert_eq!(send(&app, Method::POST, BOOKS, Some(book), true).await.0, StatusCode::OK);
+
+    let address = "/api/plugins/test.library/pages/shelf/data/books";
+    let (status, reply) = visit(&app, address).await;
+    assert_eq!((status, &reply["output"][0]["title"]), (StatusCode::OK, &json!("Dune")), "{reply}");
+    core.plugins().set_visibility("test.library", Visibility::Private).await.unwrap();
+    assert_denied(&app, Method::GET, address, None).await;
+    let (status, reply) = send(&app, Method::GET, address, None, true).await;
+    assert_eq!((status, &reply["output"][0]["title"]), (StatusCode::OK, &json!("Dune")), "{reply}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

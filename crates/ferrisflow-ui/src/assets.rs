@@ -7,25 +7,22 @@ use gpui_kit::{AssetSource, Result, SharedString};
 use ows_gpui_editor::EditorAssets;
 use std::borrow::Cow;
 
-/// Icons used by Ferrisflow's own views that the component set does not include.
-const EXTRA_ICONS: [(&str, &[u8]); 17] = [
-    ("icons/clock.svg", include_bytes!("../assets/icons/clock.svg")),
-    ("icons/list-checks.svg", include_bytes!("../assets/icons/list-checks.svg")),
-    ("icons/log-out.svg", include_bytes!("../assets/icons/log-out.svg")),
-    ("icons/trash.svg", include_bytes!("../assets/icons/trash.svg")),
-    ("icons/workflow.svg", include_bytes!("../assets/icons/workflow.svg")),
-    ("icons/table.svg", include_bytes!("../assets/icons/table.svg")),
-    ("icons/key.svg", include_bytes!("../assets/icons/key.svg")),
-    ("icons/variable.svg", include_bytes!("../assets/icons/variable.svg")),
-    ("icons/plug.svg", include_bytes!("../assets/icons/plug.svg")),
-    ("icons/sparkles.svg", include_bytes!("../assets/icons/sparkles.svg")),
-    ("icons/download.svg", include_bytes!("../assets/icons/download.svg")),
-    ("icons/upload.svg", include_bytes!("../assets/icons/upload.svg")),
-    ("icons/file-code.svg", include_bytes!("../assets/icons/file-code.svg")),
-    ("icons/pencil.svg", include_bytes!("../assets/icons/pencil.svg")),
-    ("icons/square-pen.svg", include_bytes!("../assets/icons/square-pen.svg")),
-    ("icons/link.svg", include_bytes!("../assets/icons/link.svg")),
-    ("icons/save.svg", include_bytes!("../assets/icons/save.svg")),
+macro_rules! embedded {
+    ($($name:literal),+ $(,)?) => {
+        [$((concat!("icons/", $name, ".svg"), include_bytes!(concat!("../assets/icons/", $name, ".svg")).as_slice())),+]
+    };
+}
+
+/// Icons used by Ferrisflow's own views, or offered to pages, that the component set does not include.
+const EXTRA_ICONS: &[(&str, &[u8])] = &embedded![
+    "app-window", "bell-dot", "bookmark", "chart-area", "chart-column", "chart-line", "circle-dot",
+    "clipboard-list", "clock", "columns-3", "database", "download", "file-code", "gauge", "hash",
+    "heading", "image", "key", "layout-grid", "link", "list", "list-checks", "list-collapse",
+    "list-tree", "log-out", "mail", "monitor", "mouse-pointer-click", "move-vertical", "package",
+    "panel-top", "pencil", "pilcrow", "plug", "puzzle", "radar", "rows-3", "save", "shopping-cart",
+    "sliders-horizontal", "smartphone", "sparkles", "square-check", "square-dashed", "square-pen",
+    "table", "tablet", "tag", "text-cursor-input", "toggle-left", "trash", "trending-down",
+    "trending-up", "type", "upload", "users", "variable", "workflow",
 ];
 
 /// The app's [`AssetSource`]: Ferrisflow's extra icons first, then the component set.
@@ -66,5 +63,19 @@ impl AssetSource for AppAssets {
         paths.sort();
         paths.dedup();
         Ok(paths)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_component_of_the_page_builder_has_an_icon() {
+        let assets = AppAssets::embedded();
+        for spec in gpui_kit_json::COMPONENTS {
+            let path = format!("icons/{}.svg", spec.icon);
+            assert!(matches!(assets.load(&path), Ok(Some(_))), "{} has no {path}", spec.name);
+        }
     }
 }
