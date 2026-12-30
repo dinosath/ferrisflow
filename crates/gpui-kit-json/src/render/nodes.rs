@@ -6,7 +6,7 @@ use super::rows::styled_button;
 use super::style::{apply, icon, tone_color};
 use crate::{
     Accepts, ActionSlot, BoxLook, Direction, FieldKey, Fit, FormProps, Height, MarkerLook, Node, NodeKind,
-    SectionProps, StyleTokens, TabsLook, TextFormat, Tone,
+    SectionProps, StyleTokens, TabsLook, TextFormat, Tone, Width,
 };
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::{
@@ -35,6 +35,21 @@ use gpui_kit::{
 };
 use serde_json::Value;
 use std::sync::Arc;
+
+/// Whether a node is as wide as what it is in when its style does not say.
+fn fills_its_row(node: &Node) -> bool {
+    !matches!(
+        node.kind,
+        NodeKind::Heading(_)
+            | NodeKind::Label(_)
+            | NodeKind::Icon(_)
+            | NodeKind::Badge(_)
+            | NodeKind::Tag(_)
+            | NodeKind::Button(_)
+            | NodeKind::ProgressCircle(_)
+            | NodeKind::Spacer(_)
+    )
+}
 
 /// Text as an element that tests can find.
 pub(crate) fn said(text: SharedString) -> impl IntoElement {
@@ -83,11 +98,19 @@ impl PageView {
         if !self.is_shown(node, row) {
             return div().into_any_element();
         }
-        let element = self.plain(node, row, window, cx);
-        match self.decorator() {
-            Some(decorate) => decorate.clone()(node, element, window, cx),
-            None => element,
-        }
+        let Some(decorate) = self.decorator().cloned() else { return self.plain(node, row, window, cx) };
+        // The frame an editor puts around the node takes the node's place, so it has the node's width.
+        let width = node.style.width.or_else(|| fills_its_row(node).then_some(Width::Full));
+        let place = StyleTokens { width, flex_1: node.style.flex_1, ..StyleTokens::default() };
+        let element = if node.style.width.is_some() || node.style.flex_1 {
+            let mut inner = (**node).clone();
+            inner.style.width = None;
+            inner.style.flex_1 = false;
+            self.plain(&Arc::new(inner), row, window, cx)
+        } else {
+            self.plain(node, row, window, cx)
+        };
+        apply(v_flex().min_w_0(), &place, cx).child(decorate(node, element, window, cx)).into_any_element()
     }
 
     fn plain(&self, node: &Arc<Node>, row: OnRow, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

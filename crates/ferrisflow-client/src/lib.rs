@@ -11,6 +11,7 @@ pub mod history;
 pub mod meta;
 pub mod ows_canvas;
 pub mod page_document;
+pub mod page_inspector;
 pub mod page_migration;
 pub mod page_preview;
 pub mod plugin_contents;

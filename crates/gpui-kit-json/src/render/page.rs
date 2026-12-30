@@ -123,6 +123,8 @@ pub struct PageView {
     /// What to do when a running workflow is done, and the row it ran on.
     waiting: HashMap<RunKey, (Vec<Effect>, Option<Arc<Value>>)>,
     pub(crate) breakpoint: Breakpoint,
+    /// The page size to draw for, whatever room there is.
+    fixed_breakpoint: Option<Breakpoint>,
     decorator: Option<Decorator>,
     /// The dialog shown in place of the page while building.
     shown: Option<Text>,
@@ -209,6 +211,7 @@ impl PageView {
             overlays: Vec::new(),
             waiting: HashMap::new(),
             breakpoint: Breakpoint::Expanded,
+            fixed_breakpoint: None,
             decorator: None,
             shown: None,
             pictures: RefCell::default(),
@@ -238,6 +241,30 @@ impl PageView {
 
     pub fn is_building(&self) -> bool {
         self.decorator.is_some()
+    }
+
+    /// Draws the page for one size, whatever room it has. `None` follows the room again.
+    pub fn set_breakpoint(&mut self, breakpoint: Option<Breakpoint>, cx: &mut Context<Self>) {
+        self.fixed_breakpoint = breakpoint;
+        if let Some(breakpoint) = breakpoint {
+            self.breakpoint = breakpoint;
+        }
+        cx.notify();
+    }
+
+    /// Opens the tabs a node is in, so it is drawn.
+    pub fn reveal(&mut self, id: &NodeId, cx: &mut Context<Self>) {
+        let mut inside = id.clone();
+        for parent in self.page.ancestors(id).into_iter().rev() {
+            let Some(node) = self.page.node(&parent) else { break };
+            if matches!(node.kind, NodeKind::Tabs(_)) {
+                if let Some(index) = node.children.iter().position(|tab| tab.id == inside) {
+                    self.tabs.insert(parent.clone(), index);
+                }
+            }
+            inside = parent;
+        }
+        cx.notify();
     }
 
     /// Shows a dialog's content in place of the page, for editing it. `None` shows the page.
@@ -972,7 +999,7 @@ impl Render for PageView {
         let shown = self.shown.as_ref().and_then(|id| self.page.overlay(id)).map(|overlay| overlay.root.clone());
         let root = shown.unwrap_or_else(|| self.page.root.clone());
         let page = cx.weak_entity();
-        let current = self.breakpoint;
+        let (current, fixed) = (self.breakpoint, self.fixed_breakpoint.is_some());
         v_flex()
             .relative()
             .w_full()
@@ -982,7 +1009,7 @@ impl Render for PageView {
                 canvas(
                     move |bounds, _, cx| {
                         let breakpoint = Breakpoint::for_width(bounds.size.width.into());
-                        if breakpoint != current {
+                        if !fixed && breakpoint != current {
                             cx.defer(move |cx| {
                                 page.update(cx, |page, cx| {
                                     page.breakpoint = breakpoint;

@@ -106,7 +106,7 @@ pub enum Filter {
 pub struct Binding {
     scope: Scope,
     path: Arc<[Text]>,
-    filter: Option<Filter>,
+    pub(crate) filter: Option<Filter>,
 }
 
 /// Why an expression was not understood.
@@ -347,7 +347,7 @@ impl<'de> Deserialize<'de> for Binding {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum Part {
+pub(crate) enum Part {
     Literal(Text),
     Bound(Binding),
 }
@@ -357,7 +357,7 @@ enum Part {
 pub struct Template {
     source: Text,
     /// Empty when the text has no expressions, so plain text costs nothing to show.
-    parts: Arc<[Part]>,
+    pub(crate) parts: Arc<[Part]>,
 }
 
 impl Template {

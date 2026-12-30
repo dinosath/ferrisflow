@@ -1,0 +1,81 @@
+{
+  "schemaVersion": 2, "id": "everything", "name": "Everything",
+  "state": { "query": "" }, "params": [{ "name": "id", "default": "1" }],
+  "data": [{ "id": "books", "type": "collection", "collection": "books" },
+           { "id": "stats", "type": "workflow", "workflow": { "namespace": "shop", "name": "stats" } }],
+  "root": { "id": "root", "component": "v_flex", "style": { "gap": 4, "p": 4 }, "children": [
+    { "id": "head", "component": "h_flex", "style": { "gap": 2, "items": "center", "justify": "between" }, "children": [
+      { "id": "title", "component": "heading", "props": { "text": "Everything" } },
+      { "id": "gap", "component": "spacer" },
+      { "id": "small-gap", "component": "spacer", "props": { "size": 4 } },
+      { "id": "star", "component": "Icon", "props": { "name": "star" }, "style": { "color": "warning" } },
+      { "id": "bell", "component": "Badge", "props": { "count": "{{ data.stats.unread }}" }, "children": [{ "id": "bell-icon", "component": "Icon", "props": { "name": "bell" } }] },
+      { "id": "tag", "component": "Tag", "props": { "text": "New", "tone": "info", "outline": true } },
+      { "id": "refresh", "component": "Button", "props": { "label": "Refresh", "look": "ghost", "icon": "refresh-cw", "onClick": { "type": "refresh" } } }
+    ] },
+    { "id": "alert", "component": "Alert", "visibleWhen": { "value": "{{ data.stats.warning }}" }, "props": { "title": "Heads up", "text": "{{ data.stats.warning }}", "tone": "warning" } },
+    { "id": "numbers", "component": "grid", "props": { "columns": 3 }, "style": { "gap": 4 }, "children": [
+      { "id": "count", "component": "Stat", "props": { "label": "Books", "value": "{{ data.books | count }}" } },
+      { "id": "bar", "component": "Progress", "props": { "value": "{{ data.stats.done }}", "label": "Done" } },
+      { "id": "circle", "component": "ProgressCircle", "props": { "value": 40, "label": "Read" } }
+    ] },
+    { "id": "sections", "component": "Tabs", "props": { "look": "segmented" }, "children": [
+      { "id": "charts", "component": "Tab", "props": { "title": "Charts" }, "children": [
+        { "id": "area", "component": "AreaChart", "props": { "title": "Reads", "rows": "{{ data.stats.months }}", "x": "month", "series": [{ "field": "read" }, { "field": "bought", "color": "chart_4" }] } },
+        { "id": "bars", "component": "BarChart", "props": { "rows": "{{ data.stats.months }}", "x": "month", "series": [{ "field": "read" }] } },
+        { "id": "lines", "component": "LineChart", "props": { "rows": "{{ data.stats.months }}", "x": "month", "curve": "step", "series": [{ "field": "read" }] } },
+        { "id": "pie", "component": "PieChart", "props": { "rows": "{{ data.stats.genres }}", "x": "name", "donut": true, "series": [{ "field": "count" }] } },
+        { "id": "radar", "component": "RadarChart", "props": { "rows": "{{ data.stats.genres }}", "x": "name", "series": [{ "field": "count" }] } }
+      ] },
+      { "id": "rows", "component": "Tab", "props": { "title": "Rows" }, "children": [
+        { "id": "table", "component": "DataTable", "props": {
+          "title": "Books", "rows": "{{ data.books }}",
+          "columns": [{ "field": "title", "label": "Title", "width": "md" }, { "field": "pages", "format": "number" }, { "field": "status", "format": "tag" }],
+          "toolbar": [{ "label": "Add book…", "look": "primary", "onClick": { "type": "open", "overlay": "add" } }],
+          "rowActions": [{ "label": "Delete", "look": "danger", "onClick": { "type": "workflow", "workflow": { "namespace": "shop", "name": "delete" }, "confirm": "Delete {{ item.title }}?", "input": { "id": "{{ item.id }}" }, "then": [{ "type": "refresh", "sources": ["books"] }] } }]
+        } },
+        { "id": "list", "component": "List", "props": { "rows": "{{ data.books }}", "title": "{{ item.title }}", "description": "by {{ item.author }}" } },
+        { "id": "cards", "component": "Repeater", "props": { "rows": "{{ data.books }}", "columns": 3 }, "children": [
+          { "id": "card", "component": "GroupBox", "props": { "title": "{{ item.title }}" }, "children": [
+            { "id": "card-author", "component": "text", "props": { "text": "by {{ item.author }}" } },
+            { "id": "card-new", "component": "Tag", "props": { "text": "New" }, "visibleWhen": { "value": "{{ item.status }}", "equals": "new" } },
+            { "id": "read", "component": "Button", "props": { "label": "Read", "onClick": { "type": "navigate", "to": "/books/{{ item.id }}" } } }
+          ] }
+        ] }
+      ] }
+    ] },
+    { "id": "panes", "component": "Resizable", "children": [
+      { "id": "left", "component": "TextView", "props": { "text": "Some **Markdown**." } },
+      { "id": "right", "component": "DescriptionList", "props": { "items": [{ "label": "Id", "value": "{{ params.id }}" }, { "label": "Query", "value": "{{ state.query }}" }] } }
+    ] },
+    { "id": "faq", "component": "Accordion", "children": [
+      { "id": "why", "component": "AccordionItem", "props": { "title": "Why?", "open": true }, "children": [{ "id": "because", "component": "text", "props": { "text": "Because." } }] }
+    ] },
+    { "id": "more", "component": "Collapsible", "props": { "title": "More" }, "children": [
+      { "id": "cover", "component": "image", "props": { "src": "https://example.com/cover.png", "alt": "Cover", "caption": "The cover" } },
+      { "id": "marker", "component": "Marker", "props": { "text": "Today", "icon": "calendar", "look": "separator" } }
+    ] },
+    { "id": "line", "component": "divider", "props": { "label": "or" } },
+    { "id": "contact", "component": "Form", "props": { "columns": 2, "submit": "Send", "onSubmit": {
+        "type": "workflow", "workflow": { "namespace": "shop", "name": "save" },
+        "input": { "name": "{{ form.name }}", "about": "{{ form.about }}", "age": "{{ form.age }}", "kind": "{{ form.kind }}", "city": "{{ form.city }}", "news": "{{ form.news }}", "dark": "{{ form.dark }}", "size": "{{ form.size }}", "born": "{{ form.born }}", "at": "{{ form.at }}", "level": "{{ form.level }}", "source": "page" },
+        "then": [{ "type": "notify", "message": "Saved", "tone": "success" }, { "type": "setState", "key": "query", "value": "saved" }, { "type": "resetForm" }, { "type": "showOutput" }, { "type": "navigate", "to": "/done" }]
+      } }, "children": [
+      { "id": "name-field", "component": "Field", "props": { "label": "Name", "description": "As others see it" }, "children": [{ "id": "name", "component": "Input", "props": { "name": "name", "required": true, "placeholder": "Ada" } }] },
+      { "id": "about", "component": "Textarea", "props": { "name": "about", "label": "About", "lines": 3 } },
+      { "id": "age", "component": "NumberInput", "props": { "name": "age", "label": "Age", "min": 0, "max": 120, "default": 30 } },
+      { "id": "kind", "component": "Select", "props": { "name": "kind", "label": "Kind", "default": "b", "options": [{ "value": "a", "label": "First" }, { "value": "b", "label": "Second" }] } },
+      { "id": "city", "component": "Combobox", "props": { "name": "city", "label": "City", "options": [{ "value": "ath", "label": "Athens" }] } },
+      { "id": "news", "component": "Checkbox", "props": { "name": "news", "label": "News", "default": true } },
+      { "id": "dark", "component": "Switch", "props": { "name": "dark", "label": "Dark" } },
+      { "id": "size", "component": "RadioGroup", "props": { "name": "size", "label": "Size", "options": [{ "value": 1, "label": "Small" }, { "value": 2, "label": "Large" }] } },
+      { "id": "born", "component": "DatePicker", "props": { "name": "born", "label": "Born" } },
+      { "id": "at", "component": "TimeField", "props": { "name": "at", "label": "At" } },
+      { "id": "level", "component": "Slider", "props": { "name": "level", "label": "Level", "min": 1, "max": 10 } }
+    ] }
+  ] },
+  "overlays": [{ "id": "add", "kind": "sheet", "title": "Add book", "root": { "id": "add-root", "component": "v_flex", "style": { "gap": 4 }, "children": [
+    { "id": "add-title", "component": "Input", "props": { "name": "title", "label": "Title" } },
+    { "id": "add-close", "component": "Button", "props": { "label": "Cancel", "onClick": { "type": "close" } } }
+  ] } }]
+}

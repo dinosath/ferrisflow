@@ -305,7 +305,7 @@ pub struct NodeError {
 
 /// One node: a component, its look, and what is inside it. Children are shared, so an edited copy of
 /// a page only copies the nodes from the root to the edit.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Node {
     pub id: NodeId,
     /// What the navigator calls it, when someone named it.
@@ -316,6 +316,20 @@ pub struct Node {
     pub style: StyleTokens,
     pub kind: NodeKind,
     pub children: Vec<Arc<Node>>,
+}
+
+/// Two versions of a page share the nodes that did not change, so those are not looked into.
+impl PartialEq for Node {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.name == other.name
+            && self.hidden == other.hidden
+            && self.visible_when == other.visible_when
+            && self.style == other.style
+            && self.kind == other.kind
+            && self.children.len() == other.children.len()
+            && self.children.iter().zip(&other.children).all(|(a, b)| Arc::ptr_eq(a, b) || a == b)
+    }
 }
 
 #[derive(Deserialize)]
