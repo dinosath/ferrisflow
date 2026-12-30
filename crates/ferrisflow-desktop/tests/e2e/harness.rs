@@ -28,8 +28,18 @@ impl<'a> Ui<'a> {
 
     /// Open the app in a window `width` pixels wide, such as a phone or a narrow window.
     pub async fn start_with_width(cx: &'a mut TestAppContext, width: f32) -> Ui<'a> {
+        Self::start_prepared(cx, width, async |_| {}).await
+    }
+
+    /// Open the app on a store that `prepare` has already put something in.
+    pub async fn start_prepared(
+        cx: &'a mut TestAppContext,
+        width: f32,
+        prepare: impl AsyncFnOnce(Rc<dyn Backend>),
+    ) -> Ui<'a> {
         let dir = tempfile::tempdir().unwrap();
         let store = LocalStore::open(dir.path()).unwrap();
+        prepare(store.backend()).await;
         let mut ui = Self::open(cx, width, store.backend()).await;
         ui._store = Some((store, dir));
         // The rail labels Home as a control; the bottom tabs of a narrow window draw it as text.
@@ -196,7 +206,7 @@ impl<'a> Ui<'a> {
         self.settle();
     }
 
-    /// Turn the wheel over the right of the window, where a sheet's long form scrolls.
+    /// Turn the wheel over the right of the window, where a sheet's long form or a page scrolls.
     pub fn scroll_sheet(&mut self, pixels: f32) {
         self.settle();
         self.with(|window, cx| {

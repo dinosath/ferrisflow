@@ -103,7 +103,7 @@ fn validate_manifest(manifest: &Value, files: &BTreeMap<String, Value>) -> CoreR
         return Err(bad_request("Plugin name is required"));
     }
     for key in
-        ["workflows", "menuItems", "menu_items", "views", "pages", "themes", "resources", "resourceTypes"]
+        ["workflows", "menuItems", "menu_items", "views", "pages", "widgets", "themes", "resources", "resourceTypes"]
     {
         if manifest.get(key).is_some_and(|v| !v.is_array()) {
             return Err(bad_request(format!("'{key}' must be an array")));
@@ -181,6 +181,7 @@ fn validate_manifest(manifest: &Value, files: &BTreeMap<String, Value>) -> CoreR
         ("menuItems", manifest.get("menuItems").or_else(|| manifest.get("menu_items"))),
         ("views", manifest.get("views")),
         ("pages", manifest.get("pages")),
+        ("widgets", manifest.get("widgets")),
         ("themes", manifest.get("themes")),
         (
             "database.contentTypes",
@@ -212,6 +213,28 @@ fn validate_manifest(manifest: &Value, files: &BTreeMap<String, Value>) -> CoreR
                 }
             }
         }
+    }
+    validate_page_documents(manifest)
+}
+
+/// Checks the typed pages and the widgets of a manifest, so a plugin that would show an error instead of
+/// a page is refused when it is installed. Pages that name a view, and older documents, are left alone.
+/// Entries that are still a file reference are checked once the file is in the manifest.
+fn validate_page_documents(manifest: &Value) -> CoreResult<()> {
+    let entries = |key: &str| {
+        manifest.get(key).and_then(Value::as_array).into_iter().flatten().filter(|item| item.get("$file").is_none())
+    };
+    let mut ids = std::collections::HashSet::new();
+    for page in entries("pages").filter(|page| gpui_kit_json::PageDocument::is_page(page)) {
+        let id = page["id"].as_str().unwrap_or_default();
+        if !ids.insert(id) {
+            return Err(bad_request(format!("Two pages have the id “{id}”")));
+        }
+        gpui_kit_json::PageDocument::from_json(page.clone())
+            .map_err(|error| bad_request(format!("Page “{id}” cannot be used: {error}")))?;
+    }
+    for widget in entries("widgets") {
+        gpui_kit_json::WidgetTemplate::from_json(widget.clone()).map_err(bad_request)?;
     }
     Ok(())
 }
@@ -384,7 +407,7 @@ fn expand_package_resources(
         .as_object_mut()
         .ok_or_else(|| bad_request("Plugin manifest must be an object"))?;
     for key in
-        ["workflows", "menuItems", "menu_items", "views", "pages", "themes", "resources", "resourceTypes"]
+        ["workflows", "menuItems", "menu_items", "views", "pages", "widgets", "themes", "resources", "resourceTypes"]
     {
         if let Some(items) = root.get(key).and_then(Value::as_array).cloned() {
             root.insert(key.to_owned(), Value::Array(expand_file_references(items, files)?));
@@ -398,7 +421,7 @@ fn expand_package_resources(
             }
         }
     }
-    Ok(())
+    validate_page_documents(manifest)
 }
 
 fn dependency_refs(manifest: &Value) -> Vec<Value> {
@@ -427,6 +450,7 @@ fn merge_plugin_resources(target: &mut Value, source: &Value) {
     append_items(target, "workflows", source.get("workflows"));
     append_items(target, "views", source.get("views"));
     append_items(target, "pages", source.get("pages"));
+    append_items(target, "widgets", source.get("widgets"));
     append_items(target, "themes", source.get("themes"));
     append_items(target, "menuItems", source.get("menuItems").or_else(|| source.get("menu_items")));
     if let Some(source_db) = source.get("database") {
@@ -608,6 +632,42 @@ mod tests {
         let mut value = manifest("acme.sample");
         value["themes"] = json!([{ "id": "harbour", "name": "Harbour" }]);
         assert!(package_from_value(value).is_ok());
+    }
+
+    #[test]
+    fn typed_pages_and_widgets_are_checked_wherever_they_are_written() {
+        let page = |rows: &str| {
+            json!({ "schemaVersion": 2, "id": "home", "name": "Home",
+                "data": [{ "id": "books", "type": "collection", "collection": "book" }],
+                "root": { "id": "root", "component": "DataTable", "props": { "rows": rows } } })
+        };
+        let refused = |value: Value| match package_from_value(value) {
+            Err(CoreError::Invalid(message)) => message,
+            _ => panic!("the package should be refused"),
+        };
+        let mut value = manifest("acme.sample");
+        value["pages"] = json!([page("{{ data.books }}"), { "id": "old", "view": "table" }]);
+        value["widgets"] = json!([{ "id": "card", "root": { "id": "root", "component": "GroupBox" } }]);
+        assert!(package_from_value(value.clone()).is_ok());
+
+        value["pages"][0] = page("{{ data.films }}");
+        assert!(refused(value.clone()).contains("home"));
+        value["pages"] = json!([page("{{ data.books }}"), page("{{ data.books }}")]);
+        assert!(refused(value.clone()).contains("Two pages"));
+        value["pages"] = json!([]);
+        value["widgets"][0]["root"]["component"] = json!("Script");
+        assert!(refused(value).contains("card"));
+
+        let mut value = json!({
+            "manifest": manifest("acme.sample"),
+            "files": { "pages/home.json": page("{{ data.films }}"), "widgets/all.json": [] },
+        });
+        value["manifest"]["pages"] = json!([{ "$file": "pages/home.json" }]);
+        value["manifest"]["widgets"] = json!([{ "$file": "widgets/all.json" }]);
+        let package = package_from_value(value).unwrap();
+        let mut expanded = package.manifest.clone();
+        assert!(expand_package_resources(&mut expanded, &package.files).is_err());
+        assert_eq!(expanded["widgets"], json!([]));
     }
 
     #[test]

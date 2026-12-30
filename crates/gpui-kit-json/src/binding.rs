@@ -534,10 +534,20 @@ impl Mapping {
             Self::Literal(value) => value.clone(),
             Self::Template(template) => template.value(scopes),
             Self::Object(fields) => {
-                Value::Object(fields.iter().map(|(key, value)| (key.to_string(), value.resolve(scopes))).collect())
+                let resolved = fields.iter().map(|(key, value)| (key, value, value.resolve(scopes)));
+                // A number or a date nobody filled in. Workflows describe optional input as a type
+                // that may be missing, and refuse null for it.
+                let filled = resolved.filter(|(_, from, value)| !(value.is_null() && from.is_form_value()));
+                Value::Object(filled.map(|(key, _, value)| (key.to_string(), value)).collect())
             }
             Self::List(items) => Value::Array(items.iter().map(|item| item.resolve(scopes)).collect()),
         }
+    }
+
+    /// Whether this is what one control of the form holds, and nothing else.
+    fn is_form_value(&self) -> bool {
+        let Self::Template(template) = self else { return false };
+        matches!(&*template.parts, [Part::Bound(binding)] if binding.scope() == Scope::Form)
     }
 
     pub fn visit_bindings(&self, visit: &mut dyn FnMut(&Binding)) {

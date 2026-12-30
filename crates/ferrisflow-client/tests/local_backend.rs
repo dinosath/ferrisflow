@@ -1,7 +1,7 @@
 //! The offline path: the same `Backend` the web app uses, backed by the embedded core.
 #![cfg(feature = "local")]
 
-use ferrisflow_client::{AiProviderDraft, Backend, ErrorKind, ListQuery, LocalBackend, NextRuns, UserDraft, WorkflowDraft};
+use ferrisflow_client::{AiProviderDraft, Backend, ErrorKind, ListQuery, LocalBackend, NextRuns, PageAddress, UserDraft, WorkflowDraft};
 use ferrisflow_core::{Core, OpenOptions};
 
 async fn backend() -> (LocalBackend, std::path::PathBuf) {
@@ -700,7 +700,7 @@ async fn a_csv_export_of_a_table_imports_back() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_typed_page_finds_workflows_and_loads_its_data_offline() {
-    use ferrisflow_client::{PageAddress, WorkflowSummary};
+    use ferrisflow_client::WorkflowSummary;
     let (backend, path) = backend().await;
     let mut draft = WorkflowDraft::blank("People");
     draft.active = true;
@@ -733,4 +733,39 @@ async fn a_typed_page_finds_workflows_and_loads_its_data_offline() {
     let missing = backend.page_data(&PageAddress::Stored(id), "nothing", &context).await.unwrap_err();
     assert_eq!(missing.kind(), ErrorKind::NotFound, "{}", missing.message());
     let _ = std::fs::remove_file(path);
+}
+
+/// The example plugin is what `plugins/README.md` points to, so it has to install and work.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_reading_log_example_counts_and_finishes_books_offline() {
+    let (backend, _) = backend().await;
+    let package = include_str!("../../../examples/plugins/reading-log.json");
+    let plugin = backend.install_plugin(&serde_json::from_str(package).unwrap()).await.unwrap();
+    assert!(plugin.enabled);
+    let page = |name: &str| PageAddress::Plugin { uid: plugin.uid.clone(), page: name.into() };
+    let context = serde_json::json!({ "params": {}, "state": {} });
+    let summary = backend.page_data(&page("dashboard"), "summary", &context).await.unwrap();
+    assert_eq!((&summary["total"], &summary["pages"]), (&0.into(), &0.into()));
+
+    assert_eq!(summary["statuses"], serde_json::json!([]), "nothing to chart yet");
+
+    let workflows = backend.workflow_summaries().await.unwrap();
+    let id = |name: &str| workflows.iter().find(|w| w.namespace == "example_reading_log" && w.name == name).unwrap().id;
+    let added = backend.run_workflow(id("samples"), None).await.unwrap();
+    assert!(added.success, "{:?}", added.error);
+    let summary = backend.page_data(&page("dashboard"), "summary", &context).await.unwrap();
+    assert_eq!((&summary["total"], &summary["finished"]), (&9.into(), &7.into()), "{summary}");
+    assert_eq!(summary["ratings"][4], serde_json::json!({ "rating": "5", "books": 5 }));
+
+    let books = backend.page_data(&page("dashboard"), "books", &context).await.unwrap();
+    let reading = books.as_array().unwrap().iter().find(|book| book["status"] == "Reading").unwrap();
+    // A page's parameter is text, and so is a value from a form.
+    let input = serde_json::json!({ "id": reading["id"].to_string(), "rating": 4 });
+    let finished = backend.run_workflow(id("finish"), Some(input)).await.unwrap();
+    assert!(finished.success, "{:?}", finished.error);
+    let context = serde_json::json!({ "params": { "id": reading["id"].to_string() }, "state": {} });
+    let book = backend.page_data(&page("book"), "book", &context).await.unwrap();
+    assert_eq!((&book["status"], &book["rating"]), (&"Finished".into(), &4.into()));
+    assert_eq!(book["finished_on"].as_str().unwrap().len(), 10);
+    assert_eq!(book["title"], "Ulysses", "the other fields are left alone");
 }

@@ -113,7 +113,15 @@ impl PageView {
         apply(v_flex().min_w_0(), &place, cx).child(decorate(node, element, window, cx)).into_any_element()
     }
 
+    /// Draws what is inside the node first, so that a deep page does not hold the large frame of
+    /// `draw` once per level. The web app's stack is small.
     fn plain(&self, node: &Arc<Node>, row: OnRow, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let children = self.inside(node, row, window, cx);
+        self.draw(node, children, row, cx)
+    }
+
+    #[inline(never)]
+    fn draw(&self, node: &Arc<Node>, mut children: Vec<AnyElement>, row: OnRow, cx: &mut Context<Self>) -> AnyElement {
         let style = &node.style;
         let element_id = match row {
             Some((row, _)) => SharedString::from(format!("{}-{}", node.id, row.index)),
@@ -126,7 +134,6 @@ impl PageView {
             Some((row, _)) => row.nodes.get(&node.id),
             None => self.drawn.get(&node.id),
         };
-        let mut children = self.inside(node, row, window, cx);
         if self.is_building() && children.is_empty() && node.spec().accepts != Accepts::Nothing {
             children.push(
                 div()
@@ -463,10 +470,10 @@ impl PageView {
                     .into_any_element()
             }
             NodeKind::Form(props) => self.form(node, props, children, cx),
-            NodeKind::Field(props) => {
+            NodeKind::Field(_) => {
                 // Outside a form a field draws its own label.
                 framed(style, cx)
-                    .child(v_form().child(self.field(node, props.wide, children)))
+                    .child(v_form().child(self.field(node, 1, children)))
                     .into_any_element()
             }
             NodeKind::DataTable(_) | NodeKind::List(_) => {
@@ -547,7 +554,7 @@ impl PageView {
     }
 
     /// A field of a form: what is inside a `Field` node, or a control on its own.
-    fn field(&self, node: &Arc<Node>, wide: bool, children: Vec<AnyElement>) -> gpui_kit::component::form::Field {
+    fn field(&self, node: &Arc<Node>, span: usize, children: Vec<AnyElement>) -> gpui_kit::component::form::Field {
         let mut form_field = field();
         let control = match &node.kind {
             NodeKind::Field(_) => node.children.iter().find(|child| child.kind.control().is_some()),
@@ -575,10 +582,7 @@ impl PageView {
                 form_field = form_field.error(problem);
             }
         }
-        if wide {
-            form_field = form_field.col_span(12);
-        }
-        form_field.children(children)
+        form_field.col_span(span as u16).children(children)
     }
 
     fn form(&self, node: &Arc<Node>, props: &FormProps, children: Vec<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
@@ -615,11 +619,13 @@ impl PageView {
                 }
                 _ => (true, vec![element]),
             };
-            if self.is_building() {
-                form = form.child(field().when(wide, |field| field.col_span(columns as u16)).children(element));
+            // More columns than the form has would make the grid add them, and squeeze every field.
+            let span = if wide { columns } else { 1 };
+            form = form.child(if self.is_building() {
+                field().col_span(span as u16).children(element)
             } else {
-                form = form.child(self.field(child, wide && columns > 1, element));
-            }
+                self.field(child, span, element)
+            });
         }
         let key = RunKey { node: node.id.clone(), slot: ActionSlot::Submit, row: None };
         let running = self.runner.read(cx).is_running(&key);

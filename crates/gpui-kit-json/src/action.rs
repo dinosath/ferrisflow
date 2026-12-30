@@ -163,6 +163,20 @@ mod tests {
         assert_eq!(input, json!({ "id": 12, "note": "Hi", "by": "u1", "kind": "web", "filter": ["a"] }));
     }
 
+    /// Workflows refuse null for a number that may be left out.
+    #[test]
+    fn an_empty_field_of_the_form_is_left_out() {
+        let save = action(json!({
+            "type": "workflow", "workflow": { "name": "save" },
+            "input": { "pages": "{{ form.pages }}", "note": "{{ form.note }}", "of": "{{ item.gone }}", "text": "p{{ form.pages }}",
+                       "nested": { "pages": "{{ form.pages }}" } },
+        }));
+        let form = json!({ "pages": null, "note": "" });
+        let scopes = Scopes { form: form.as_object(), ..Default::default() };
+        let input = save.workflow_call(&scopes).unwrap().1;
+        assert_eq!(input, json!({ "note": "", "of": null, "text": "p", "nested": {} }));
+    }
+
     #[test]
     fn an_action_without_input_sends_an_empty_object() {
         let run = action(json!({ "type": "workflow", "workflow": { "name": "sync" } }));

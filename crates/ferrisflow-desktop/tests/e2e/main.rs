@@ -11,6 +11,7 @@ mod harness;
 mod pages;
 mod plugin_tables;
 mod plugins;
+mod reading_log;
 mod runs;
 mod secrets;
 mod shell;

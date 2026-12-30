@@ -217,16 +217,18 @@ impl TableDelegate for Rows {
         let text = shared(&self.cells.cell(row, column));
         if column == 0 && props.on_row_click.is_some() {
             let (page, node, item) = (self.page.clone(), self.node.id.clone(), self.items[row].clone());
-            return Button::new(SharedString::from(format!("{}-open-{row}", self.node.id)))
+            let open = Button::new(SharedString::from(format!("{}-open-{row}", self.node.id)))
                 .link()
                 .small()
+                .px_0()
                 .max_w_full()
                 .label(text)
                 .on_click(move |_, window, cx| {
                     let origin = Origin::on_row(&node, ActionSlot::Click, row, item.clone());
                     page.update(cx, |page, cx| page.act(origin, window, cx)).ok();
-                })
-                .into_any_element();
+                });
+            // In line with the heading above it, like the text of the other cells.
+            return h_flex().size_full().min_w_0().justify_start().child(open).into_any_element();
         }
         if settings.format == ColumnFormat::Tag && !text.is_empty() {
             return Tag::secondary().small().child(super::nodes::said(text)).into_any_element();

@@ -519,6 +519,22 @@ async fn narrow_pages_use_the_compact_layout(cx: &mut TestAppContext) {
     ui.assert_hides("Wide only");
 }
 
+/// A field across all columns once asked for twelve of them, which squeezed the others.
+#[gpui_kit::test]
+async fn a_wide_field_leaves_the_others_their_columns(cx: &mut TestAppContext) {
+    let field = |name: &str, wide: bool| {
+        json!({ "id": format!("{name}_field"), "component": "Field", "props": { "label": name, "wide": wide },
+            "children": [{ "id": name, "component": "Input", "props": { "name": name } }] })
+    };
+    let form = json!([{ "id": "form", "component": "Form", "props": { "columns": 2 },
+        "children": [field("Notes", true), field("First", false), field("Second", false)] }]);
+    let mut ui = Ui::open(cx, page(json!([]), form)).await;
+    let mut width = |label: &str| ui.with(|window, _| f32::from(window.find_by_label(label).bounds().size.width));
+    let (all, first, second) = (width("Notes"), width("First"), width("Second"));
+    assert!((first - second).abs() < 2., "{first} and {second}");
+    assert!(first * 2. > all * 0.9, "{first} of {all}");
+}
+
 /// Every component draws with its starting settings, on data and without.
 #[gpui_kit::test]
 async fn every_component_draws(cx: &mut TestAppContext) {

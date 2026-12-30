@@ -1,7 +1,7 @@
 //! What a plugin view declares and how its rows read. Pure functions over manifest JSON, so they
 //! can be tested without a window.
 
-use ferrisflow_client::{Plugin, Workflow};
+use ferrisflow_client::{Plugin, Workflow, page_migration};
 use serde_json::{Value, json};
 use std::ops::Range;
 
@@ -29,10 +29,11 @@ pub fn workflows_of_view(all: Vec<Workflow>, view: &Value) -> Vec<Workflow> {
         .collect()
 }
 
-/// A page of the plugin that is a page of its own, not the name of a view.
+/// A page of the plugin that is a page of its own, in either format, not the name of a view.
 pub fn typed_page<'a>(manifest: &'a Value, page_id: &str) -> Option<&'a Value> {
     let page = manifest["pages"].as_array()?.iter().find(|page| page["id"] == page_id)?;
-    page.get("schemaVersion").is_some().then_some(page)
+    let is_document = page.get("schemaVersion").is_some() || page_migration::is_standalone(page);
+    is_document.then_some(page)
 }
 
 /// The view a page shows, by the page's id.
@@ -377,8 +378,13 @@ mod tests {
     fn finds_views_and_pages() {
         let manifest = json!({
             "views": [{ "id": "table" }],
-            "pages": [{ "id": "home", "view": "table" }, { "id": "bare" }],
+            "pages": [
+                { "id": "home", "view": "table" }, { "id": "bare" }, { "id": "typed", "schemaVersion": 2 },
+                { "id": "old", "source": "core.page", "components": {} },
+            ],
         });
+        assert!(typed_page(&manifest, "typed").is_some() && typed_page(&manifest, "old").is_some());
+        assert!(typed_page(&manifest, "home").is_none() && typed_page(&manifest, "bare").is_none());
         assert_eq!(view_of_page(&manifest, "home").unwrap(), "table");
         assert!(view_of_page(&manifest, "bare").unwrap_err().contains("doesn’t say"));
         assert!(view_of_page(&manifest, "none").unwrap_err().contains("no page"));

@@ -801,7 +801,8 @@ impl Exporter {
             }
             NodeKind::Form(props) => {
                 self.needs("gpui_kit::component::form", &["v_form"]);
-                let mut form = Code::new("v_form()").call(format!("columns({})", props.columns.unwrap_or(1).clamp(1, 4)));
+                let columns = props.columns.unwrap_or(1).clamp(1, 4);
+                let mut form = Code::new("v_form()").call(format!("columns({columns})"));
                 for (child, content) in node.children.iter().filter(|child| !child.hidden).zip(children) {
                     self.needs("gpui_kit::component::form", &["field"]);
                     let mut field = Code::new("field()");
@@ -815,6 +816,7 @@ impl Exporter {
                                 field = field.call(format!("description({help})"));
                             }
                             field = field.call_if(child.children.iter().any(|inner| required(inner.kind.control())), "required(true)");
+                            field = field.call_if(settings.wide && columns > 1, format!("col_span({columns})"));
                         }
                         kind => {
                             let own = matches!(kind, NodeKind::Checkbox(_) | NodeKind::Switch(_));
@@ -823,6 +825,7 @@ impl Exporter {
                                 field = field.call(format!("label({label})"));
                             }
                             field = field.call_if(required(kind.control()), "required(true)");
+                            field = field.call_if(kind.control().is_none() && columns > 1, format!("col_span({columns})"));
                         }
                     }
                     form = form.child(&field.child(&content));

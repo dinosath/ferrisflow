@@ -58,6 +58,7 @@ pub struct PackagePreview {
     pub pages: usize,
     pub views: usize,
     pub menu_items: usize,
+    pub widgets: usize,
     pub themes: usize,
     /// Whether anyone can view its pages once it is installed.
     pub public: bool,
@@ -72,6 +73,7 @@ impl PackagePreview {
             (self.pages, "page"),
             (self.views, "view"),
             (self.menu_items, "menu item"),
+            (self.widgets, "widget"),
             (self.themes, "theme"),
         ]
         .into_iter()
@@ -105,6 +107,7 @@ pub fn package_preview(package: &Value) -> Option<PackagePreview> {
         pages: list("pages"),
         views: list("views"),
         menu_items: list("menuItems") + list("menu_items"),
+        widgets: list("widgets"),
         themes: list("themes"),
         public: [manifest, meta].iter().find_map(|part| part.get("visibility")?.as_str()) == Some("public"),
     })
@@ -211,6 +214,7 @@ mod tests {
                     { "type": "workflow", "definition": {} }
                 ],
                 "pages": [{}],
+                "widgets": [{}],
                 "themes": [{}, {}],
                 "menuItems": [{}]
             }
@@ -219,7 +223,7 @@ mod tests {
         assert_eq!((preview.name.as_str(), preview.version.as_str()), ("Books", "1.2.0"));
         assert_eq!((preview.workflows, preview.tables, preview.pages, preview.menu_items), (3, 1, 1, 1));
         assert_eq!(preview.themes, 2);
-        assert_eq!(preview.summary().as_deref(), Some("3 workflows · 1 table · 1 page · 1 menu item · 2 themes"));
+        assert_eq!(preview.summary().as_deref(), Some("3 workflows · 1 table · 1 page · 1 menu item · 1 widget · 2 themes"));
     }
 
     #[test]
