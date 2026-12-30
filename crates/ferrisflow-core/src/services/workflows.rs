@@ -170,6 +170,18 @@ impl<'a> Workflows<'a> {
                     .add(sea_orm::sea_query::ExprTrait::like(id_text, format!("%{search}%"))),
             );
         }
+        if let Some(source) = query.source.as_deref() {
+            let plugin = match self.core.db.get_database_backend() {
+                sea_orm::DatabaseBackend::Postgres => {
+                    "COALESCE(definition_json::jsonb #>> '{document,metadata,ferrisflow,plugin}', '')"
+                }
+                _ => {
+                    "CASE WHEN json_valid(definition_json) \
+                     THEN COALESCE(json_extract(definition_json, '$.document.metadata.ferrisflow.plugin'), '') ELSE '' END"
+                }
+            };
+            select = select.filter(sea_orm::sea_query::ExprTrait::eq(Expr::cust(plugin), source));
+        }
         let total = select.clone().count(&self.core.db).await?;
         let column = match query.sort.as_deref() {
             Some("name") => Column::Name,
@@ -534,7 +546,8 @@ impl<'a> Workflows<'a> {
         let table = self.table_name(table).await?;
         let rows = primitives::records(&self.core.db, table).await.map_err(CoreError::Invalid)?;
         let columns = primitives::columns(&self.core.db, table).await.map_err(CoreError::Invalid)?;
-        Ok(json!({ "columns": columns, "rows": rows }))
+        let key = table_records::deletes_by(&self.core.db, table).await?;
+        Ok(json!({ "columns": columns, "rows": rows, "key": key }))
     }
 
     /// Column names and every row of one table, for exporting it.
@@ -542,7 +555,8 @@ impl<'a> Workflows<'a> {
         let table = self.table_name(table).await?;
         let columns = primitives::columns(&self.core.db, table).await.map_err(CoreError::Invalid)?;
         let rows = table_records::all(&self.core.db, table).await?;
-        Ok(json!({ "columns": columns, "rows": rows }))
+        let key = table_records::deletes_by(&self.core.db, table).await?;
+        Ok(json!({ "columns": columns, "rows": rows, "key": key }))
     }
 
     /// Write rows from a file into one table: all of them, or none when one is refused.
@@ -552,6 +566,16 @@ impl<'a> Workflows<'a> {
             return Err(CoreError::Forbidden(format!("Ferrisflow manages “{table}” itself, so it can’t be imported into.")));
         }
         table_records::import(&self.core.db, table, request).await
+    }
+
+    /// Delete one row of a table by its primary key or `id`. Only tables that take rows from a file let go of
+    /// them: the others belong to a service that keeps them consistent, or hold accounts and secrets.
+    pub async fn delete_record(&self, table: &str, id: &str) -> CoreResult<()> {
+        let table = self.table_name(table).await?;
+        if !table_records::accepts_import(table) {
+            return Err(CoreError::Forbidden(format!("Ferrisflow manages “{table}” itself, so its records can’t be deleted here.")));
+        }
+        table_records::delete(&self.core.db, table, id).await
     }
 
     /// Wait for the next change event on a table.

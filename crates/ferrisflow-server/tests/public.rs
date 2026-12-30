@@ -384,8 +384,21 @@ async fn importing_and_exporting_a_table_needs_a_sign_in_and_stays_out_of_the_ap
     let long = json!({ "rows": [{ "title": "x".repeat(3 * 1024 * 1024), "source": "https://example.com/long" }] });
     assert_eq!(send(&app, Method::POST, records, Some(long), true).await.0, StatusCode::OK);
 
-    for table in ["users", "public.users", "app_settings", "workflows"] {
+    // One record at a time, by its key.
+    assert_eq!(all["key"], "id");
+    let first = format!("{records}?id={}", all["rows"][0]["id"]);
+    let (refused, _) = send(&app, Method::DELETE, &first, None, false).await;
+    assert!(!refused.is_success(), "{refused}");
+    assert_eq!(send(&app, Method::DELETE, &first, None, true).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(send(&app, Method::DELETE, &first, None, true).await.0, StatusCode::NOT_FOUND);
+    let (_, left) = send(&app, Method::GET, records, None, true).await;
+    assert_eq!(left["rows"].as_array().unwrap().len(), 2, "the new one and the long one: {left}");
+    assert_eq!(send(&app, Method::DELETE, records, None, true).await.0, StatusCode::BAD_REQUEST, "no id, no deletion");
+
+    for table in ["users", "public.users", "app_settings", "workflows", "executions", "plugins", "content_types", "content_views"] {
         let path = format!("/api/database/tables/{table}/records");
+        let (status, answer) = send(&app, Method::DELETE, &format!("{path}?id=1"), None, true).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{table}: {answer}");
         let (status, answer) = send(&app, Method::POST, &path, Some(json!({ "rows": [{ "id": 1 }] })), true).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{table}: {answer}");
     }

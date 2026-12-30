@@ -23,8 +23,8 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
 /// The parts of a view's config that change or export records. Visitors do not get them.
-const EDITING_CONFIG: [&str; 7] =
-    ["createAction", "actions", "rowActions", "rowAction", "dataTransfer", "entriesTable", "exportPlugin"];
+const EDITING_CONFIG: [&str; 8] =
+    ["createAction", "actions", "rowActions", "rowAction", "bulkActions", "dataTransfer", "entriesTable", "exportPlugin"];
 
 /// What a visitor sees when public content cannot be loaded. The reason may name internals.
 const FAILED: &str = "This content could not be loaded.";
@@ -570,7 +570,7 @@ mod tests {
         let manifest = json!({
             "pages": [{ "id": "open", "view": "table", "visibility": "public" }, { "id": "inner", "view": "other" }],
             "views": [
-                { "id": "table", "config": { "columns": [], "createAction": {}, "actions": [], "rowActions": [] } },
+                { "id": "table", "config": { "columns": [], "createAction": {}, "actions": [], "rowActions": [], "bulkActions": [] } },
                 { "id": "other" }
             ],
         });

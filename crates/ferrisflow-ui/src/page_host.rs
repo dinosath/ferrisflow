@@ -130,6 +130,6 @@ impl PageHost for BackendHost {
             PageAddress::Stored(id) => format!("page.{id}"),
             PageAddress::Plugin { uid, page } => format!("plugin.{uid}.{page}"),
         };
-        Some(crate::table_layout::store(&self.backend, &format!("{page}.{node}")))
+        Some(crate::records::layout(&self.backend, &format!("{page}.{node}")))
     }
 }

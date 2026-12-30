@@ -1,28 +1,27 @@
 //! Who is signed in, what they may do, and workspace user accounts.
 
-use crate::parts;
+use crate::{parts, records};
 use ferrisflow_client::{Backend, BackendKind, Principal, Remote, User, UserDraft, format};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Subscription, Task, Window, div,
+    Styled as _, Subscription, Task, WeakEntity, Window, div,
     component::{
-        ActiveTheme as _, Sizable as _, WindowExt as _,
+        ActiveTheme as _, WindowExt as _,
         alert::Alert,
-        button::{Button, ButtonVariant, ButtonVariants as _},
-        empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle},
+        button::{Button, ButtonVariants as _},
         form::{Field, Form},
         h_flex,
         input::{Input, InputEvent, InputState},
-        notification::NotificationType,
         scroll::ScrollableElement as _,
         skeleton::Skeleton,
-        table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow},
         v_flex,
     },
 };
+use gpui_kit_json::render::table::{RecordColumn, RecordTableSpec, RecordTableState, RowAction};
+use gpui_kit_json::table::{SortValue, Wording};
 use std::rc::Rc;
 
 /// Whether user administration is available for this session and auth configuration.
@@ -39,7 +38,44 @@ pub struct Account {
     principal: Principal,
     access: UserAdminAccess,
     users: Remote<Vec<User>>,
+    table: Entity<RecordTableState<User>>,
     _load: Option<Task<()>>,
+}
+
+fn users_table(backend: &Rc<dyn Backend>, view: WeakEntity<Account>) -> RecordTableSpec<User> {
+    // One at a time only. Nothing here knows which accounts are administrators, so deleting several could
+    // take away the last one, or the account in use.
+    let delete = records::delete(
+        Wording::delete("user", "users"),
+        "This account will be permanently removed and can no longer sign in.",
+        backend,
+        view.clone(),
+        |backend, user: Rc<User>| async move { backend.delete_user(user.id).await },
+        |this, _, cx| this.reload_users(cx),
+    );
+    let columns = vec![
+        RecordColumn::new("name", "Display name", |user: &User| user.display_name.clone()).grow().width(12.),
+        RecordColumn::new("username", "Username", |user: &User| user.username.clone())
+            .cell(records::quiet(|user: &User| user.username.clone())),
+        RecordColumn::new("email", "Email", |user: &User| user.email.clone().unwrap_or_default())
+            .width(15.)
+            .cell(records::quiet(|user: &User| user.email.clone().unwrap_or_else(|| "—".to_owned()))),
+        RecordColumn::new("updated", "Updated", |user: &User| format::timestamp(&user.updated_at))
+            .sort_by(|user| SortValue::time(&user.updated_at))
+            .cell(records::quiet(|user: &User| format::timestamp(&user.updated_at))),
+    ];
+    RecordTableSpec::new("Workspace users", |user: &User| user.id.to_string(), |user| user.username.clone(), columns)
+        .searchable("Search users")
+        .layout(records::layout(backend, "users"))
+        .row_action(
+            RowAction::new("edit", "Edit…", move |user: &Rc<User>, window, cx| {
+                let user = (**user).clone();
+                view.update(cx, |this, cx| this.open_user_form(Some(user), window, cx)).ok();
+            })
+            .icon(IconName::Pencil)
+            .primary(),
+        )
+        .row_action(RowAction::from_bulk(delete))
 }
 
 impl Account {
@@ -53,7 +89,9 @@ impl Account {
         } else {
             UserAdminAccess::Checking
         };
-        let mut this = Self { backend, principal, access, users: Remote::default(), _load: None };
+        let spec = users_table(&backend, cx.weak_entity());
+        let table = cx.new(|cx| RecordTableState::new(spec, window, cx));
+        let mut this = Self { backend, principal, access, users: Remote::default(), table, _load: None };
         match access {
             UserAdminAccess::Available => this.reload_users(cx),
             UserAdminAccess::Checking => this.check_access(window, cx),
@@ -86,7 +124,11 @@ impl Account {
         self._load = Some(cx.spawn(async move |this, cx| {
             let result = backend.users().await;
             this.update(cx, |this, cx| {
-                this.users.finish(revision, result);
+                if this.users.finish(revision, result)
+                    && let Some(users) = this.users.value().cloned()
+                {
+                    this.table.update(cx, |table, cx| table.set_rows(users, cx));
+                }
                 cx.notify();
             })
             .ok();
@@ -108,40 +150,6 @@ impl Account {
         window.open_dialog(cx, move |dialog, _, _| {
             dialog.title(title).w(gpui_kit::px(480.)).child(form.clone()).footer(div())
         });
-    }
-
-    fn confirm_delete(&mut self, user: &User, window: &mut Window, cx: &mut Context<Self>) {
-        let (id, label) = (user.id, user.display_name.clone());
-        let view = cx.entity();
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let view = view.clone();
-            alert
-                .title(format!("Delete “{label}”?"))
-                .description("This account will be permanently removed and can no longer sign in.")
-                .confirm()
-                .ok_text("Delete")
-                .ok_variant(ButtonVariant::Danger)
-                .show_cancel(true)
-                .on_ok(move |_, window, cx| {
-                    view.update(cx, |this, cx| this.delete_user(id, window, cx));
-                    true
-                })
-        });
-    }
-
-    fn delete_user(&mut self, id: i32, window: &mut Window, cx: &mut Context<Self>) {
-        let backend = self.backend.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            let result = backend.delete_user(id).await;
-            this.update_in(cx, |this, window, cx| {
-                if let Err(error) = result {
-                    window.push_notification((NotificationType::Error, error.message().to_owned()), cx);
-                }
-                this.reload_users(cx);
-            })
-            .ok();
-        })
-        .detach();
     }
 
     fn render_profile(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -188,63 +196,6 @@ impl Account {
             )
     }
 
-    fn render_users_table(&self, users: &[User], cx: &mut Context<Self>) -> impl IntoElement {
-        let muted = cx.theme().muted_foreground;
-        Table::new()
-            .child(
-                TableHeader::new().child(
-                    TableRow::new()
-                        .child(TableHead::new().child("Display name"))
-                        .child(TableHead::new().w_40().child("Username"))
-                        .child(TableHead::new().child("Email"))
-                        .child(TableHead::new().w_40().child("Updated"))
-                        .child(TableHead::new().w_32().child("")),
-                ),
-            )
-            .child(TableBody::new().children(users.iter().map(|user| {
-                let id = user.id as usize;
-                let for_edit = user.clone();
-                let for_delete = user.clone();
-                TableRow::new()
-                    .id(("user-row", id))
-                    .child(TableCell::new().child(user.display_name.clone()))
-                    .child(TableCell::new().w_40().text_color(muted).child(user.username.clone()))
-                    .child(
-                        TableCell::new()
-                            .text_color(muted)
-                            .child(user.email.clone().unwrap_or_else(|| "—".to_owned())),
-                    )
-                    .child(TableCell::new().w_40().text_color(muted).child(format::timestamp(&user.updated_at)))
-                    .child(
-                        TableCell::new().w_32().child(
-                            h_flex()
-                                .gap_1()
-                                .justify_end()
-                                .child(
-                                    Button::new(("edit-user", id))
-                                        .small()
-                                        .ghost()
-                                        .icon(IconName::SquarePen)
-                                        .tooltip(format!("Edit {}", user.username))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.open_user_form(Some(for_edit.clone()), window, cx)
-                                        })),
-                                )
-                                .child(
-                                    Button::new(("delete-user", id))
-                                        .small()
-                                        .ghost()
-                                        .icon(IconName::Trash)
-                                        .tooltip(format!("Delete {}", user.username))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.confirm_delete(&for_delete, window, cx)
-                                        })),
-                                ),
-                        ),
-                    )
-            })))
-    }
-
     fn render_users_section(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let muted = cx.theme().muted_foreground;
         match self.access {
@@ -264,45 +215,17 @@ impl Account {
                     .into_any_element(),
             ),
             UserAdminAccess::Available => {
-                let body = if self.users.is_first_load() {
-                    v_flex()
-                        .gap_2()
-                        .children((0..3usize).map(|_| Skeleton::new().h_8().w_full()))
-                        .into_any_element()
-                } else if let (Some(message), None) = (self.users.error(), self.users.value()) {
-                    parts::load_error(
-                        "users-error",
-                        message.to_owned().into(),
-                        cx.listener(|this, _, _, cx| this.reload_users(cx)),
-                    )
-                    .into_any_element()
-                } else if let Some(users) = self.users.value() {
-                    if users.is_empty() {
-                        Empty::new()
-                            .header(
-                                EmptyHeader::new()
-                                    .title(EmptyTitle::new().child("No workspace users yet"))
-                                    .description(
-                                        EmptyDescription::new()
-                                            .child("Create an account for people who sign in to this workspace."),
-                                    ),
-                            )
-                            .content(
-                                EmptyContent::new().child(
-                                    Button::new("add-first-user")
-                                        .label("New user…")
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.open_user_form(None, window, cx)
-                                        })),
-                                ),
-                            )
-                            .into_any_element()
-                    } else {
-                        self.render_users_table(users, cx).into_any_element()
-                    }
-                } else {
-                    div().into_any_element()
-                };
+                let add = Button::new("add-first-user")
+                    .label("New user…")
+                    .on_click(cx.listener(|this, _, window, cx| this.open_user_form(None, window, cx)));
+                let table =
+                    records::table(&self.table, &self.users, "users-error", cx.listener(|this, _, _, cx| this.reload_users(cx)))
+                        .max_rows(12)
+                        .empty(records::nothing_yet(
+                            "No workspace users yet",
+                            "Create an account for people who sign in to this workspace.",
+                            Some(add),
+                        ));
                 Some(
                     v_flex()
                         .gap_3()
@@ -336,7 +259,7 @@ impl Account {
                                         })),
                                 ),
                         )
-                        .child(body)
+                        .child(table)
                         .into_any_element(),
                 )
             }

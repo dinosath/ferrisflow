@@ -412,6 +412,11 @@ impl Backend for HttpBackend {
         self.json(self.request(Method::GET, &format!("/api/database/tables/{table}/records?all=true"))).await
     }
 
+    async fn delete_table_record(&self, table: &str, id: &str) -> BackendResult<()> {
+        let request = self.request(Method::DELETE, &format!("/api/database/tables/{table}/records"));
+        self.send(request.query(&[("id", id)])).await.map(|_| ())
+    }
+
     async fn import_table_records(&self, table: &str, rows: &[Value], replace: bool) -> BackendResult<TableImport> {
         let request = self.request(Method::POST, &format!("/api/database/tables/{table}/records"));
         self.json(request.json(&json!({ "rows": rows, "replace": replace }))).await

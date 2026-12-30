@@ -1,28 +1,27 @@
 //! The workflow list: search, create, import, run, export and delete.
 
-use crate::{parts, status_bead::status_bead};
+use crate::{parts::{self, Choice, ChoiceState}, records, status_bead::status_bead};
 use super::run_dialog::RunDialog;
-use ferrisflow_client::{Remote, format, groups, runs, transfer};
+use ferrisflow_client::{Remote, format, runs, transfer};
 use ferrisflow_client::{Backend, Execution, ListQuery, Page, Workflow, WorkflowDraft};
-use std::collections::{HashMap, HashSet};
+use gpui_kit_json::render::table::{RecordColumn, RecordTableSpec, RecordTableState, RowAction};
+use gpui_kit_json::table::{SortBy, Wording};
+use std::collections::{BTreeMap, HashMap};
 use gpui_kit::assets::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, ClipboardItem, Context, Entity, EventEmitter, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, Task, Window, div,
+    App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, IntoElement,
+    ParentElement as _, Render, Styled as _, Subscription, Task, WeakEntity, Window, div,
     component::{
         ActiveTheme as _, Sizable as _, WindowExt as _,
-        button::{Button, ButtonVariant, ButtonVariants as _},
+        button::{Button, ButtonVariants as _},
         dialog::DialogButtonProps,
-        empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle},
         h_flex,
         form::Field,
         input::{Input, InputEvent, InputState, Textarea, TextareaState},
-        menu::{DropdownMenu as _, PopupMenuItem},
         notification::NotificationType,
         pagination::Pagination,
-        skeleton::Skeleton,
-        table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow},
+        select::{Select, SelectEvent},
         v_flex,
     },
 };
@@ -33,6 +32,20 @@ const PAGE_SIZE: u64 = 25;
 
 impl EventEmitter<Navigate> for WorkflowList {}
 
+/// What the source filter says for everything, for what no plugin brought, and before a plugin's ID.
+const ANY_SOURCE: &str = "any";
+const NO_PLUGIN: &str = "workspace";
+const PLUGIN: &str = "plugin:";
+
+/// A workflow as its row shows it.
+struct Entry {
+    workflow: Workflow,
+    name: String,
+    trigger: String,
+    source: String,
+    last_run: Option<Execution>,
+}
+
 pub struct WorkflowList {
     backend: Rc<dyn Backend>,
     search: Entity<InputState>,
@@ -40,8 +53,13 @@ pub struct WorkflowList {
     workflows: Remote<Page<Workflow>>,
     /// The most recent run of each workflow, by workflow id.
     last_runs: HashMap<i32, Execution>,
-    /// Plugin groups the user has collapsed. `None` is the group of workflows made in the workspace.
-    collapsed: HashSet<Option<String>>,
+    table: Entity<RecordTableState<Entry>>,
+    /// `None` is the latest change first.
+    sort: Option<SortBy>,
+    /// Which plugin's workflows are listed.
+    source: ChoiceState,
+    /// The names of the installed plugins, by their ID.
+    plugins: BTreeMap<String, String>,
     _load: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -55,18 +73,72 @@ impl WorkflowList {
                 this.reload(cx);
             }
         });
+        let source = parts::choice_state(&[(ANY_SOURCE, "All sources"), (NO_PLUGIN, THIS_WORKSPACE)], ANY_SOURCE, window, cx);
+        let on_source = cx.subscribe_in(&source, window, |this, _, _: &SelectEvent<Vec<Choice>>, _, cx| this.go_to_page(1, cx));
+        let spec = table_spec(&backend, cx.weak_entity());
+        let table = cx.new(|cx| RecordTableState::new(spec, window, cx));
         let mut this = Self {
             backend,
+            table,
+            sort: None,
+            source,
+            plugins: BTreeMap::new(),
             search,
             page: 1,
             workflows: Remote::default(),
             last_runs: HashMap::new(),
-            collapsed: HashSet::new(),
             _load: None,
-            _subscriptions: vec![on_search],
+            _subscriptions: vec![on_search, on_source],
         };
+        this.load_plugins(window, cx);
         this.reload(cx);
         this
+    }
+
+    /// The plugins a workflow can come from. Without them the filter offers fewer choices and the
+    /// column shows IDs.
+    fn load_plugins(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let backend = self.backend.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let plugins = backend.plugins().await.unwrap_or_default();
+            this.update_in(cx, |this, window, cx| {
+                this.plugins = plugins.into_iter().map(|plugin| (plugin.uid, plugin.name)).collect();
+                let mut choices = vec![Choice::new(ANY_SOURCE, "All sources"), Choice::new(NO_PLUGIN, THIS_WORKSPACE)];
+                choices.extend(this.plugins.iter().map(|(uid, name)| Choice::new(format!("{PLUGIN}{uid}"), name.clone())));
+                this.source.update(cx, |source, cx| source.set_items(choices, window, cx));
+                this.show_rows(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn show_rows(&mut self, cx: &mut Context<Self>) {
+        let Some(page) = self.workflows.value() else { return };
+        let rows: Vec<Entry> = page
+            .items
+            .iter()
+            .map(|workflow| Entry {
+                name: runs::display_name(&workflow.definition_json, &workflow.name),
+                trigger: runs::trigger_summary(&workflow.definition_json).to_string(),
+                source: match runs::plugin_of(&workflow.definition_json) {
+                    Some(plugin) => self.plugins.get(&plugin).cloned().unwrap_or(plugin),
+                    None => THIS_WORKSPACE.to_owned(),
+                },
+                last_run: self.last_runs.get(&workflow.id).cloned(),
+                workflow: workflow.clone(),
+            })
+            .collect();
+        self.table.update(cx, |table, cx| table.set_rows(rows, cx));
+        cx.notify();
+    }
+
+    fn chosen_source(&self, cx: &Context<Self>) -> Option<String> {
+        let chosen = self.source.read(cx).selected_value()?.to_string();
+        match chosen.strip_prefix(PLUGIN) {
+            Some(plugin) => Some(plugin.to_owned()),
+            None => (chosen == NO_PLUGIN).then(String::new),
+        }
     }
 
     /// Fetch the current page again.
@@ -77,8 +149,9 @@ impl WorkflowList {
             page: self.page,
             page_size: PAGE_SIZE,
             search: (!search.is_empty()).then_some(search),
-            sort: Some("last_updated".to_owned()),
-            order: Some("desc".to_owned()),
+            sort: Some(self.sort.as_ref().map_or("last_updated", |sort| &*sort.key).to_owned()),
+            order: self.sort.as_ref().is_none_or(|sort| sort.descending).then(|| "desc".to_owned()),
+            source: self.chosen_source(cx),
         };
         let backend = self.backend.clone();
         self._load = Some(cx.spawn(async move |this, cx| {
@@ -92,7 +165,15 @@ impl WorkflowList {
             }
             this.update(cx, |this, cx| {
                 this.last_runs = last_runs;
-                this.workflows.finish(revision, result);
+                if !this.workflows.finish(revision, result) {
+                    return;
+                }
+                // Deleting can empty the last page.
+                let last = this.workflows.value().map_or(1, |page| page.total.div_ceil(PAGE_SIZE).max(1));
+                if this.page > last {
+                    return this.go_to_page(last, cx);
+                }
+                this.show_rows(cx);
                 cx.notify();
             })
             .ok();
@@ -308,215 +389,114 @@ impl WorkflowList {
         .detach();
     }
 
-    fn confirm_delete(&mut self, workflow: &Workflow, window: &mut Window, cx: &mut Context<Self>) {
-        let (id, name) = (workflow.id, workflow.name.clone());
-        let list = cx.entity();
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let list = list.clone();
-            alert
-                .title(format!("Delete “{name}”?"))
-                .description("You can recover it later from Deleted workflows.")
-                .confirm()
-                .ok_text("Delete")
-                .ok_variant(ButtonVariant::Danger)
-                .show_cancel(true)
-                .on_ok(move |_, window, cx| {
-                    list.update(cx, |list, cx| list.delete(id, window, cx));
-                    true
-                })
-        });
-    }
+}
 
-    fn delete(&mut self, id: i32, window: &mut Window, cx: &mut Context<Self>) {
-        let backend = self.backend.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            let result = backend.delete_workflow(id).await;
-            this.update_in(cx, |this, window, cx| {
-                if let Err(error) = result {
-                    window.push_notification((NotificationType::Error, error.message().to_owned()), cx);
-                }
-                this.reload(cx);
-            })
-            .ok();
-        })
-        .detach();
-    }
+const THIS_WORKSPACE: &str = "This workspace";
 
-    fn render_row(&self, workflow: &Workflow, cx: &mut Context<Self>) -> TableRow {
-        let id = workflow.id;
-        let view = cx.entity();
-        let target = workflow.clone();
-        let run_target = workflow.clone();
-        let muted = cx.theme().muted_foreground;
-        let name = runs::display_name(&workflow.definition_json, &workflow.name);
-        let last = match self.last_runs.get(&id) {
-            Some(run) => status_bead(&run.status, cx).into_any_element(),
-            None => div().text_sm().text_color(muted).child("Never run").into_any_element(),
-        };
-        TableRow::new().id(("workflow", id as usize)).child(
-            TableCell::new().child(
-                v_flex()
-                    .child(
-                        Button::new(("name-workflow", id as usize))
-                            .link()
-                            .label(name.clone())
-                            .on_click(cx.listener(move |_, _, _, cx| cx.emit(Navigate(Route::WorkflowDetail(id))))),
-                    )
-                    .when_some(workflow.description.clone(), |column, description| {
-                        column.child(div().text_sm().text_color(muted).child(description))
-                    }),
-            ),
-        )
-        .child(
-            TableCell::new()
-                .w_40()
-                .flex_none()
-                .text_sm()
-                .child(runs::trigger_summary(&workflow.definition_json)),
-        )
-        .child(TableCell::new().w_40().flex_none().child(last))
-        .child(
-            TableCell::new()
-                .w_48()
-                .flex_none()
-                .text_color(muted)
-                .child(format::timestamp(&workflow.last_updated)),
-        )
-        .child(
-            TableCell::new().w_56().flex_none().child(
-                h_flex()
-                    .gap_2()
-                    .justify_end()
-                    .child(
-                        Button::new(("run-workflow", id as usize))
-                            .small()
-                            .primary()
-                            .label("Run")
-                            .on_click(cx.listener(move |this, _, window, cx| this.open_run(&run_target, window, cx))),
-                    )
-                    .child(
-                        Button::new(("workflow-actions", id as usize))
-                            .small()
-                            .ghost()
-                            .icon(IconName::Ellipsis)
-                            .tooltip(format!("More actions for {}", workflow.name))
-                            .dropdown_menu(move |menu, window, _| {
-                                let view = view.clone();
-                                let item = |label: &'static str, action: fn(&mut WorkflowList, &Workflow, &mut Window, &mut Context<WorkflowList>)| {
-                                    let target = target.clone();
-                                    PopupMenuItem::new(label).on_click(window.listener_for(
-                                        &view,
-                                        move |this, _, window, cx| action(this, &target, window, cx),
-                                    ))
-                                };
-                                menu.item(item("Edit", |_, workflow, _, cx| cx.emit(Navigate(Route::WorkflowEdit(workflow.id)))))
-                                    .item(item("Run…", |this, workflow, window, cx| this.open_run(workflow, window, cx)))
-                                    .separator()
-                                    .item(item("Export as JSON", |this, workflow, window, cx| this.export(workflow, false, window, cx)))
-                                    .item(item("Export as YAML", |this, workflow, window, cx| this.export(workflow, true, window, cx)))
-                                    .separator()
-                                    .item(item("Delete…", |this, workflow, window, cx| this.confirm_delete(workflow, window, cx)))
-                            }),
-                    ),
-            ),
-        )
-    }
-
-    fn toggle_group(&mut self, plugin: Option<String>, cx: &mut Context<Self>) {
-        if !self.collapsed.remove(&plugin) {
-            self.collapsed.insert(plugin);
-        }
-        cx.notify();
-    }
-
-    /// A plugin's header row. It names the plugin, counts its workflows on this page and folds them.
-    fn render_group_header(
-        &self, index: usize, plugin: &Option<String>, count: usize, open: bool, cx: &mut Context<Self>,
-    ) -> TableRow {
-        let name = plugin.clone().unwrap_or_else(|| "Made in this workspace".to_owned());
-        let noun = if count == 1 { "workflow" } else { "workflows" };
-        let key = plugin.clone();
-        TableRow::new().id(("workflow-group", index)).child(
-            TableCell::new().child(
-                Button::new(("toggle-group", index))
-                    .ghost()
+fn table_spec(backend: &Rc<dyn Backend>, view: WeakEntity<WorkflowList>) -> RecordTableSpec<Entry> {
+    let delete = records::delete(
+        Wording::delete("workflow", "workflows"),
+        "You can recover it later from Deleted workflows.",
+        backend,
+        view.clone(),
+        |backend, entry: Rc<Entry>| async move { backend.delete_workflow(entry.workflow.id).await },
+        |this, _, cx| this.reload(cx),
+    );
+    let quiet_time = |time: fn(&Workflow) -> &str| records::quiet(move |entry: &Entry| format::timestamp(time(&entry.workflow)));
+    let opened = view.clone();
+    let columns = vec![
+        RecordColumn::new("name", "Name", |entry: &Entry| entry.name.clone()).always_visible().grow().width(16.).cell(
+            move |entry, _, cx| {
+                let (view, id) = (opened.clone(), entry.workflow.id);
+                let name = Button::new(("name-workflow", id as usize))
+                    .link()
                     .small()
-                    .icon(if open { IconName::ChevronDown } else { IconName::ChevronRight })
-                    .label(format!("{name} · {count} {noun}"))
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_group(key.clone(), cx))),
-            ),
-        )
-    }
-
-    fn render_table(&self, page: &Page<Workflow>, cx: &mut Context<Self>) -> impl IntoElement {
-        let grouped = groups::group_by_plugin(&page.items, |workflow| runs::plugin_of(&workflow.definition_json));
-        let mut rows = Vec::new();
-        for (index, (plugin, members)) in grouped.iter().enumerate() {
-            let open = !self.collapsed.contains(plugin);
-            rows.push(self.render_group_header(index, plugin, members.len(), open, cx));
-            if open {
-                rows.extend(members.iter().map(|workflow| self.render_row(workflow, cx)));
-            }
+                    .max_w_full()
+                    .accessibility_label(entry.name.clone())
+                    .child(records::line(entry.name.clone()))
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        view.update(cx, |_, cx| cx.emit(Navigate(Route::WorkflowDetail(id)))).ok();
+                    });
+                records::two_lines(h_flex().w_full().child(name), entry.workflow.description.clone(), cx)
+            },
+        ),
+        // The server sorts, and it knows neither triggers, runs nor the names of plugins.
+        RecordColumn::new("trigger", "Trigger", |entry: &Entry| entry.trigger.clone()).sortable(false),
+        RecordColumn::new("last-run", "Last run", |entry: &Entry| {
+            entry.last_run.as_ref().map_or("Never run", |run| runs::state_word(&run.status))
+        })
+        .sortable(false)
+        .width(9.)
+        .cell(|entry, _, cx| match &entry.last_run {
+            Some(run) => status_bead(&run.status, cx).into_any_element(),
+            None => records::line("Never run").text_color(cx.theme().muted_foreground).into_any_element(),
+        }),
+        RecordColumn::new("source", "Source", |entry: &Entry| entry.source.clone())
+            .sortable(false)
+            .cell(records::quiet(|entry: &Entry| entry.source.clone())),
+        RecordColumn::new("last_updated", "Updated", |entry: &Entry| format::timestamp(&entry.workflow.last_updated))
+            .cell(quiet_time(|workflow| &workflow.last_updated)),
+        RecordColumn::new("created_at", "Created", |entry: &Entry| format::timestamp(&entry.workflow.created_at))
+            .cell(quiet_time(|workflow| &workflow.created_at))
+            .hidden(),
+        RecordColumn::new("active", "Status", |entry: &Entry| if entry.workflow.active { "Active" } else { "Inactive" })
+            .width(7.)
+            .hidden(),
+    ];
+    // What a row action does, with the list it is in.
+    let on = |act: fn(&mut WorkflowList, &Workflow, &mut Window, &mut Context<WorkflowList>)| {
+        let view = view.clone();
+        move |entry: &Rc<Entry>, window: &mut Window, cx: &mut App| {
+            view.update(cx, |list, cx| act(list, &entry.workflow, window, cx)).ok();
         }
-        Table::new()
-            .child(
-                TableHeader::new().child(
-                    TableRow::new()
-                        .child(TableHead::new().child("Name"))
-                        .child(TableHead::new().w_40().flex_none().child("Trigger"))
-                        .child(TableHead::new().w_40().flex_none().child("Last run"))
-                        .child(TableHead::new().w_48().flex_none().child("Updated"))
-                        .child(TableHead::new().w_56().flex_none().child("")),
-                ),
-            )
-            .child(TableBody::new().children(rows))
-    }
-
-    fn render_empty(&self, searching: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let (title, description) = if searching {
-            ("No matching workflows", "Try a different name, or clear the search.")
-        } else {
-            ("No workflows yet", "Create one to automate a task.")
-        };
-        Empty::new()
-            .header(
-                EmptyHeader::new()
-                    .title(EmptyTitle::new().child(title))
-                    .description(EmptyDescription::new().child(description)),
-            )
-            .when(!searching, |empty| {
-                empty.content(
-                    EmptyContent::new().child(
-                        Button::new("create-first-workflow")
-                            .label("New workflow…")
-                            .on_click(cx.listener(|this, _, window, cx| this.ask_for_name(window, cx))),
-                    ),
-                )
-            })
-    }
+    };
+    let sorted = view.clone();
+    RecordTableSpec::new("Workflows", |entry: &Entry| entry.workflow.id.to_string(), |entry| entry.name.clone(), columns)
+        .paged()
+        .row_height(3.)
+        .layout(records::layout(backend, "workflows"))
+        .on_open(on(|_, workflow, _, cx| cx.emit(Navigate(Route::WorkflowDetail(workflow.id)))))
+        .on_sort(move |sort, _, cx| {
+            let sort = sort.cloned();
+            sorted
+                .update(cx, |list, cx| {
+                    list.sort = sort;
+                    list.go_to_page(1, cx);
+                })
+                .ok();
+        })
+        .row_action(RowAction::new("run", "Run…", on(|list, workflow, window, cx| list.open_run(workflow, window, cx))).primary())
+        .row_action(RowAction::new("open", "Open", on(|_, workflow, _, cx| cx.emit(Navigate(Route::WorkflowDetail(workflow.id))))))
+        .row_action(RowAction::new("edit", "Edit", on(|_, workflow, _, cx| cx.emit(Navigate(Route::WorkflowEdit(workflow.id))))))
+        .row_action(RowAction::new(
+            "export-json",
+            "Export as JSON",
+            on(|list, workflow, window, cx| list.export(workflow, false, window, cx)),
+        ))
+        .row_action(RowAction::new(
+            "export-yaml",
+            "Export as YAML",
+            on(|list, workflow, window, cx| list.export(workflow, true, window, cx)),
+        ))
+        .row_action(RowAction::from_bulk(delete.clone()))
+        .bulk_action(delete)
 }
 
 impl Render for WorkflowList {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let searching = !self.search.read(cx).value().trim().is_empty();
+        let narrowed = !self.search.read(cx).value().trim().is_empty() || self.chosen_source(cx).is_some();
         let total_pages = self.workflows.value().map_or(1, |page| page.total.div_ceil(PAGE_SIZE).max(1));
-        let body = if self.workflows.is_first_load() {
-            v_flex()
-                .gap_2()
-                .children((0..5usize).map(|_| Skeleton::new().h_8().w_full()))
-                .into_any_element()
-        } else if let (Some(message), None) = (self.workflows.error(), self.workflows.value()) {
-            parts::load_error("workflows-error", message.to_owned().into(), cx.listener(|this, _, _, cx| this.reload(cx)))
-                .into_any_element()
-        } else if let Some(page) = self.workflows.value() {
-            if page.items.is_empty() {
-                self.render_empty(searching, cx).into_any_element()
-            } else {
-                self.render_table(page, cx).into_any_element()
-            }
+        let empty = if narrowed {
+            records::nothing_yet("No matching workflows", "Try a different name or source, or clear the search.", None)
         } else {
-            div().into_any_element()
+            let add = Button::new("create-first-workflow")
+                .label("New workflow…")
+                .on_click(cx.listener(|this, _, window, cx| this.ask_for_name(window, cx)));
+            records::nothing_yet("No workflows yet", "Create one to automate a task.", Some(add))
         };
+        let table = records::table(&self.table, &self.workflows, "workflows-error", cx.listener(|this, _, _, cx| this.reload(cx)))
+            .empty(empty);
         v_flex()
             .size_full()
             .child(parts::page_header(
@@ -544,6 +524,7 @@ impl Render for WorkflowList {
                         h_flex()
                             .gap_2()
                             .child(div().flex_1().child(Input::new(&self.search).prefix(IconName::Search).cleanable(true)))
+                            .child(div().w_48().child(Select::new(&self.source).accessibility_label("Filter by source")))
                             .child(
                                 Button::new("deleted-workflows")
                                     .ghost()
@@ -552,7 +533,7 @@ impl Render for WorkflowList {
                                     .on_click(cx.listener(|_, _, _, cx| cx.emit(Navigate(Route::DeletedWorkflows)))),
                             ),
                     )
-                    .child(body)
+                    .child(table)
                     .when(
                     total_pages > 1,
                     |column| {

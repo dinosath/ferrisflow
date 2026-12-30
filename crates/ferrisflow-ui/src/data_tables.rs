@@ -3,40 +3,56 @@
 use crate::{
     data_transfer::{self, Data, Imported},
     nav::{Navigate, Route},
-    parts,
+    parts, records,
     plugins::{
         view::all_workflows,
         view_model::{PluginTable, plugin_tables},
     },
     workflow_records::{RecordForm, Saved, board, matches_query, record_option},
 };
-use ferrisflow_client::{Backend, DatabaseTables, Remote, TableRecords, Workflow};
+use ferrisflow_client::{Backend, DatabaseTables, Remote, TableRecords, Workflow, table_file::Format};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, StatefulInteractiveElement as _, Subscription, Task, Window, div,
+    App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, StatefulInteractiveElement as _, Subscription, Task, TextAlign, WeakEntity, Window, div,
     component::{
         ActiveTheme as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
         dialog::DialogButtonProps,
-        empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle},
+        empty::{Empty, EmptyHeader, EmptyTitle},
         form::Field,
         h_flex,
         input::{Input, InputEvent, InputState},
         notification::NotificationType,
         scroll::ScrollableElement as _,
         skeleton::Skeleton,
-        table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow},
         v_flex,
     },
 };
+use gpui_kit_json::render::table::{BulkAction, RecordColumn, RecordTableSpec, RecordTableState, RowAction};
+use gpui_kit_json::table::{SortValue, Wording};
 use serde_json::Value;
 use std::rc::Rc;
 
-/// Rows shown at once; the rest is reachable by narrowing the search.
-const ROW_LIMIT: usize = 200;
+/// The most rows the backend sends for browsing. An export has them all.
+const LOADED: usize = 1000;
+
+/// One row of the table that is open.
+struct Record {
+    row: Value,
+    /// What the row is deleted by, or its place in a table whose rows can't be told apart.
+    key: String,
+}
+
+/// The table that is open, drawn. Another database table has other columns, so it gets another one.
+struct Sheet {
+    table: String,
+    columns: Rc<Vec<String>>,
+    key: Option<String>,
+    state: Entity<RecordTableState<Record>>,
+}
 
 /// How the workflows table is shown. Other tables are always a plain table.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -60,8 +76,9 @@ pub struct DataTables {
     tables: Remote<DatabaseTables>,
     selected: Option<String>,
     records: Remote<TableRecords>,
-    /// The row shown in the inspector, as an index among the rows that match the search.
-    record: Option<usize>,
+    sheet: Option<Sheet>,
+    /// The key of the row shown in the inspector.
+    record: Option<String>,
     search: Entity<InputState>,
     /// Tables that enabled plugins add. They open as their own screen.
     plugin_tables: Vec<PluginTable>,
@@ -108,12 +125,13 @@ fn one_line(text: &str) -> String {
 impl DataTables {
     pub fn new(backend: Rc<dyn Backend>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search records"));
-        let subscription = cx.subscribe_in(&search, window, |_, _, _: &InputEvent, _, cx| cx.notify());
+        let subscription = cx.subscribe_in(&search, window, |this, _, _: &InputEvent, _, cx| this.refilter(cx));
         let mut this = Self {
             backend,
             tables: Remote::default(),
             selected: None,
             records: Remote::default(),
+            sheet: None,
             record: None,
             search,
             plugin_tables: Vec::new(),
@@ -131,7 +149,7 @@ impl DataTables {
             _plugins_task: None,
             _subscription: subscription,
         };
-        this.load_tables(cx);
+        this.load_tables(window, cx);
         this.load_plugin_tables(cx);
         this
     }
@@ -239,19 +257,19 @@ impl DataTables {
         let Some(saved) = self.saved.get(index).cloned() else { return };
         self.search.update(cx, |input, cx| input.set_value(saved.query, window, cx));
         if self.selected.as_deref() != Some(saved.table.as_str()) {
-            self.select(saved.table, cx);
+            self.select(saved.table, window, cx);
         }
         self.active_custom = Some(index);
         self.layout = Layout::Table;
         cx.notify();
     }
 
-    fn load_tables(&mut self, cx: &mut Context<Self>) {
+    fn load_tables(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let revision = self.tables.begin();
         let backend = self.backend.clone();
-        self._tables_task = Some(cx.spawn(async move |this, cx| {
+        self._tables_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = backend.database_tables().await;
-            this.update(cx, |this, cx| {
+            this.update_in(cx, |this, window, cx| {
                 // Open the first table, preferring workflows as the old app did.
                 if this.selected.is_none() {
                     if let Ok(found) = &result {
@@ -262,7 +280,7 @@ impl DataTables {
                             .or_else(|| found.tables.first())
                             .cloned();
                         if let Some(table) = first {
-                            this.select(table, cx);
+                            this.select(table, window, cx);
                         }
                     }
                 }
@@ -274,17 +292,23 @@ impl DataTables {
         cx.notify();
     }
 
-    fn select(&mut self, table: String, cx: &mut Context<Self>) {
+    fn select(&mut self, table: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected.as_ref() != Some(&table) {
+            self.sheet = None;
+            self.record = None;
+            self.records = Remote::default();
+        }
         self.selected = Some(table.clone());
-        self.record = None;
         let revision = self.records.begin();
         let backend = self.backend.clone();
-        self._records_task = Some(cx.spawn(async move |this, cx| {
+        self._records_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = backend.table_records(&table).await;
-            this.update(cx, |this, cx| {
+            this.update_in(cx, |this, window, cx| {
                 // Ignore a reply for a table the person has already left.
                 if this.selected.as_deref() == Some(table.as_str()) {
-                    this.records.finish(revision, result);
+                    if this.records.finish(revision, result) {
+                        this.show_rows(window, cx);
+                    }
                     cx.notify();
                 }
             })
@@ -293,12 +317,66 @@ impl DataTables {
         cx.notify();
     }
 
+    /// Draws the loaded rows, in the table that is there if it still fits them.
+    fn show_rows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(records), Some(table)) = (self.records.value(), self.selected.clone()) else { return };
+        let key = records.key.clone();
+        // Without a key a row is told apart by its place, which means nothing after another load.
+        let fits = self
+            .sheet
+            .as_ref()
+            .is_some_and(|sheet| sheet.table == table && *sheet.columns == records.columns && sheet.key == key && key.is_some());
+        if !fits {
+            self.record = None;
+            let columns = Rc::new(records.columns.clone());
+            let spec = table_spec(&self.backend, &table, &columns, records, cx.weak_entity());
+            let state = cx.new(|cx| RecordTableState::new(spec, window, cx));
+            self.sheet = Some(Sheet { table, columns, key: key.clone(), state });
+        }
+        let rows: Vec<Record> = records
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(line, row)| Record {
+                key: key.as_ref().map_or_else(|| (line + 1).to_string(), |key| cell_text(&row[key.as_str()])),
+                row: row.clone(),
+            })
+            .collect();
+        if let Some(sheet) = &self.sheet {
+            sheet.state.update(cx, |state, cx| state.set_rows(rows, cx));
+        }
+        self.refilter(cx);
+    }
+
+    /// Shows the rows with the search in any of their columns.
+    fn refilter(&mut self, cx: &mut Context<Self>) {
+        let needle = self.search.read(cx).value().trim().to_lowercase();
+        if let Some(sheet) = &self.sheet {
+            let columns = sheet.columns.clone();
+            let matches = move |record: &Record| {
+                needle.is_empty()
+                    || columns.iter().any(|column| cell_text(&record.row[column.as_str()]).to_lowercase().contains(&needle))
+            };
+            sheet.state.update(cx, |state, cx| state.set_filter(matches, cx));
+        }
+        self.open_record(self.record.clone(), cx);
+    }
+
+    /// Shows a row in full beside the table, or none.
+    fn open_record(&mut self, key: Option<String>, cx: &mut Context<Self>) {
+        if let Some(sheet) = &self.sheet {
+            sheet.state.update(cx, |state, cx| state.set_active(key.as_deref(), cx));
+        }
+        self.record = key;
+        cx.notify();
+    }
+
     fn ask_to_import(&mut self, table: String, window: &mut Window, cx: &mut Context<Self>) {
         let form = data_transfer::open_import(self.backend.clone(), Data::table(&table), window, cx);
-        self._import_subscription = Some(cx.subscribe(&form, move |this, _, _: &Imported, cx| {
+        self._import_subscription = Some(cx.subscribe_in(&form, window, move |this, _, _: &Imported, window, cx| {
             // The person may have moved on to another table while the import ran.
             if this.selected.as_deref() == Some(table.as_str()) {
-                this.select(table.clone(), cx);
+                this.select(table.clone(), window, cx);
             }
         }));
     }
@@ -324,9 +402,9 @@ impl DataTables {
                         .when(!selected, |row| row.hover(|style| style.bg(theme.accent.opacity(0.5))))
                         .child(IconName::Table)
                         .child(div().child(ferrisflow_client::tables::friendly_table_name(table)).test_text(ferrisflow_client::tables::friendly_table_name(table)))
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_click(cx.listener(move |this, _, window, cx| {
                             this.active_custom = None;
-                            this.select(name.clone(), cx)
+                            this.select(name.clone(), window, cx)
                         }))
                 };
                 let mut column = v_flex().gap_1();
@@ -361,7 +439,7 @@ impl DataTables {
             None => parts::load_error(
                 "tables-error",
                 self.tables.error().unwrap_or_default().to_owned().into(),
-                cx.listener(|this, _, _, cx| this.load_tables(cx)),
+                cx.listener(|this, _, window, cx| this.load_tables(window, cx)),
             )
             .into_any_element(),
         };
@@ -492,118 +570,70 @@ impl DataTables {
             })
     }
 
-    fn render_records(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+    fn render_records(&self, beside: bool, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         if self.selected.as_deref() == Some("workflows") && self.layout != Layout::Table {
             return self.render_workflow_layout(cx);
         }
         let Some(table) = self.selected.clone() else {
-            return Empty::new()
-                .header(
-                    EmptyHeader::new()
-                        .title(EmptyTitle::new().child("No tables"))
-                        .description(EmptyDescription::new().child("The connected database has no tables.")),
-                )
-                .into_any_element();
+            return records::nothing_yet("No tables", "The connected database has no tables.", None);
         };
-        if self.records.is_first_load() {
-            return v_flex()
-                .gap_2()
-                .children((0..6usize).map(|_| Skeleton::new().h_8().w_full()))
-                .into_any_element();
-        }
-        let Some(records) = self.records.value() else {
-            return parts::load_error(
-                "records-error",
-                self.records.error().unwrap_or_default().to_owned().into(),
-                cx.listener(move |this, _, _, cx| {
-                    if let Some(table) = this.selected.clone() {
-                        this.select(table, cx);
-                    }
-                }),
-            )
-            .into_any_element();
+        let retry = cx.listener(|this, _, window, cx| {
+            if let Some(table) = this.selected.clone() {
+                this.select(table, window, cx);
+            }
+        });
+        let Some(sheet) = &self.sheet else {
+            return match self.records.error() {
+                Some(message) => parts::load_error("records-error", message.to_owned().into(), retry).into_any_element(),
+                None => v_flex()
+                    .gap_2()
+                    .children((0..6usize).map(|_| Skeleton::new().h_8().w_full()))
+                    .into_any_element(),
+            };
         };
-        let needle = self.search.read(cx).value().trim().to_lowercase();
-        let matching: Vec<&Value> = records
-            .rows
-            .iter()
-            .filter(|row| {
-                needle.is_empty()
-                    || records.columns.iter().any(|column| cell_text(&row[column.as_str()]).to_lowercase().contains(&needle))
-            })
-            .collect();
-        let total = matching.len();
+        let shown = sheet.state.read(cx).shown(cx);
+        let (matching, loaded) = (shown.len(), sheet.state.read(cx).len(cx));
+        let summary = match (loaded >= LOADED, matching == loaded) {
+            (false, true) => format!("{table} · {loaded} records"),
+            (false, false) => format!("{table} · {matching} of {loaded} records"),
+            (true, true) => format!("{table} · the first {LOADED} records"),
+            (true, false) => format!("{table} · {matching} of the first {LOADED} records"),
+        };
         let muted = cx.theme().muted_foreground;
-        let summary = if total > ROW_LIMIT {
-            format!("{table} · showing the first {ROW_LIMIT} of {total} records")
-        } else {
-            format!("{table} · {total} records")
-        };
-        if records.rows.is_empty() {
-            return Empty::new()
-                .header(
-                    EmptyHeader::new()
-                        .title(EmptyTitle::new().child("No records"))
-                        .description(EmptyDescription::new().child(format!("{table} is empty."))),
-                )
-                .into_any_element();
-        }
-        let inspected = self.record.and_then(|index| matching.get(index).copied());
-        let list = v_flex()
-            .gap_3()
+        let inspected = self.record.as_ref().and_then(|key| shown.iter().find(|record| record.key == *key).cloned());
+        let grid = records::table(&sheet.state, &self.records, "records-error", retry)
+            .empty(records::nothing_yet("No records", "This table is empty.", None));
+        let grid = if beside || inspected.is_none() { grid } else { grid.max_rows(6) };
+        div()
+            .id("records")
+            .flex()
+            .when(!beside, |body| body.flex_col().overflow_y_scroll())
             .flex_1()
-            .min_w_0()
-            .child(div().text_sm().text_color(muted).child(summary))
-            .child(if matching.is_empty() {
-                Empty::new()
-                    .header(
-                        EmptyHeader::new()
-                            .title(EmptyTitle::new().child("No matching records"))
-                            .description(EmptyDescription::new().child("Try a different search.")),
-                    )
-                    .into_any_element()
-            } else {
-                Table::new()
-                    .child(TableHeader::new().child(TableRow::new().child(TableHead::new().flex_none().w_10()).children(
-                        records.columns.iter().map(|column| TableHead::new().child(column.clone())),
-                    )))
-                    .child(TableBody::new().children(matching.iter().take(ROW_LIMIT).enumerate().map(
-                        |(index, row)| {
-                            TableRow::new()
-                                .id(("record", index))
-                                .child(TableCell::new().flex_none().w_10().child(
-                                    Button::new(("show-record", index))
-                                        .ghost()
-                                        .icon(IconName::Eye)
-                                        .tooltip(format!("Show record {}", index + 1))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.record = Some(index);
-                                            cx.notify();
-                                        })),
-                                ))
-                                .children(records.columns.iter().map(|column| {
-                                    TableCell::new().overflow_hidden().child(one_line(&cell_text(&row[column.as_str()])))
-                                }))
-                        },
-                    )))
-                    .into_any_element()
-            });
-        h_flex()
+            .min_h_0()
             .gap_6()
-            .items_start()
-            .child(list)
-            .when_some(inspected, |row, record| row.child(self.record_inspector(&records.columns, record, cx)))
+            .child(
+                v_flex()
+                    .gap_3()
+                    .min_w_0()
+                    .when(beside, |list| list.flex_1().min_h_0())
+                    .child(div().text_sm().text_color(muted).child(summary.clone()).test_text(summary))
+                    .child(grid),
+            )
+            .when_some(inspected, |row, record| row.child(self.record_inspector(&sheet.columns, &record.row, beside, cx)))
             .into_any_element()
     }
 
     /// Every field of one record in full, since the table shows each cell on one line.
-    fn record_inspector(&self, columns: &[String], row: &Value, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+    fn record_inspector(&self, columns: &[String], row: &Value, beside: bool, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let muted = cx.theme().muted_foreground;
         v_flex()
             .id("record-inspector")
-            .w(gpui_kit::px(380.))
-            .flex_shrink_0()
+            .when(beside, |column| column.w(gpui_kit::px(380.)).flex_shrink_0())
+            .when(!beside, |column| column.w_full())
             .gap_3()
+            // Room for the scrollbar, which would cover the button that closes the record.
+            .pr_4()
+            .overflow_y_scrollbar()
             .child(
                 h_flex()
                     .justify_between()
@@ -614,8 +644,7 @@ impl DataTables {
                             .icon(IconName::X)
                             .tooltip("Close record")
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.record = None;
-                                cx.notify();
+                                this.open_record(None, cx);
                             })),
                     ),
             )
@@ -630,8 +659,81 @@ impl DataTables {
     }
 }
 
+fn table_spec(
+    backend: &Rc<dyn Backend>, table: &str, columns: &Rc<Vec<String>>, records: &TableRecords, view: WeakEntity<DataTables>,
+) -> RecordTableSpec<Record> {
+    let numeric = |column: &str| {
+        let mut values = records.rows.iter().map(|row| &row[column]).filter(|value| !value.is_null()).peekable();
+        values.peek().is_some() && values.all(Value::is_number)
+    };
+    let last = columns.len().saturating_sub(1);
+    let shown = columns
+        .iter()
+        .enumerate()
+        .map(|(at, column)| {
+            let (text, value) = (column.clone(), column.clone());
+            let drawn = RecordColumn::new(column.clone(), column.clone(), move |record: &Record| {
+                one_line(&cell_text(&record.row[text.as_str()]))
+            })
+            .sort_by(move |record| SortValue::of(&record.row[value.as_str()]));
+            // The first column opens the record, so it stays where links are.
+            let drawn = if at > 0 && numeric(column) { drawn.align(TextAlign::Right) } else { drawn };
+            if at == last { drawn.grow() } else { drawn }
+        })
+        .collect();
+    let open = {
+        let view = view.clone();
+        move |record: &Rc<Record>, _: &mut Window, cx: &mut App| {
+            view.update(cx, |this, cx| this.open_record(Some(record.key.clone()), cx)).ok();
+        }
+    };
+    let mut spec = RecordTableSpec::new(
+        ferrisflow_client::tables::friendly_table_name(table),
+        |record: &Record| record.key.clone(),
+        |record| format!("record {}", record.key),
+        shown,
+    )
+    .layout(records::layout(backend, &format!("data.{table}")))
+    .on_open(open.clone())
+    .row_action(RowAction::new("show", "Show", open).primary());
+    if ferrisflow_client::tables::is_transferable(table) {
+        for (id, label, format) in [("json", "Export as JSON…", Format::Json), ("csv", "Export as CSV…", Format::Csv)] {
+            let (table, columns) = (table.to_owned(), columns.clone());
+            spec = spec.bulk_action(BulkAction::all(id, label, move |chosen: Vec<Rc<Record>>, window, cx| {
+                let rows = chosen.iter().map(|record| record.row.clone()).collect();
+                let records = TableRecords { columns: columns.to_vec(), rows, key: None };
+                data_transfer::export_rows(&table, &records, format, window, cx);
+            }));
+        }
+    }
+    // The backend names a key only for a table whose records it lets go of.
+    if records.key.is_some() {
+        let name = table.to_owned();
+        let delete = records::delete(
+            Wording::delete("record", "records"),
+            "This can’t be undone.",
+            backend,
+            view,
+            move |backend, record: Rc<Record>| {
+                let table = name.clone();
+                async move { backend.delete_table_record(&table, &record.key).await }
+            },
+            |this, window, cx| {
+                if let Some(table) = this.selected.clone() {
+                    this.select(table, window, cx);
+                }
+            },
+        );
+        spec = spec.row_action(RowAction::from_bulk(delete.clone())).bulk_action(delete);
+    }
+    spec
+}
+
 impl Render for DataTables {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let beside = crate::nav::inspector_beside(f32::from(window.viewport_size().width));
+        // The table scrolls its rows itself. The board and the form scroll as a page.
+        let whole_page = self.selected.as_deref() == Some("workflows") && self.layout != Layout::Table;
         let transferable = self.selected.clone().filter(|table| ferrisflow_client::tables::is_transferable(table));
         v_flex()
             .size_full()
@@ -642,13 +744,13 @@ impl Render for DataTables {
                     .icon(IconName::RefreshCw)
                     .label("Refresh")
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.load_tables(cx);
+                        this.load_tables(window, cx);
                         this.load_plugin_tables(cx);
                         if this.layout != Layout::Table {
                             this.load_workflows(window, cx);
                         }
                         if let Some(table) = this.selected.clone() {
-                            this.select(table, cx);
+                            this.select(table, window, cx);
                         }
                     })),
                 cx,
@@ -664,9 +766,10 @@ impl Render for DataTables {
                             .id("data-table-body")
                             .flex_1()
                             .min_w_0()
+                            .min_h_0()
                             .gap_3()
                             .p_6()
-                            .overflow_y_scrollbar()
+                            .when(whole_page, |body| body.overflow_y_scroll())
                             .when(self.selected.as_deref() == Some("workflows") || self.active_custom.is_some(), |column| {
                                 column.child(self.render_layout_tabs(cx))
                             })
@@ -700,7 +803,7 @@ impl Render for DataTables {
                                         }),
                                 )
                             })
-                            .child(self.render_records(cx)),
+                            .child(self.render_records(beside, cx)),
                     ),
             )
     }

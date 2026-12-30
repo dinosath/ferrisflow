@@ -1,7 +1,7 @@
 //! Workspace variables. A secret one is stored encrypted and its value never comes back.
 
 use super::{encryption::EncryptionBar, labels::LabelInputs};
-use crate::parts;
+use crate::{parts, records};
 use ferrisflow_client::{Backend, Remote, Variable, secrets};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestTextExt as _;
@@ -9,34 +9,35 @@ use gpui_kit::component::Disableable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Task, Window, div,
+    SharedString, Styled as _, Task, WeakEntity, Window, div,
     component::{
-        ActiveTheme as _, Sizable as _, WindowExt as _,
-        button::{Button, ButtonVariant, ButtonVariants as _},
-        empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle},
+        ActiveTheme as _, WindowExt as _,
+        button::{Button, ButtonVariants as _},
         form::{Field, Form},
         h_flex,
         input::{Input, InputState},
-        notification::NotificationType,
-        skeleton::Skeleton,
         switch::Switch,
-        table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow},
         v_flex,
     },
 };
+use gpui_kit_json::render::table::{RecordColumn, RecordTableSpec, RecordTableState, RowAction};
+use gpui_kit_json::table::Wording;
 use std::rc::Rc;
 
 pub struct Variables {
     backend: Rc<dyn Backend>,
     variables: Remote<Vec<Variable>>,
+    table: Entity<RecordTableState<Variable>>,
     key: Entity<EncryptionBar>,
     _load: Option<Task<()>>,
 }
 
 impl Variables {
-    pub fn new(backend: Rc<dyn Backend>, _: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(backend: Rc<dyn Backend>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let key = cx.new(|cx| EncryptionBar::new(backend.clone(), cx));
-        let mut this = Self { backend, variables: Remote::default(), key, _load: None };
+        let spec = table_spec(&backend, cx.weak_entity());
+        let table = cx.new(|cx| RecordTableState::new(spec, window, cx));
+        let mut this = Self { backend, variables: Remote::default(), table, key, _load: None };
         this.reload(cx);
         this
     }
@@ -47,7 +48,11 @@ impl Variables {
         self._load = Some(cx.spawn(async move |this, cx| {
             let result = backend.variables().await;
             this.update(cx, |this, cx| {
-                this.variables.finish(revision, result);
+                if this.variables.finish(revision, result)
+                    && let Some(variables) = this.variables.value().cloned()
+                {
+                    this.table.update(cx, |table, cx| table.set_rows(variables, cx));
+                }
                 cx.notify();
             })
             .ok();
@@ -71,155 +76,60 @@ impl Variables {
         });
     }
 
-    fn confirm_delete(&mut self, variable: &Variable, window: &mut Window, cx: &mut Context<Self>) {
-        let (id, name) = (variable.id, variable.name.clone());
-        let view = cx.entity();
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let view = view.clone();
-            alert
-                .title(format!("Delete “{name}”?"))
-                .description("Workflows that read it will fail until it is defined again.")
-                .confirm()
-                .ok_text("Delete")
-                .ok_variant(ButtonVariant::Danger)
-                .show_cancel(true)
-                .on_ok(move |_, window, cx| {
-                    view.update(cx, |this, cx| this.delete(id, window, cx));
-                    true
-                })
-        });
-    }
+}
 
-    fn delete(&mut self, id: i32, window: &mut Window, cx: &mut Context<Self>) {
-        let backend = self.backend.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            let result = backend.delete_variable(id).await;
-            this.update_in(cx, |this, window, cx| {
-                if let Err(error) = result {
-                    window.push_notification((NotificationType::Error, error.message().to_owned()), cx);
-                }
-                this.reload(cx);
+fn table_spec(backend: &Rc<dyn Backend>, view: WeakEntity<Variables>) -> RecordTableSpec<Variable> {
+    let delete = records::delete(
+        Wording::delete("variable", "variables"),
+        "Workflows that read it will fail until it is defined again.",
+        backend,
+        view.clone(),
+        |backend, variable: Rc<Variable>| async move { backend.delete_variable(variable.id).await },
+        |this, _, cx| this.reload(cx),
+    );
+    let kind = |variable: &Variable| if variable.secret { "Secret" } else { "Plain" };
+    let columns = vec![
+        RecordColumn::new("name", "Name", |variable: &Variable| variable.name.clone()).width(14.).cell(|variable, _, cx| {
+            records::two_lines(records::line(variable.name.clone()), secrets::labels_line(&variable.labels), cx)
+        }),
+        RecordColumn::new("value", "Value", secrets::variable_value).grow().width(16.).cell(|variable, _, cx| {
+            let value = records::line(secrets::variable_value(variable));
+            if variable.secret { value.text_color(cx.theme().muted_foreground) } else { value }.into_any_element()
+        }),
+        RecordColumn::new("type", "Type", kind).width(7.),
+        RecordColumn::new("description", "Description", |variable: &Variable| variable.description.clone().unwrap_or_default())
+            .width(16.)
+            .hidden(),
+    ];
+    RecordTableSpec::new("Variables", |variable: &Variable| variable.id.to_string(), |variable| variable.name.clone(), columns)
+        .searchable("Search variables")
+        .row_height(3.)
+        .layout(records::layout(backend, "variables"))
+        .row_action(
+            RowAction::new("edit", "Edit…", move |variable: &Rc<Variable>, window, cx| {
+                let variable = (**variable).clone();
+                view.update(cx, |this, cx| this.edit(Some(variable), window, cx)).ok();
             })
-            .ok();
-        })
-        .detach();
-    }
-
-    fn render_table(&self, variables: &[Variable], cx: &mut Context<Self>) -> impl IntoElement {
-        Table::new()
-            .child(
-                TableHeader::new().child(
-                    TableRow::new()
-                        .child(TableHead::new().w_56().child("Name"))
-                        .child(TableHead::new().child("Value"))
-                        .child(TableHead::new().w_32().child("Type"))
-                        .child(TableHead::new().w_48().child("")),
-                ),
-            )
-            .child(TableBody::new().children(variables.iter().map(|variable| {
-                let id = variable.id as usize;
-                let for_edit = variable.clone();
-                let for_delete = variable.clone();
-                let value = secrets::variable_value(variable);
-                let muted = variable.secret;
-                TableRow::new()
-                    .id(("variable", id))
-                    .child(
-                        TableCell::new()
-                            .w_56()
-                            .child(div().child(variable.name.clone()).test_text(variable.name.clone()))
-                            .when_some(secrets::labels_line(&variable.labels), |cell, line| {
-                                cell.child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(line.clone())
-                                        .test_text(line),
-                                )
-                            }),
-                    )
-                    .child(
-                        TableCell::new()
-                            .when(muted, |cell| cell.text_color(cx.theme().muted_foreground))
-                            .child(div().child(value.clone()).test_text(value)),
-                    )
-                    .child(TableCell::new().w_32().child({
-                        let kind = if variable.secret { "Secret" } else { "Plain" };
-                        div().child(kind).test_text(kind)
-                    }))
-                    .child(
-                        TableCell::new().w_48().child(
-                            h_flex()
-                                .gap_2()
-                                .justify_end()
-                                .child(
-                                    Button::new(("edit-variable", id))
-                                        .small()
-                                        .label("Edit…")
-                                        .tooltip(format!("Edit {}", variable.name))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.edit(Some(for_edit.clone()), window, cx)
-                                        })),
-                                )
-                                .child(
-                                    Button::new(("delete-variable", id))
-                                        .small()
-                                        .ghost()
-                                        .icon(IconName::Trash)
-                                        .tooltip(format!("Delete {}", variable.name))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.confirm_delete(&for_delete, window, cx)
-                                        })),
-                                ),
-                        ),
-                    )
-            })))
-    }
+            .icon(IconName::Pencil)
+            .primary(),
+        )
+        .row_action(RowAction::from_bulk(delete.clone()))
+        .bulk_action(delete)
 }
 
 impl Render for Variables {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let hint = secrets::how_to_use("name");
-        let body = if self.variables.is_first_load() {
-            v_flex().gap_2().children((0..3usize).map(|_| Skeleton::new().h_8().w_full())).into_any_element()
-        } else if let (Some(message), None) = (self.variables.error(), self.variables.value()) {
-            parts::load_error("variables-error", message.to_owned().into(), cx.listener(|this, _, _, cx| this.reload(cx)))
-                .into_any_element()
-        } else if let Some(variables) = self.variables.value() {
-            if variables.is_empty() {
-                Empty::new()
-                    .header(
-                        EmptyHeader::new()
-                            .title(EmptyTitle::new().child(
-                                div().child("No variables defined").test_text("No variables defined"),
-                            ))
-                            .description(EmptyDescription::new().child(
-                                "Keep values your workflows share, and mark the sensitive ones as secret so they are stored encrypted.",
-                            )),
-                    )
-                    .content(
-                        EmptyContent::new().child(
-                            Button::new("add-first-variable")
-                                .label("Add variable…")
-                                .on_click(cx.listener(|this, _, window, cx| this.edit(None, window, cx))),
-                        ),
-                    )
-                    .into_any_element()
-            } else {
-                v_flex()
-                    .gap_3()
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(format!("In a workflow: {hint}")),
-                    )
-                    .child(self.render_table(variables, cx))
-                    .into_any_element()
-            }
-        } else {
-            div().into_any_element()
-        };
+        let hint = format!("In a workflow: {}", secrets::how_to_use("name"));
+        let some = self.variables.value().is_some_and(|variables| !variables.is_empty());
+        let add = Button::new("add-first-variable")
+            .label("Add variable…")
+            .on_click(cx.listener(|this, _, window, cx| this.edit(None, window, cx)));
+        let table = records::table(&self.table, &self.variables, "variables-error", cx.listener(|this, _, _, cx| this.reload(cx)))
+            .empty(records::nothing_yet(
+                "No variables defined",
+                "Keep values your workflows share, and mark the sensitive ones as secret so they are stored encrypted.",
+                Some(add),
+            ));
         v_flex()
             .size_full()
             .child(parts::page_header(
@@ -231,7 +141,15 @@ impl Render for Variables {
                 cx,
             ))
             .child(self.key.clone())
-            .child(v_flex().flex_1().min_h_0().p_6().child(body))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .gap_3()
+                    .p_6()
+                    .when(some, |page| page.child(div().text_sm().text_color(cx.theme().muted_foreground).child(hint)))
+                    .child(table),
+            )
     }
 }
 

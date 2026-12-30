@@ -104,11 +104,13 @@ pub struct ListQuery {
     pub search: Option<String>,
     pub sort: Option<String>,
     pub order: Option<String>,
+    /// Only the workflows of the plugin with this ID, or with an empty one, those of no plugin.
+    pub source: Option<String>,
 }
 
 impl Default for ListQuery {
     fn default() -> Self {
-        Self { page: 1, page_size: 25, search: None, sort: None, order: None }
+        Self { page: 1, page_size: 25, search: None, sort: None, order: None, source: None }
     }
 }
 
@@ -305,6 +307,9 @@ pub struct TableRecords {
     pub columns: Vec<String>,
     #[serde(default)]
     pub rows: Vec<Value>,
+    /// The column that records are deleted by. `None` when they can't be deleted.
+    #[serde(default)]
+    pub key: Option<String>,
 }
 
 /// A content view (page or data view) as listed across content types.

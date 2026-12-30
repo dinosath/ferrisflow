@@ -145,6 +145,17 @@ pub fn row_navigation_path(template: &str, row: &Value) -> Option<String> {
     (!path.contains('{') && !path.contains('}')).then_some(path)
 }
 
+/// The input a bulk action starts its workflow with: the selected rows as `rows`, each reduced to what
+/// `inputMapping` picks when there is one, next to the fields of the action's own `input`.
+pub fn bulk_input<'a>(action: &Value, rows: impl IntoIterator<Item = &'a Value>) -> Value {
+    let mapped = action["inputMapping"].is_object();
+    let rows: Vec<Value> =
+        rows.into_iter().map(|row| if mapped { action_input(action, row) } else { row.clone() }).collect();
+    let mut input = action["input"].as_object().cloned().unwrap_or_default();
+    input.insert("rows".to_owned(), Value::Array(rows));
+    Value::Object(input)
+}
+
 /// The input an action starts a workflow with: values picked from the row by `inputMapping`, else the
 /// action's own `input`, else the whole row.
 pub fn action_input(action: &Value, row: &Value) -> Value {
@@ -362,6 +373,14 @@ mod tests {
             created_at: String::new(),
             last_updated: String::new(),
         }
+    }
+
+    #[test]
+    fn a_bulk_action_takes_every_row_as_one_input() {
+        let rows = [json!({ "id": 1, "name": "Ada" }), json!({ "id": 2, "name": "Grace" })];
+        assert_eq!(bulk_input(&json!({}), &rows), json!({ "rows": rows }));
+        let picked = json!({ "input": { "reason": "tidy" }, "inputMapping": { "key": "id" } });
+        assert_eq!(bulk_input(&picked, &rows), json!({ "reason": "tidy", "rows": [{ "key": 1 }, { "key": 2 }] }));
     }
 
     #[test]

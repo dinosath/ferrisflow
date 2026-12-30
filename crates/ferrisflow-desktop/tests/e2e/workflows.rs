@@ -52,19 +52,29 @@ async fn a_created_workflow_appears_in_the_list(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx).await;
     create(&mut ui, "Nightly sync");
     ui.click("Workflows");
-    ui.wait_for_label("More actions for Nightly sync");
+    ui.wait_for_label("Actions for Nightly sync");
 }
 
 #[gpui_kit::test]
-async fn workflows_are_grouped_under_a_header_that_folds_them(cx: &mut TestAppContext) {
+async fn workflows_say_where_they_come_from_and_can_be_narrowed_to_it(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx).await;
     create(&mut ui, "Nightly sync");
-    ui.click("Workflows");
-    ui.wait_for_label("Made in this workspace · 1 workflow");
-    ui.click("Made in this workspace · 1 workflow");
-    ui.wait_until_gone("More actions for Nightly sync");
-    ui.click("Made in this workspace · 1 workflow");
-    ui.wait_for_label("More actions for Nightly sync");
+    ui.go("Workflows");
+    ui.wait_for_label("Actions for Nightly sync");
+    ui.wait_for_label("Actions for Content types list");
+    assert!(ui.shows_text("This workspace") && ui.shows_text("Content types"), "{:?}", ui.labels());
+
+    ui.click("Filter by source");
+    ui.press("down");
+    ui.press("enter");
+    ui.wait_until_gone("Actions for Content types list");
+    assert!(ui.has("Actions for Nightly sync"), "{:?}", ui.labels());
+
+    ui.click("Filter by source");
+    ui.press("down");
+    ui.press("enter");
+    ui.wait_for_label("Actions for Content types list");
+    ui.wait_until_gone("Actions for Nightly sync");
 }
 
 const IMPORTED: &str = r#"{"document":{"dsl":"1.0.0","namespace":"default","name":"imported-flow","version":"2.0.0"},"do":[{"start":{"set":{"message":"hi"}}}]}"#;
@@ -81,7 +91,7 @@ async fn a_pasted_document_is_imported_and_garbage_is_refused(cx: &mut TestAppCo
     ui.press("secondary-a");
     ui.type_text(IMPORTED);
     ui.click("Import");
-    ui.wait_for_label("More actions for imported-flow");
+    ui.wait_for_label("Actions for Imported flow");
     ui.wait_until_gone("OWS document");
 }
 
@@ -91,13 +101,13 @@ async fn a_pasted_document_is_imported_and_garbage_is_refused(cx: &mut TestAppCo
 async fn a_refused_import_url_adds_no_workflow(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx).await;
     ui.go("Workflows");
-    let before = ui.count_prefixed("More actions for");
+    let before = ui.count_prefixed("Actions for");
     ui.click("Import…");
     ui.fill("Workflow URL", "http://example.com/flow.yaml");
     ui.click("Import");
     ui.wait_until_gone("Workflow URL");
     ui.settle();
-    assert_eq!(ui.count_prefixed("More actions for"), before);
+    assert_eq!(ui.count_prefixed("Actions for"), before);
 }
 
 #[gpui_kit::test]
@@ -192,7 +202,7 @@ async fn a_workflow_page_says_which_tables_its_results_land_in(cx: &mut TestAppC
     ui.fill("OWS document", SAVES_NOTES);
     ui.click("Import");
     ui.wait_until_gone("OWS document");
-    ui.wait_for_label("More actions for save-notes");
+    ui.wait_for_label("Actions for Save the notes");
     ui.click("Save the notes");
     ui.wait_for_text("Lands in Notes entries");
 }

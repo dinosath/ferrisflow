@@ -15,6 +15,7 @@ mod reading_log;
 mod runs;
 mod secrets;
 mod shell;
+mod tables;
 mod typed_pages;
 mod visitor;
 mod workflows;

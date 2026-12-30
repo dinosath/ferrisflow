@@ -1,6 +1,6 @@
 //! AI providers the workflow assistant can use.
 
-use crate::parts;
+use crate::{parts, records};
 use ferrisflow_client::Remote;
 use ferrisflow_client::{AiProvider, AiProviderDraft, Backend};
 use gpui_kit::assets::IconName;
@@ -8,23 +8,21 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window, div,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, WeakEntity, Window,
     component::{
-        ActiveTheme as _, IndexPath, Sizable as _, WindowExt as _,
+        IndexPath, WindowExt as _,
         alert::Alert,
-        button::{Button, ButtonVariant, ButtonVariants as _},
-        empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle},
+        button::{Button, ButtonVariants as _},
         form::{Field, Form},
         h_flex,
         input::{Input, InputState},
-        notification::NotificationType,
         select::{Select, SelectEvent, SelectItem, SelectState},
-        skeleton::Skeleton,
         switch::Switch,
-        table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow},
         v_flex,
     },
 };
+use gpui_kit_json::render::table::{RecordColumn, RecordTableSpec, RecordTableState, RowAction};
+use gpui_kit_json::table::Wording;
 use std::rc::Rc;
 
 /// Providers the API accepts, with the endpoint each one usually uses.
@@ -75,12 +73,15 @@ impl SelectItem for Kind {
 pub struct AiProviders {
     backend: Rc<dyn Backend>,
     providers: Remote<Vec<AiProvider>>,
+    table: Entity<RecordTableState<AiProvider>>,
     _load: Option<Task<()>>,
 }
 
 impl AiProviders {
-    pub fn new(backend: Rc<dyn Backend>, _: &mut Window, cx: &mut Context<Self>) -> Self {
-        let mut this = Self { backend, providers: Remote::default(), _load: None };
+    pub fn new(backend: Rc<dyn Backend>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let spec = table_spec(&backend, cx.weak_entity());
+        let table = cx.new(|cx| RecordTableState::new(spec, window, cx));
+        let mut this = Self { backend, providers: Remote::default(), table, _load: None };
         this.reload(cx);
         this
     }
@@ -91,7 +92,11 @@ impl AiProviders {
         self._load = Some(cx.spawn(async move |this, cx| {
             let result = backend.ai_providers().await;
             this.update(cx, |this, cx| {
-                this.providers.finish(revision, result);
+                if this.providers.finish(revision, result)
+                    && let Some(providers) = this.providers.value().cloned()
+                {
+                    this.table.update(cx, |table, cx| table.set_rows(providers, cx));
+                }
                 cx.notify();
             })
             .ok();
@@ -114,126 +119,51 @@ impl AiProviders {
         window.open_sheet(cx, move |sheet, _, _| sheet.title(title).child(form.clone()));
     }
 
-    fn confirm_delete(&mut self, provider: &AiProvider, window: &mut Window, cx: &mut Context<Self>) {
-        let (id, name) = (provider.id, provider.name.clone());
-        let view = cx.entity();
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let view = view.clone();
-            alert
-                .title(format!("Delete “{name}”?"))
-                .description("Its saved API key is removed with it.")
-                .confirm()
-                .ok_text("Delete")
-                .ok_variant(ButtonVariant::Danger)
-                .show_cancel(true)
-                .on_ok(move |_, window, cx| {
-                    view.update(cx, |this, cx| this.delete(id, window, cx));
-                    true
-                })
-        });
-    }
+}
 
-    fn delete(&mut self, id: i32, window: &mut Window, cx: &mut Context<Self>) {
-        let backend = self.backend.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            let result = backend.delete_ai_provider(id).await;
-            this.update_in(cx, |this, window, cx| {
-                if let Err(error) = result {
-                    window.push_notification((NotificationType::Error, error.message().to_owned()), cx);
-                }
-                this.reload(cx);
+fn table_spec(backend: &Rc<dyn Backend>, view: WeakEntity<AiProviders>) -> RecordTableSpec<AiProvider> {
+    let delete = records::delete(
+        Wording::delete("AI provider", "AI providers"),
+        "The saved API key is removed with it.",
+        backend,
+        view.clone(),
+        |backend, provider: Rc<AiProvider>| async move { backend.delete_ai_provider(provider.id).await },
+        |this, _, cx| this.reload(cx),
+    );
+    let columns = vec![
+        RecordColumn::new("name", "Name", |provider: &AiProvider| provider.name.clone()).grow().width(14.),
+        RecordColumn::new("provider", "Provider", |provider: &AiProvider| KINDS[Kind::find(&provider.provider)].title).width(12.),
+        RecordColumn::new("model", "Model", |provider: &AiProvider| provider.model.clone())
+            .width(14.)
+            .cell(records::quiet(|provider: &AiProvider| provider.model.clone())),
+        RecordColumn::new("status", "Status", |provider: &AiProvider| if provider.active { "In use" } else { "" }).width(8.),
+        RecordColumn::new("address", "Address", |provider: &AiProvider| provider.base_url.clone()).width(18.).hidden(),
+    ];
+    RecordTableSpec::new("AI providers", |provider: &AiProvider| provider.id.to_string(), |provider| provider.name.clone(), columns)
+        .layout(records::layout(backend, "ai-providers"))
+        .row_action(
+            RowAction::new("edit", "Edit…", move |provider: &Rc<AiProvider>, window, cx| {
+                let provider = (**provider).clone();
+                view.update(cx, |this, cx| this.edit(Some(provider), window, cx)).ok();
             })
-            .ok();
-        })
-        .detach();
-    }
-
-    fn render_table(&self, providers: &[AiProvider], cx: &mut Context<Self>) -> impl IntoElement {
-        Table::new()
-            .child(
-                TableHeader::new().child(
-                    TableRow::new()
-                        .child(TableHead::new().child("Name"))
-                        .child(TableHead::new().w_40().child("Provider"))
-                        .child(TableHead::new().child("Model"))
-                        .child(TableHead::new().w_32().child("Status"))
-                        .child(TableHead::new().w_48().child("")),
-                ),
-            )
-            .child(TableBody::new().children(providers.iter().map(|provider| {
-                let id = provider.id as usize;
-                let for_edit = provider.clone();
-                let for_delete = provider.clone();
-                TableRow::new()
-                    .id(("ai-provider", id))
-                    .child(TableCell::new().child(provider.name.clone()))
-                    .child(TableCell::new().w_40().child(KINDS[Kind::find(&provider.provider)].title))
-                    .child(TableCell::new().text_color(cx.theme().muted_foreground).child(provider.model.clone()))
-                    .child(TableCell::new().w_32().child(if provider.active { "In use" } else { "" }))
-                    .child(
-                        TableCell::new().w_48().child(
-                            h_flex()
-                                .gap_2()
-                                .justify_end()
-                                .child(
-                                    Button::new(("edit-ai-provider", id))
-                                        .small()
-                                        .label("Edit…")
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.edit(Some(for_edit.clone()), window, cx)
-                                        })),
-                                )
-                                .child(
-                                    Button::new(("delete-ai-provider", id))
-                                        .small()
-                                        .ghost()
-                                        .icon(IconName::Trash)
-                                        .tooltip(format!("Delete {}", provider.name))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.confirm_delete(&for_delete, window, cx)
-                                        })),
-                                ),
-                        ),
-                    )
-            })))
-    }
+            .icon(IconName::Pencil)
+            .primary(),
+        )
+        .row_action(RowAction::from_bulk(delete.clone()))
+        .bulk_action(delete)
 }
 
 impl Render for AiProviders {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = if self.providers.is_first_load() {
-            v_flex()
-                .gap_2()
-                .children((0..3usize).map(|_| Skeleton::new().h_8().w_full()))
-                .into_any_element()
-        } else if let (Some(message), None) = (self.providers.error(), self.providers.value()) {
-            parts::load_error("providers-error", message.to_owned().into(), cx.listener(|this, _, _, cx| this.reload(cx)))
-                .into_any_element()
-        } else if let Some(providers) = self.providers.value() {
-            if providers.is_empty() {
-                Empty::new()
-                    .header(
-                        EmptyHeader::new()
-                            .title(EmptyTitle::new().child("No AI provider yet"))
-                            .description(
-                                EmptyDescription::new()
-                                    .child("Add one to get help writing workflows from the editor."),
-                            ),
-                    )
-                    .content(
-                        EmptyContent::new().child(
-                            Button::new("add-first-provider")
-                                .label("Add provider…")
-                                .on_click(cx.listener(|this, _, window, cx| this.edit(None, window, cx))),
-                        ),
-                    )
-                    .into_any_element()
-            } else {
-                self.render_table(providers, cx).into_any_element()
-            }
-        } else {
-            div().into_any_element()
-        };
+        let add = Button::new("add-first-provider")
+            .label("Add provider…")
+            .on_click(cx.listener(|this, _, window, cx| this.edit(None, window, cx)));
+        let table = records::table(&self.table, &self.providers, "providers-error", cx.listener(|this, _, _, cx| this.reload(cx)))
+            .empty(records::nothing_yet(
+                "No AI provider yet",
+                "Add one to get help writing workflows from the editor.",
+                Some(add),
+            ));
         v_flex()
             .size_full()
             .child(parts::page_header(
@@ -244,7 +174,7 @@ impl Render for AiProviders {
                     .on_click(cx.listener(|this, _, window, cx| this.edit(None, window, cx))),
                 cx,
             ))
-            .child(v_flex().flex_1().min_h_0().p_6().child(body))
+            .child(v_flex().flex_1().min_h_0().p_6().child(table))
     }
 }
 

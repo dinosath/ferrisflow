@@ -24,7 +24,7 @@ async fn a_secret_variable_is_saved_without_its_value_ever_being_shown(cx: &mut 
     assert!(!ui.shows_text("tok-9f8e7d6c"), "the secret must not be on screen");
 
     // Editing offers no copy of the secret to read back.
-    ui.click("Edit…");
+    ui.click("Edit api_token");
     ui.wait_for_label("Value");
     assert!(ui.value_of("Value").is_none_or(|value| !value.contains("tok-9f8e7d6c")));
     ui.click("Cancel");
@@ -42,7 +42,7 @@ async fn a_plain_variable_shows_its_value_and_can_be_deleted(cx: &mut TestAppCon
     assert!(ui.shows_text("eu-west-1"));
     assert!(ui.shows_text("Plain"));
 
-    ui.click("Delete region");
+    ui.row_menu("region", "Delete…");
     ui.click_role(Role::Button, "Delete");
     ui.wait_for_text("No variables defined");
 }
@@ -107,7 +107,7 @@ async fn a_credential_is_saved_with_its_secret_hidden_and_kept_when_edited(cx: &
     assert!(ui.shows_text("Whole workspace"), "a new credential is usable everywhere until it is limited");
 
     // Editing: the saved key is not shown, and leaving it empty keeps it.
-    ui.click("Edit…");
+    ui.click("Edit github");
     ui.wait_for_label("Key");
     assert!(ui.value_of("Key").is_none_or(|value| value.is_empty()), "the saved key must not be read back");
     ui.fill("Description", "CI token");
@@ -126,10 +126,10 @@ async fn deleting_a_credential_asks_first_and_empties_the_list(cx: &mut TestAppC
     ui.click("Save");
     ui.wait_for_text("temp");
 
-    ui.click("Delete temp");
+    ui.row_menu("temp", "Delete…");
     ui.click_role(Role::Button, "Cancel");
     assert!(ui.shows_text("temp"), "cancelling must keep it");
-    ui.click("Delete temp");
+    ui.row_menu("temp", "Delete…");
     ui.click_role(Role::Button, "Delete");
     ui.wait_for_text("No credentials configured yet");
 }

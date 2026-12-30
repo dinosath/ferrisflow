@@ -43,7 +43,7 @@ async fn a_run_is_listed_with_its_state_and_its_steps(cx: &mut TestAppContext) {
 
     ui.go("Runs");
     ui.wait_for_text("Done");
-    ui.click("Details");
+    ui.click("Details run #1");
     ui.wait_for_label("Run again");
     ui.wait_for_label("Open workflow");
     assert!(ui.shows_text("start"), "the run's steps should be on the inspector: {:?}", ui.labels());
@@ -68,7 +68,7 @@ async fn the_run_input_can_be_shown_and_hidden(cx: &mut TestAppContext) {
     run_once(&mut ui, "Daily report");
 
     ui.go("Runs");
-    ui.click("Details");
+    ui.click("Details run #1");
     ui.wait_for_label("Run again");
     ui.click("Show");
     assert!(ui.labels().iter().any(|label| label == "Hide"), "showing the input should offer to hide it: {:?}", ui.labels());
@@ -78,7 +78,13 @@ async fn the_run_input_can_be_shown_and_hidden(cx: &mut TestAppContext) {
 
 /// The name of the run the inspector shows, if one is open.
 fn open_run(ui: &mut Ui) -> Option<&'static str> {
-    ["Daily report", "Weekly report"].into_iter().find(|name| ui.shows_text(name))
+    // Every run is named in the table, and the open one beside it as well.
+    ui.settle();
+    ui.with(|window, _| {
+        let texts = gpui_kit::base::test_support::texts(window);
+        let count = |name: &&str| texts.iter().filter(|shown| shown.visible() && shown.text() == *name).count();
+        ["Daily report", "Weekly report"].into_iter().find(|name| count(name) > 1)
+    })
 }
 
 #[gpui_kit::test]
@@ -89,7 +95,7 @@ async fn j_and_k_move_through_the_runs_while_the_table_has_focus(cx: &mut TestAp
 
     ui.go("Runs");
     ui.wait_for_text("Done");
-    ui.click("Details");
+    ui.click("Details run #1");
     assert!(open_run(&mut ui).is_some(), "a run should be open after Details");
     // Selecting a run moves focus to the table, so the keys reach it. Two presses of k reach the
     // top whatever run Details opened, so the next steps start from a known place.

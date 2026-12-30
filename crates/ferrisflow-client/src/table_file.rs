@@ -179,6 +179,7 @@ mod tests {
                 json!({ "id": 2, "title": "", "note": null }),
                 json!({ "id": 3, "title": " padded ", "note": "ελληνικά" }),
             ],
+            key: None,
         }
     }
 

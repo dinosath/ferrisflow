@@ -2,6 +2,7 @@
 //! connections. Secret fields are stored encrypted and never come back to the screen.
 
 use crate::parts::{self, Choice, ChoiceState};
+use crate::records;
 use super::{encryption::EncryptionBar, labels::LabelInputs};
 use ferrisflow_client::{
     Backend, Credential, CredentialField, CredentialFieldType, CredentialKind, ListQuery, Remote,
@@ -13,21 +14,20 @@ use gpui_kit::component::Disableable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, Task, Window, div,
+    SharedString, Styled as _, Subscription, Task, WeakEntity, Window, div,
     component::{
-        ActiveTheme as _, IndexPath, Sizable as _, WindowExt as _,
-        button::{Button, ButtonVariant, ButtonVariants as _},
-        empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle},
+        ActiveTheme as _, IndexPath, WindowExt as _,
+        button::{Button, ButtonVariants as _},
         form::{Field, Form},
         h_flex,
         input::{Input, InputState},
         notification::NotificationType,
         select::{Select, SelectEvent, SelectState},
-        skeleton::Skeleton,
-        table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow},
         v_flex,
     },
 };
+use gpui_kit_json::render::table::{Offer, RecordColumn, RecordTableSpec, RecordTableState, RowAction};
+use gpui_kit_json::table::Wording;
 use std::{collections::BTreeMap, rc::Rc};
 
 /// What the screen shows: the kinds a credential can have, and the credentials stored.
@@ -66,19 +66,42 @@ const CONNECTIONS: Words = Words {
     edit: "Edit connection",
 };
 
+/// A credential as its row shows it.
+struct Entry {
+    credential: Credential,
+    kind: String,
+    used_by: String,
+    summary: String,
+}
+
+impl Entry {
+    fn new(credential: &Credential, kinds: &[CredentialKind]) -> Self {
+        let kind = kinds.iter().find(|kind| kind.id == credential.kind);
+        Self {
+            kind: secrets::kind_label(kinds, &credential.kind).to_owned(),
+            used_by: secrets::scope_label(&credential.scope, credential.scope_target.as_deref()),
+            summary: secrets::summary(credential, kind),
+            credential: credential.clone(),
+        }
+    }
+}
+
 pub struct Credentials {
     backend: Rc<dyn Backend>,
     /// Whether this is the Connections tab.
     connections: bool,
     loaded: Remote<Loaded>,
+    table: Entity<RecordTableState<Entry>>,
     key: Entity<EncryptionBar>,
     _load: Option<Task<()>>,
 }
 
 impl Credentials {
-    pub fn new(backend: Rc<dyn Backend>, connections: bool, _: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(backend: Rc<dyn Backend>, connections: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let key = cx.new(|cx| EncryptionBar::new(backend.clone(), cx));
-        let mut this = Self { backend, connections, loaded: Remote::default(), key, _load: None };
+        let spec = table_spec(&backend, connections, cx.weak_entity());
+        let table = cx.new(|cx| RecordTableState::new(spec, window, cx));
+        let mut this = Self { backend, connections, loaded: Remote::default(), table, key, _load: None };
         this.reload(cx);
         this
     }
@@ -113,7 +136,13 @@ impl Credentials {
             }
             .await;
             this.update(cx, |this, cx| {
-                this.loaded.finish(revision, result);
+                if this.loaded.finish(revision, result)
+                    && let Some(loaded) = this.loaded.value()
+                {
+                    let entries: Vec<Entry> =
+                        loaded.credentials.iter().map(|credential| Entry::new(credential, &loaded.kinds)).collect();
+                    this.table.update(cx, |table, cx| table.set_rows(entries, cx));
+                }
                 cx.notify();
             })
             .ok();
@@ -146,40 +175,6 @@ impl Credentials {
         });
     }
 
-    fn confirm_delete(&mut self, credential: &Credential, window: &mut Window, cx: &mut Context<Self>) {
-        let (id, name) = (credential.id, credential.name.clone());
-        let view = cx.entity();
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let view = view.clone();
-            alert
-                .title(format!("Delete “{name}”?"))
-                .description("Its saved secrets are removed with it. Workflows that read it will fail.")
-                .confirm()
-                .ok_text("Delete")
-                .ok_variant(ButtonVariant::Danger)
-                .show_cancel(true)
-                .on_ok(move |_, window, cx| {
-                    view.update(cx, |this, cx| this.delete(id, window, cx));
-                    true
-                })
-        });
-    }
-
-    fn delete(&mut self, id: i32, window: &mut Window, cx: &mut Context<Self>) {
-        let backend = self.backend.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            let result = backend.delete_credential(id).await;
-            this.update_in(cx, |this, window, cx| {
-                if let Err(error) = result {
-                    window.push_notification((NotificationType::Error, error.message().to_owned()), cx);
-                }
-                this.reload(cx);
-            })
-            .ok();
-        })
-        .detach();
-    }
-
     fn renew(&mut self, id: i32, window: &mut Window, cx: &mut Context<Self>) {
         let backend = self.backend.clone();
         cx.spawn_in(window, async move |this, cx| {
@@ -198,135 +193,76 @@ impl Credentials {
         .detach();
     }
 
-    fn render_table(&self, loaded: &Loaded, cx: &mut Context<Self>) -> impl IntoElement {
-        Table::new()
-            .child(
-                TableHeader::new().child(
-                    TableRow::new()
-                        .child(TableHead::new().w_56().child("Name"))
-                        .child(TableHead::new().w_40().child("Kind"))
-                        .child(TableHead::new().w_48().child("Used by"))
-                        .child(TableHead::new().child("Details"))
-                        .child(TableHead::new().w_56().child("")),
-                ),
-            )
-            .child(TableBody::new().children(loaded.credentials.iter().map(|credential| {
-                let id = credential.id as usize;
-                let kind = loaded.kinds.iter().find(|kind| kind.id == credential.kind);
-                let label = secrets::kind_label(&loaded.kinds, &credential.kind).to_owned();
-                let summary = secrets::summary(credential, kind);
-                let for_edit = credential.clone();
-                let for_delete = credential.clone();
-                let renewable = credential.kind == "oauth2";
-                let (renew_id, name) = (credential.id, credential.name.clone());
-                TableRow::new()
-                    .id(("credential", id))
-                    .child(
-                        TableCell::new()
-                            .w_56()
-                            .child(div().child(credential.name.clone()).test_text(credential.name.clone())),
-                    )
-                    .child(TableCell::new().w_40().child(div().child(label.clone()).test_text(label)))
-                    .child(TableCell::new().w_48().text_color(cx.theme().muted_foreground).child({
-                        let used_by = secrets::scope_label(&credential.scope, credential.scope_target.as_deref());
-                        div().child(used_by.clone()).test_text(used_by)
-                    }))
-                    .child(
-                        TableCell::new()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(div().child(summary.clone()).test_text(summary))
-                            .when_some(secrets::labels_line(&credential.labels), |cell, line| {
-                                cell.child(div().text_xs().child(line.clone()).test_text(line))
-                            }),
-                    )
-                    .child(
-                        TableCell::new().w_56().child(
-                            h_flex()
-                                .gap_2()
-                                .justify_end()
-                                .when(renewable, |row| {
-                                    row.child(
-                                        Button::new(("renew-credential", id))
-                                            .small()
-                                            .ghost()
-                                            .icon(IconName::RefreshCw)
-                                            .tooltip(format!("Renew the token of {name}"))
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                this.renew(renew_id, window, cx)
-                                            })),
-                                    )
-                                })
-                                .child(
-                                    Button::new(("edit-credential", id))
-                                        .small()
-                                        .label("Edit…")
-                                        .tooltip(format!("Edit {}", credential.name))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.edit(Some(for_edit.clone()), window, cx)
-                                        })),
-                                )
-                                .child(
-                                    Button::new(("delete-credential", id))
-                                        .small()
-                                        .ghost()
-                                        .icon(IconName::Trash)
-                                        .tooltip(format!("Delete {}", credential.name))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.confirm_delete(&for_delete, window, cx)
-                                        })),
-                                ),
-                        ),
-                    )
-            })))
-    }
+}
+
+fn table_spec(backend: &Rc<dyn Backend>, connections: bool, view: WeakEntity<Credentials>) -> RecordTableSpec<Entry> {
+    let (label, search, id, one, many) = if connections {
+        ("Connections", "Search connections", "connections", "connection", "connections")
+    } else {
+        ("Credentials", "Search credentials", "credentials", "credential", "credentials")
+    };
+    let delete = records::delete(
+        Wording::delete(one, many),
+        "The saved secrets are removed with it. Workflows that read it will fail.",
+        backend,
+        view.clone(),
+        |backend, entry: Rc<Entry>| async move { backend.delete_credential(entry.credential.id).await },
+        |this, _, cx| this.reload(cx),
+    );
+    let columns = vec![
+        RecordColumn::new("name", "Name", |entry: &Entry| entry.credential.name.clone()).width(14.),
+        RecordColumn::new("kind", "Kind", |entry: &Entry| entry.kind.clone()).width(11.),
+        RecordColumn::new("used-by", "Used by", |entry: &Entry| entry.used_by.clone())
+            .width(12.)
+            .cell(records::quiet(|entry: &Entry| entry.used_by.clone())),
+        RecordColumn::new("details", "Details", |entry: &Entry| entry.summary.clone()).grow().width(16.).cell(|entry, _, cx| {
+            let summary = records::line(entry.summary.clone()).text_color(cx.theme().muted_foreground);
+            records::two_lines(summary, secrets::labels_line(&entry.credential.labels), cx)
+        }),
+        RecordColumn::new("description", "Description", |entry: &Entry| entry.credential.description.clone().unwrap_or_default())
+            .width(16.)
+            .hidden(),
+    ];
+    let renewing = view.clone();
+    RecordTableSpec::new(label, |entry: &Entry| entry.credential.id.to_string(), |entry| entry.credential.name.clone(), columns)
+        .searchable(search)
+        .row_height(3.)
+        .layout(records::layout(backend, id))
+        .row_action(
+            RowAction::new("edit", "Edit…", move |entry: &Rc<Entry>, window, cx| {
+                let credential = entry.credential.clone();
+                view.update(cx, |this, cx| this.edit(Some(credential), window, cx)).ok();
+            })
+            .icon(IconName::Pencil)
+            .primary(),
+        )
+        .row_action(
+            RowAction::new("renew", "Renew token", move |entry: &Rc<Entry>, window, cx| {
+                let id = entry.credential.id;
+                renewing.update(cx, |this, cx| this.renew(id, window, cx)).ok();
+            })
+            .icon(IconName::RefreshCw)
+            .offer(|entry, _| if entry.credential.kind == "oauth2" { Offer::Yes } else { Offer::No }),
+        )
+        .row_action(RowAction::from_bulk(delete.clone()))
+        .bulk_action(delete)
 }
 
 impl Render for Credentials {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ready = self.loaded.value().is_some();
-        let body = if self.loaded.is_first_load() {
-            v_flex().gap_2().children((0..3usize).map(|_| Skeleton::new().h_8().w_full())).into_any_element()
-        } else if let (Some(message), None) = (self.loaded.error(), self.loaded.value()) {
-            parts::load_error("credentials-error", message.to_owned().into(), cx.listener(|this, _, _, cx| this.reload(cx)))
-                .into_any_element()
-        } else if let Some(loaded) = self.loaded.value() {
-            let words = self.words();
-            if loaded.credentials.is_empty() {
-                Empty::new()
-                    .header(
-                        EmptyHeader::new()
-                            .title(EmptyTitle::new().child(
-                                div().child(words.empty).test_text(words.empty),
-                            ))
-                            .description(EmptyDescription::new().child(words.about)),
-                    )
-                    .content(
-                        EmptyContent::new().child(
-                            Button::new("add-first-credential")
-                                .label(words.add)
-                                .on_click(cx.listener(|this, _, window, cx| this.edit(None, window, cx))),
-                        ),
-                    )
-                    .into_any_element()
-            } else {
-                v_flex()
-                    .gap_3()
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(if self.connections {
-                                "In a workflow node: \"connection\": \"name\", \"default\", or {\"tag\": \"audit\"}. Left out, the node takes the default for its engine.".to_owned()
-                            } else {
-                                format!("In a workflow: {}", secrets::how_to_use("name"))
-                            }),
-                    )
-                    .child(self.render_table(loaded, cx))
-                    .into_any_element()
-            }
+        let words = self.words();
+        let some = self.loaded.value().is_some_and(|loaded| !loaded.credentials.is_empty());
+        let hint = if self.connections {
+            "In a workflow node: \"connection\": \"name\", \"default\", or {\"tag\": \"audit\"}. Left out, the node takes the default for its engine.".to_owned()
         } else {
-            div().into_any_element()
+            format!("In a workflow: {}", secrets::how_to_use("name"))
         };
+        let add = Button::new("add-first-credential")
+            .label(words.add)
+            .on_click(cx.listener(|this, _, window, cx| this.edit(None, window, cx)));
+        let table = records::table(&self.table, &self.loaded, "credentials-error", cx.listener(|this, _, _, cx| this.reload(cx)))
+            .empty(records::nothing_yet(words.empty, words.about, Some(add)));
         v_flex()
             .size_full()
             .child(parts::page_header(
@@ -339,7 +275,15 @@ impl Render for Credentials {
                 cx,
             ))
             .child(self.key.clone())
-            .child(v_flex().flex_1().min_h_0().p_6().child(body))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .gap_3()
+                    .p_6()
+                    .when(some, |page| page.child(div().text_sm().text_color(cx.theme().muted_foreground).child(hint)))
+                    .child(table),
+            )
     }
 }
 

@@ -313,7 +313,7 @@ impl<T: 'static> Records<T> {
                 .small()
                 .when_some(action.icon.clone(), |button, icon| button.icon(icon))
                 .label(label.clone())
-                .accessibility_label(format!("{label} {}", row.name))
+                .accessibility_label(format!("{} {}", label.trim_end_matches('…'), row.name))
                 .loading(offer == Offer::Running)
                 .disabled(offer != Offer::Yes)
                 .on_click(move |_, window, cx| {

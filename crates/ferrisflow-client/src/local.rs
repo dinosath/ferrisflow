@@ -101,6 +101,7 @@ impl Backend for LocalBackend {
             search: query.search.clone(),
             sort: query.sort.clone(),
             order: query.order.clone(),
+            source: query.source.clone(),
         };
         self.on_core(move |core| async move {
             let page = core.workflows().list(&query).await?;
@@ -343,6 +344,11 @@ impl Backend for LocalBackend {
     async fn all_table_records(&self, table: &str) -> BackendResult<TableRecords> {
         let table = table.to_owned();
         self.on_core(move |core| async move { convert(core.workflows().all_records(&table).await?) }).await
+    }
+
+    async fn delete_table_record(&self, table: &str, id: &str) -> BackendResult<()> {
+        let (table, id) = (table.to_owned(), id.to_owned());
+        self.on_core(move |core| async move { core.workflows().delete_record(&table, &id).await }).await
     }
 
     async fn import_table_records(&self, table: &str, rows: &[Value], replace: bool) -> BackendResult<TableImport> {
