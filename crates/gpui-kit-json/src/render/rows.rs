@@ -68,7 +68,7 @@ pub(crate) fn rows_message(
                 .children(source.map(|source| {
                     Button::new(SharedString::from(format!("{id}-retry"))).outline().label("Try again").on_click(
                         move |_, _, cx| {
-                            page.update(cx, |page, cx| page.refresh_sources(&[source.clone()], cx)).ok();
+                            page.update(cx, |page, cx| page.refresh_sources(std::slice::from_ref(&source), cx)).ok();
                         },
                     )
                 }))

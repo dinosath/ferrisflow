@@ -269,12 +269,11 @@ impl Exporter {
             let number = *self.rows.entry(rows.clone()).or_default().fields.entry(field.clone()).or_insert(false);
             return if number { format!("SharedString::from(item.{field}.to_string())") } else { format!("item.{field}.clone()") };
         }
-        if binding.scope() == Scope::Form {
-            if let Some(read) = binding.path().first().and_then(|name| self.form_values.get(name.as_str())) {
+        if binding.scope() == Scope::Form
+            && let Some(read) = binding.path().first().and_then(|name| self.form_values.get(name.as_str())) {
                 self.uses_cx |= read.contains("(cx)");
                 return read.clone();
             }
-        }
         format!("{}.clone()", self.data_field(Self::binding_name(binding), "SharedString"))
     }
 
@@ -1227,11 +1226,10 @@ impl Exporter {
             self.needs(KIT, &["WeakEntity"]);
             "view: cx.weak_entity(), ".to_owned()
         };
-        if view_field.is_empty() && !self.items.iter().any(|item| item.contains("WeakEntity")) {
-            if let Some(names) = self.uses.get_mut(KIT) {
+        if view_field.is_empty() && !self.items.iter().any(|item| item.contains("WeakEntity"))
+            && let Some(names) = self.uses.get_mut(KIT) {
                 names.remove("WeakEntity");
             }
-        }
         let last = last.replace('\n', "\n    ");
         let body = format!("{row}match column {{{cells}\n    _ => {last}\n}}", last = if last.ends_with('}') { last } else { last + "," });
         self.items.push(format!(

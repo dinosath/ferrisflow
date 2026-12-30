@@ -257,11 +257,10 @@ impl PageView {
         let mut inside = id.clone();
         for parent in self.page.ancestors(id).into_iter().rev() {
             let Some(node) = self.page.node(&parent) else { break };
-            if matches!(node.kind, NodeKind::Tabs(_)) {
-                if let Some(index) = node.children.iter().position(|tab| tab.id == inside) {
+            if matches!(node.kind, NodeKind::Tabs(_))
+                && let Some(index) = node.children.iter().position(|tab| tab.id == inside) {
                     self.tabs.insert(parent.clone(), index);
                 }
-            }
             inside = parent;
         }
         cx.notify();
@@ -382,11 +381,10 @@ impl PageView {
         };
         let form = self.index[&node.id].form.clone();
         let value = self.forms.get(&form).and_then(|form| form.values.get(props.name.as_str())).cloned();
-        if let Some(control) = self.controls.get_mut(&node.id) {
-            if control.set_choices(choices, window, cx) {
+        if let Some(control) = self.controls.get_mut(&node.id)
+            && control.set_choices(choices, window, cx) {
                 control.show(&value.unwrap_or_default(), window, cx);
             }
-        }
     }
 
     /// Makes or updates the view of a table, list, repeater or chart.
