@@ -25,13 +25,19 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, ImageSource, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, WeakEntity, Window, canvas, div, px, rems,
+    SharedString, Styled as _, Subscription, WeakEntity, Window, canvas, div, rems,
 };
 use serde_json::{Map, Value};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
+
+/// How wide dialogs, sheets and the dialog with a workflow's output are, in rems, so that they grow
+/// with their text.
+const DIALOG: f32 = 32.5;
+const SHEET: f32 = 28.75;
+const OUTPUT: f32 = 35.;
 
 /// Wraps each node an editor shows, to select it, drag it or drop something on it.
 pub type Decorator = Rc<dyn Fn(&Arc<Node>, AnyElement, &mut Window, &mut App) -> AnyElement>;
@@ -64,6 +70,8 @@ pub(crate) struct RowDrawn {
 #[derive(Default)]
 pub(crate) struct FormState {
     pub values: Map<String, Value>,
+    /// The controls that opened with a value from data, so that emptying them clears it.
+    stored: HashSet<String>,
     /// What is wrong, by control. Filled when someone submits.
     pub problems: HashMap<NodeId, SharedString>,
 }
@@ -109,7 +117,7 @@ pub struct PageView {
     page: Arc<PageDocument>,
     params: Map<String, Value>,
     state: Map<String, Value>,
-    pub(crate) data: Entity<PageDataStore>,
+    data: Entity<PageDataStore>,
     pub(crate) runner: Entity<WorkflowRunner>,
     pub(crate) index: HashMap<NodeId, NodeInfo>,
     pub(crate) drawn: HashMap<NodeId, Drawn>,
@@ -229,6 +237,11 @@ impl PageView {
         &self.state
     }
 
+    /// The page's data sources and what they have loaded.
+    pub fn data(&self) -> &Entity<PageDataStore> {
+        &self.data
+    }
+
     /// Shows the page for building: every node goes through `decorator`, and nothing it holds acts.
     pub fn set_decorator(&mut self, decorator: Option<Decorator>, cx: &mut Context<Self>) {
         self.decorator = decorator;
@@ -326,9 +339,12 @@ impl PageView {
             self.controls.insert(node.id.clone(), control);
         }
         if let Some(before) = name_before.filter(|before| *before != props.name) {
-            let values = &mut self.forms.entry(form).or_default().values;
-            if let Some(value) = values.remove(before.as_str()) {
-                values.insert(props.name.to_string(), value);
+            let form = self.forms.entry(form).or_default();
+            if let Some(value) = form.values.remove(before.as_str()) {
+                form.values.insert(props.name.to_string(), value);
+            }
+            if form.stored.remove(before.as_str()) {
+                form.stored.insert(props.name.to_string());
             }
         }
         self.update_choices(node, window, cx);
@@ -344,7 +360,7 @@ impl PageView {
     /// Puts a control at its starting value.
     fn start_control(&mut self, node: &Arc<Node>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(props) = node.kind.control() else { return };
-        let value = match self.with_scopes(&node.id, None, None, cx, |scopes| props.default.resolve(scopes)) {
+        let value = match self.note_stored(node, cx) {
             Value::Null => Control::blank(node),
             value => value,
         };
@@ -354,6 +370,21 @@ impl PageView {
             control.touched = false;
             control.show(&value, window, cx);
         }
+    }
+
+    /// Works out the starting value of a control, and notes whether it is one that is stored: it is when
+    /// it is read from somewhere, and not when the page only suggests it for something new.
+    fn note_stored(&mut self, node: &Arc<Node>, cx: &App) -> Value {
+        let Some(props) = node.kind.control() else { return Value::Null };
+        let value = self.with_scopes(&node.id, None, None, cx, |scopes| props.default.resolve(scopes));
+        let stored = !props.default.scopes().is_empty() && !value.is_null();
+        let form = self.forms.entry(self.index[&node.id].form.clone()).or_default();
+        if stored {
+            form.stored.insert(props.name.to_string());
+        } else {
+            form.stored.remove(props.name.as_str());
+        }
+        value
     }
 
     /// Fills the entries of a select, combobox or radio group from the page or from data.
@@ -412,7 +443,7 @@ impl PageView {
             }
             (_, NodeKind::DataTable(_)) => RowsView::Table(cx.new(|cx| TableView::new(page, node.clone(), window, cx))),
             (_, NodeKind::List(_)) => RowsView::List(cx.new(|cx| ListView::new(page, node.clone(), window, cx))),
-            (_, NodeKind::Repeater(_)) => RowsView::Repeater(cx.new(|cx| RepeaterView::new(page, node.clone(), cx))),
+            (_, NodeKind::Repeater(_)) => RowsView::Repeater(cx.new(|_| RepeaterView::new(page, node.clone(), window))),
             (_, kind) if kind.chart().is_some() => RowsView::Chart(cx.new(|_| ChartView::new(page, node.clone()))),
             _ => return,
         };
@@ -480,9 +511,11 @@ impl PageView {
         // A form's own button reads the form, not the one around it.
         let own_form = info.is_some_and(|info| matches!(info.node.kind, NodeKind::Form(_)));
         let form = if own_form { Some(id) } else { info.map(|info| &info.form) };
+        let form = form.and_then(|form| self.forms.get(form));
         read(&Scopes {
             item: item.or(overlay_item).map(|item| &**item),
-            form: form.and_then(|form| self.forms.get(form)).map(|form| &form.values),
+            form: form.map(|form| &form.values),
+            stored: form.map(|form| &form.stored),
             params: Some(&self.params),
             state: Some(&self.state),
             data: Some(self.data.read(cx).values()),
@@ -571,11 +604,14 @@ impl PageView {
             .index
             .values()
             .filter(|info| info.node.kind.control().is_some_and(|props| props.default.scopes().contains(Scope::Data)))
-            .filter(|info| self.controls.get(&info.node.id).is_some_and(|control| !control.touched))
             .map(|info| info.node.clone())
             .collect();
         for node in waiting {
-            self.start_control(&node, window, cx);
+            match self.controls.get(&node.id) {
+                Some(control) if control.touched => _ = self.note_stored(&node, cx),
+                Some(_) => self.start_control(&node, window, cx),
+                None => {}
+            }
         }
     }
 
@@ -910,9 +946,9 @@ impl PageView {
         };
         match kind {
             OverlayKind::Dialog => {
-                let dialog = window.open_dialog(cx, move |dialog, _, _| {
+                let dialog = window.open_dialog(cx, move |dialog, window, _| {
                     let closed = closed.clone();
-                    dialog.title(title.clone()).w(px(520.)).child(content.clone()).on_close(move |_, _, cx| closed(cx))
+                    dialog.title(title.clone()).w(window.rem_size() * DIALOG).child(content.clone()).on_close(move |_, _, cx| closed(cx))
                 });
                 if let Some(open) = self.overlays.last_mut() {
                     open.dialog = Some(dialog);
@@ -920,7 +956,7 @@ impl PageView {
             }
             OverlayKind::Sheet => window.open_sheet(cx, move |sheet, _, _| {
                 let closed = closed.clone();
-                sheet.title(title.clone()).size(px(460.)).child(content.clone()).on_close(move |_, _, cx| closed(cx))
+                sheet.title(title.clone()).size(rems(SHEET)).child(content.clone()).on_close(move |_, _, cx| closed(cx))
             }),
         }
         cx.notify();
@@ -959,8 +995,8 @@ impl PageView {
 
 /// Shows what a workflow returned.
 fn show_output(title: SharedString, output: SharedString, window: &mut Window, cx: &mut App) {
-    window.open_dialog(cx, move |dialog, _, cx| {
-        dialog.title(title.clone()).w(px(560.)).child(
+    window.open_dialog(cx, move |dialog, window, cx| {
+        dialog.title(title.clone()).w(window.rem_size() * OUTPUT).child(
             div()
                 .id("workflow-output")
                 .max_h(rems(28.))
@@ -1005,8 +1041,10 @@ impl Render for PageView {
             // Measures the room the page really has, which is not the window's.
             .child(
                 canvas(
-                    move |bounds, _, cx| {
-                        let breakpoint = Breakpoint::for_width(bounds.size.width.into());
+                    move |bounds, window, cx| {
+                        // Larger text needs the narrower layout sooner.
+                        let width = bounds.size.width / window.rem_size() * 16.;
+                        let breakpoint = Breakpoint::for_width(width);
                         if !fixed && breakpoint != current {
                             cx.defer(move |cx| {
                                 page.update(cx, |page, cx| {

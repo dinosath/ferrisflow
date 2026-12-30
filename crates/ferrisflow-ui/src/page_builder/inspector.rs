@@ -5,7 +5,7 @@ use super::Resources;
 use super::navigator::{icon, node_menu};
 use super::store::{DocumentStore, StoreEvent};
 use crate::parts::{self, ChoiceState};
-use ferrisflow_client::page_document::PAGE_TYPE;
+use ferrisflow_client::WorkflowSummary;
 use ferrisflow_client::page_inspector::{self as inspect, Control, Offers, Row, Subject, Tab as Section};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -22,14 +22,15 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
 };
+use gpui_kit_json::render::{PageDataStore, SourceChanged};
+use gpui_kit_json::{PageDocument, WidgetRegistry};
 use serde_json::Value;
 use std::collections::HashMap;
-
-/// Someone chose a content type as the page's source, which another editor is for.
-pub struct UseSource(pub String);
+use std::rc::Rc;
+use std::sync::Arc;
 
 enum Field {
     Line(Entity<InputState>),
@@ -48,12 +49,43 @@ struct Held {
 
 type Key = (Subject, String);
 
+/// What the rows were worked out from. While it stays the same, so do they.
+struct Shown {
+    subject: Subject,
+    section: Section,
+    page: Arc<PageDocument>,
+    workflows: Rc<Vec<WorkflowSummary>>,
+    widgets: Rc<WidgetRegistry>,
+    /// The data the settings take their fields from.
+    samples: Vec<Option<Arc<Value>>>,
+}
+
+impl Shown {
+    fn is_like(&self, now: &Self) -> bool {
+        let same = |a: &Option<Arc<Value>>, b: &Option<Arc<Value>>| match (a, b) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        self.subject == now.subject
+            && self.section == now.section
+            && Rc::ptr_eq(&self.workflows, &now.workflows)
+            && Rc::ptr_eq(&self.widgets, &now.widgets)
+            && self.samples.len() == now.samples.len()
+            && self.samples.iter().zip(&now.samples).all(|(a, b)| same(a, b))
+            && (Arc::ptr_eq(&self.page, &now.page) || inspect::same_settings(&self.page, &now.page, &self.subject))
+    }
+}
+
 pub struct InspectorPanel {
     store: Entity<DocumentStore>,
     resources: Entity<Resources>,
+    /// What the page on the canvas has loaded.
+    data: Entity<PageDataStore>,
     stored: bool,
     node_tab: Section,
     page_tab: Section,
+    shown: Option<Shown>,
     rows: Vec<Row>,
     /// The JSON the rows point into.
     json: Value,
@@ -64,8 +96,6 @@ pub struct InspectorPanel {
     _subscriptions: Vec<Subscription>,
 }
 
-impl EventEmitter<UseSource> for InspectorPanel {}
-
 impl Focusable for InspectorPanel {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -74,19 +104,22 @@ impl Focusable for InspectorPanel {
 
 impl InspectorPanel {
     pub fn new(
-        store: Entity<DocumentStore>, resources: Entity<Resources>, stored: bool, window: &mut Window,
-        cx: &mut Context<Self>,
+        store: Entity<DocumentStore>, resources: Entity<Resources>, data: Entity<PageDataStore>, stored: bool,
+        window: &mut Window, cx: &mut Context<Self>,
     ) -> Self {
         let subscriptions = vec![
             cx.subscribe_in(&store, window, |this, _, _: &StoreEvent, window, cx| this.refresh(window, cx)),
             cx.observe_in(&resources, window, |this, _, window, cx| this.refresh(window, cx)),
+            cx.subscribe_in(&data, window, |this, _, _: &SourceChanged, window, cx| this.refresh(window, cx)),
         ];
         let mut this = Self {
             store,
             resources,
+            data,
             stored,
             node_tab: Section::Content,
             page_tab: Section::Page,
+            shown: None,
             rows: Vec::new(),
             json: Value::Null,
             held: HashMap::new(),
@@ -107,20 +140,22 @@ impl InspectorPanel {
     }
 
     /// Works out the rows for the selection, and brings their controls up to date. Controls that
-    /// already say what the page says are left alone.
+    /// already say what the page says are left alone, and nothing happens at all when what changed is
+    /// not about the selection.
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let subject = self.subject(cx);
         let page = self.store.read(cx).page().clone();
         let resources = self.resources.read(cx);
-        let workflows = resources.catalogue.known();
-        let offers = Offers {
-            workflows: &workflows,
-            content_types: &resources.content_types,
-            widgets: Some(&resources.widgets),
-            stored: self.stored,
+        let loaded = self.data.read(cx).values();
+        let samples = inspect::sources_of(&page, &subject).into_iter().map(|source| loaded.get(source).cloned()).collect();
+        let now = Shown {
+            section: self.section(&subject),
+            workflows: resources.catalogue.known(),
+            widgets: resources.widgets.clone(),
+            subject: subject.clone(),
+            page: page.clone(),
+            samples,
         };
-        self.rows = inspect::rows(&page, &subject, self.section(&subject), offers);
-        self.json = inspect::settings(&page, &subject).unwrap_or_default();
         let store = self.store.read(cx);
         let kept = |key: &Key| match &key.0 {
             Subject::Node(id) => store.has(id),
@@ -128,6 +163,14 @@ impl InspectorPanel {
         };
         self.held.retain(|key, _| kept(key));
         self.problems.retain(|key, _| kept(key));
+        if self.shown.as_ref().is_some_and(|shown| shown.is_like(&now)) {
+            self.shown = Some(now);
+            return;
+        }
+        let offers = Offers { workflows: &now.workflows, samples: Some(loaded), widgets: Some(&now.widgets) };
+        self.rows = inspect::rows(&page, &subject, now.section, offers);
+        self.json = inspect::settings(&page, &subject).unwrap_or_default();
+        self.shown = Some(now);
         for row in std::mem::take(&mut self.rows) {
             if let Row::Setting { key, control, .. } = &row {
                 if !matches!(control, Control::Toggle | Control::Member(_)) {
@@ -242,12 +285,6 @@ impl InspectorPanel {
 
     fn chosen(&mut self, at: &Key, control: &Control, text: &str, cx: &mut Context<Self>) {
         let (subject, key) = at;
-        if key == "/source" && *subject == Subject::Page {
-            if text != PAGE_TYPE {
-                cx.emit(UseSource(text.to_owned()));
-            }
-            return;
-        }
         if let Some(held) = self.held.get_mut(at) {
             held.text = text.to_owned();
         }
@@ -256,7 +293,7 @@ impl InspectorPanel {
 
     fn edit(
         &mut self, at: &Key, cx: &mut Context<Self>,
-        edit: impl FnOnce(&mut gpui_kit_json::PageDocument) -> Result<(), String>,
+        edit: impl FnOnce(&mut PageDocument) -> Result<(), String>,
     ) {
         match self.store.update(cx, |store, cx| store.edit(cx, |page, _| edit(page))) {
             Ok(()) => {
@@ -376,6 +413,7 @@ impl InspectorPanel {
                                 // The items after it move up, so their controls start over.
                                 this.held.retain(|(subject, _), _| *subject != at.0);
                                 this.problems.clear();
+                                this.shown = None;
                                 this.edit(&at, cx, |page| inspect::remove(page, &at.0, &at.1));
                                 this.refresh(window, cx);
                             })),

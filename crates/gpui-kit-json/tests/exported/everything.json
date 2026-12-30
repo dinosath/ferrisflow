@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2, "id": "everything", "name": "Everything",
   "state": { "query": "" }, "params": [{ "name": "id", "default": "1" }],
-  "data": [{ "id": "books", "type": "collection", "collection": "books" },
+  "data": [{ "id": "books", "type": "workflow", "workflow": { "namespace": "shop", "name": "books" } },
            { "id": "stats", "type": "workflow", "workflow": { "namespace": "shop", "name": "stats" } }],
   "root": { "id": "root", "component": "v_flex", "style": { "gap": 4, "p": 4 }, "children": [
     { "id": "head", "component": "h_flex", "style": { "gap": 2, "items": "center", "justify": "between" }, "children": [

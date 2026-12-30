@@ -311,12 +311,12 @@ async fn a_visitor_loads_the_data_of_a_public_typed_page_and_nothing_else() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_plugin_page_loads_collections_as_its_plugin_allows() {
+async fn a_plugin_page_loads_its_data_as_its_plugin_allows() {
     let (core, app) = open().await;
     let mut package: Value = serde_json::from_str(include_str!("fixtures/library.plugin.json")).unwrap();
     package["pages"].as_array_mut().unwrap().push(json!({
         "schemaVersion": 2, "id": "shelf", "name": "Shelf",
-        "data": [{ "id": "books", "type": "collection", "collection": "library_book" }],
+        "data": [{ "id": "books", "type": "workflow", "workflow": { "namespace": "ferrisflow_core", "name": "library_book-list" } }],
         "root": { "id": "root", "component": "v_flex" },
     }));
     core.plugins().install(package).await.expect("install the library");

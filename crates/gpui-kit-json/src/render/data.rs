@@ -133,6 +133,14 @@ impl PageDataStore {
         cx.notify();
     }
 
+    /// Takes an answer for a source as if the host had just given it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn answer(&mut self, id: &str, result: Result<Value, String>, cx: &mut Context<Self>) {
+        let spec = self.specs.iter().find(|spec| spec.id.as_str() == id).cloned().expect("the page has the source");
+        let request = self.sources.entry(spec.id.clone()).or_default().begin();
+        self.finish(&spec, request, result, cx);
+    }
+
     fn finish(&mut self, spec: &DataSourceSpec, request: u64, result: Result<Value, String>, cx: &mut Context<Self>) {
         let Some(source) = self.sources.get_mut(&spec.id) else { return };
         if !source.finish(request, result.and_then(|output| spec.select(output))) {

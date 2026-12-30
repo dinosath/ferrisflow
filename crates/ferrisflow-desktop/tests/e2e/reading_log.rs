@@ -1,6 +1,7 @@
 //! Plugins whose pages are typed documents, and older ones whose pages are views.
 
 use crate::harness::Ui;
+use ferrisflow_client::PageAddress;
 use gpui_kit::{Role, TestAppContext};
 use serde_json::{Value, json};
 
@@ -42,7 +43,38 @@ async fn a_plugins_dashboard_shows_its_data_and_runs_its_workflows(cx: &mut Test
     ui.click_role(Role::TextInput, "Author");
     ui.type_text("Stanisław Lem");
     ui.click_role(Role::Button, "Add book");
+    // Its pages, rating and date were left empty, which is fine for a new book.
     ui.wait_for_text("of 10 in the log");
+}
+
+#[gpui_kit::test]
+async fn emptying_a_number_and_a_date_clears_them(cx: &mut TestAppContext) {
+    let mut ui = open_log(cx).await;
+    ui.scroll_sheet(600.);
+    ui.fill("Search Books", "dune");
+    ui.click_role(Role::Link, "Dune");
+    ui.wait_for_text("612");
+    ui.wait_for_text("2026-08-14");
+    ui.click("Edit");
+    ui.wait_for_label("Save changes");
+    ui.click("Pages");
+    ui.press("secondary-a");
+    ui.press("backspace");
+    ui.click("Finished on");
+    ui.press("backspace");
+    ui.press("escape");
+    ui.click("Save changes");
+    ui.click("About");
+    ui.wait_for_text("Not known");
+    ui.wait_for_text("Not yet");
+    ui.wait_for_text("5");
+
+    let backend = ui.backend();
+    let plugin = PageAddress::Plugin { uid: "example.reading-log".into(), page: "dashboard".into() };
+    let books = backend.page_data(&plugin, "books", &json!({ "params": {}, "state": {} })).await.unwrap();
+    let dune = books.as_array().unwrap().iter().find(|book| book["title"] == "Dune").unwrap();
+    assert!(dune["pages"].is_null() && dune["finished_on"].is_null(), "{dune}");
+    assert_eq!((&dune["rating"], &dune["author"]), (&json!(5), &json!("Frank Herbert")), "the rest is left alone");
 }
 
 #[gpui_kit::test]
