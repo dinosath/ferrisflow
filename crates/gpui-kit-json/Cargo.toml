@@ -1,0 +1,29 @@
+[package]
+name = "gpui-kit-json"
+description = "Typed JSON pages for GPUI Kit: schema, renderer and Rust exporter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+# Draws pages with GPUI Kit components. Without it the crate is only the document model.
+render = ["dep:gpui-kit", "dep:futures-util", "dep:jiff"]
+# Lets tests reach the retained controls of a page.
+test-support = ["render", "gpui-kit/test-support"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["alloc"], optional = true }
+gpui-kit = { version = "1.2", default-features = false, features = ["gpui-pre", "component", "assets"], optional = true }
+# The version GPUI Kit uses for the values of its date and time controls.
+jiff = { version = "1.0", default-features = false, features = ["std"], optional = true }
+
+[dev-dependencies]
+gpui-kit = { version = "1.2", default-features = false, features = ["gpui-pre", "component", "assets", "test-support"] }
+gpui-kit-json = { path = ".", features = ["test-support"] }
+futures-channel = "0.3"

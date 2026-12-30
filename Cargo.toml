@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/gpui-kit-json",
     "crates/ferrisflow-core",
     "crates/ferrisflow-server",
     "crates/ferrisflow-client",
@@ -23,6 +24,7 @@ repository = "https://github.com/dinosath/ferrisflow"
 
 [workspace.dependencies]
 ferrisflow-core = { path = "crates/ferrisflow-core" }
+gpui-kit-json = { path = "crates/gpui-kit-json" }
 async-trait = "0.1"
 automod = "1.0"
 chrono = { version = "0.4", features = ["serde"] }

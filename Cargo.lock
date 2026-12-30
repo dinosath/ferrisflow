@@ -3577,6 +3577,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "ferrisflow-core",
+ "gpui-kit-json",
  "reqwest 0.13.5",
  "serde",
  "serde_json",
@@ -4901,6 +4902,20 @@ dependencies = [
  "rust-embed",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+]
+
+[[package]]
+name = "gpui-kit-json"
+version = "0.5.0"
+dependencies = [
+ "futures-channel",
+ "futures-util",
+ "gpui-kit",
+ "gpui-kit-json",
+ "jiff 1.1.1",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
