@@ -38,6 +38,13 @@ tracing = "0.1"
 url = "2"
 validator = { version = "0.21", features = ["derive"] }
 
+# Hashing a password is slow by design and many times slower without optimization. Tests sign in a lot.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
 [profile.release]
 opt-level = 3
 lto = "fat"
