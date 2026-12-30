@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0](https://github.com/dinosath/ferrisflow/compare/v0.5.0...v0.6.0) - 2026-12-30
+
+### Added
+
+- *(pages)* load page data from workflows and run page actions
+
+### Other
+
+- *(dist)* build only the server and only for tags
+- *(server)* stop rebuilding the server on every cargo command
+- *(pages)* [**breaking**] load typed pages from workflows only
+- *(plugins)* [**breaking**] build plugin screens from what their manifests declare
+
 ## [0.5.0](https://github.com/dinosath/ferrisflow/compare/v0.4.0...v0.5.0) - 2026-12-28
 
 ### Added
