@@ -16,7 +16,7 @@ jobs:
       pull-requests: read
     steps:
       - name: Check out source
-        uses: actions/checkout@v5
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -41,15 +41,39 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Check out source
-        uses: actions/checkout@v5
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
           persist-credentials: false
 
       - name: Run release-plz release-pr
+        id: release-plz
         uses: release-plz/action@v0.5
         with:
           command: release-pr
           version: 0.4.2
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+
+      # release-plz only edits Cargo manifests and the changelog. The commit is authored by a bot because
+      # release-plz closes a release PR that has commits from anyone else instead of updating it.
+      - name: Set the Helm chart to the release version
+        if: steps.release-plz.outputs.prs_created == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+          BRANCH: ${{ fromJSON(steps.release-plz.outputs.pr).head_branch }}
+          VERSION: ${{ fromJSON(steps.release-plz.outputs.pr).releases[0].version }}
+        run: |
+          chart="repos/$GITHUB_REPOSITORY/contents/helm/Chart.yaml"
+          gh api "$chart?ref=$BRANCH" --jq .content | base64 -d > "$RUNNER_TEMP/current.yaml"
+          sed -E "s/^version: .*/version: $VERSION/; s/^appVersion: .*/appVersion: \"$VERSION\"/" \
+            "$RUNNER_TEMP/current.yaml" > "$RUNNER_TEMP/next.yaml"
+          if ! cmp -s "$RUNNER_TEMP/current.yaml" "$RUNNER_TEMP/next.yaml"; then
+            gh api --method PUT "$chart" --silent \
+              -f message="chore(helm): bump chart to $VERSION" \
+              -f branch="$BRANCH" \
+              -f sha="$(gh api "$chart?ref=$BRANCH" --jq .sha)" \
+              -f content="$(base64 -w0 "$RUNNER_TEMP/next.yaml")" \
+              -f "author[name]=github-actions[bot]" \
+              -f "author[email]=41898282+github-actions[bot]@users.noreply.github.com"
+          fi

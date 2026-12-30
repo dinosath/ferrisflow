@@ -47,3 +47,7 @@ release = false
 [[package]]
 name = "ferrisflow-mcp"
 release = false
+
+[[package]]
+name = "gpui-kit-json"
+release = false
