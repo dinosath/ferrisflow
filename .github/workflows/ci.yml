@@ -4,16 +4,16 @@ on:
   workflow_dispatch:
   pull_request:
   push:
-    branches: ["**"]
+    branches: [main]
     tags: ["v*"]
 
+# Only pull requests replace their older runs: a run on main or a version tag may be publishing.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
   conventional-commits:
@@ -22,32 +22,50 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out the history
-        uses: actions/checkout@v5
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
-      - name: Install Node.js
-        uses: actions/setup-node@v4
+      - name: Install convco
+        uses: taiki-e/install-action@v2
         with:
-          node-version: 22
-
-      # Run from npm rather than a container action, so the check does not depend on Docker Hub.
-      - name: Install commitlint
-        run: npm install --no-save --no-package-lock @commitlint/cli @commitlint/config-conventional
+          tool: convco
 
       - name: Check pull request commits
-        run: npx commitlint --from "${{ github.event.pull_request.base.sha }}" --to "${{ github.event.pull_request.head.sha }}"
+        run: convco check --ignore-reverts "${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
 
+  # Debug builds only: `--release` runs on version tags and by hand.
   rust:
     name: Rust checks
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      # Nobody attaches a debugger here, and debug info makes linking and the cache several times larger.
+      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - name: Check out source
-        uses: actions/checkout@v5
+        uses: actions/checkout@v6
+
+      # A required check that never starts blocks the pull request, so a change to the documentation
+      # skips the steps below instead of the job. Pushes and tags always run everything.
+      - name: Look for changes beyond documentation
+        id: changes
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@v4
         with:
-          submodules: recursive
+          predicate-quantifier: every
+          filters: |
+            code:
+              - '**'
+              - '!docs/**'
+              - '!*.md'
+              - '!LICENSE'
 
       - name: Install the libraries the GPUI app builds against
+        if: steps.changes.outputs.code != 'false'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential pkg-config \
@@ -55,38 +73,53 @@ jobs:
             libwayland-dev libxcb1-dev libasound2-dev libvulkan-dev
 
       - name: Install Rust toolchain
+        if: steps.changes.outputs.code != 'false'
         uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+          targets: wasm32-unknown-unknown
+
+      - name: Install cargo-nextest
+        if: steps.changes.outputs.code != 'false'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
 
       - name: Cache Rust build
+        if: steps.changes.outputs.code != 'false'
         uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust-checks
+          cache-on-failure: true
+          cache-bin: false
 
       - name: Run Clippy
-        run: cargo clippy --workspace --all-targets
+        if: steps.changes.outputs.code != 'false'
+        run: cargo clippy --locked --workspace --all-targets
 
+      # Every step up to the workflow tests selects the whole workspace. `-p <crate>` would select other
+      # dependency features and compile most of the dependencies again.
+      - name: Build tests
+        if: steps.changes.outputs.code != 'false'
+        run: cargo nextest run --locked --workspace --all-targets --no-run
+
+      # Includes the ignored tests, which start containers: FerrisKey sign-in and MCP authorization, what
+      # workflows may do in PostgreSQL, and plugin tables against a server on PostgreSQL.
       - name: Run tests
-        run: cargo test --workspace --all-targets
+        if: steps.changes.outputs.code != 'false'
+        run: cargo nextest run --locked --workspace --all-targets --run-ignored all --profile ci
 
-      - name: Check sign-in and MCP authorization against FerrisKey
-        run: cargo test -p ferrisflow-mcp --test ferriskey --test ferriskey_browser -- --ignored
-
-      - name: Check what workflows may do in PostgreSQL
-        run: cargo test -p ferrisflow-core --test postgres -- --ignored
-
-      - name: Check plugin tables against a server on PostgreSQL
-        run: cargo test -p ferrisflow-desktop --test e2e plugin_tables -- --ignored
-
+      # Both programs come from the build above.
       - name: Run plugin workflow tests
-        run: cargo run --locked -p ferrisflow-server --bin test-workflows
+        if: steps.changes.outputs.code != 'false'
+        run: target/debug/test-workflows --server-bin "$PWD/target/debug/ferrisflow"
 
       - name: Check the offline core without the server
+        if: steps.changes.outputs.code != 'false'
         run: cargo check --locked -p ferrisflow-core -p ferrisflow-client --features ferrisflow-client/local
 
-      - name: Install the WebAssembly target
-        run: rustup target add wasm32-unknown-unknown
-
       - name: Check the web app builds for the browser
+        if: steps.changes.outputs.code != 'false'
         run: cargo check --locked -p ferrisflow-web --target wasm32-unknown-unknown
 
   helm:
@@ -94,10 +127,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
-        uses: actions/checkout@v5
+        uses: actions/checkout@v6
 
       - name: Install Helm
-        uses: azure/setup-helm@v4
+        uses: azure/setup-helm@v5
 
       - name: Lint, package and verify chart image
         shell: bash
@@ -133,98 +166,89 @@ jobs:
           fi
 
       - name: Upload chart artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ferrisflow-helm-chart
           path: dist/artifacts/*.tgz
           if-no-files-found: error
           retention-days: 14
 
+  # Optimized builds, so only for version tags and runs started by hand.
   container-images:
-    name: Build ${{ matrix.target }} image
+    name: Publish container images
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
     env:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: server
-            image: ferrisflow
-          - target: frontend
-            image: ferrisflow-frontend
-          - target: fullstack
-            image: ferrisflow-fullstack
     steps:
       - name: Check out source
-        uses: actions/checkout@v5
+        uses: actions/checkout@v6
 
       - name: Set up Docker Buildx
-        id: buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Restore Docker build mounts
-        id: docker-mount-cache
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/docker-cache-${{ matrix.target }}
-          key: docker-mounts-${{ runner.os }}-${{ matrix.target }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'crates/*/Cargo.toml', 'Dockerfile') }}
-          restore-keys: |
-            docker-mounts-${{ runner.os }}-${{ matrix.target }}-
-
-      - name: Inject Docker build mounts
-        uses: reproducible-containers/buildkit-cache-dance@v3
-        with:
-          builder: ${{ steps.buildx.outputs.name }}
-          cache-dir: ${{ runner.temp }}/docker-cache-${{ matrix.target }}
-          dockerfile: Dockerfile
-          skip-extraction: ${{ steps.docker-mount-cache.outputs.cache-hit }}
+        uses: docker/setup-buildx-action@v4
 
       - name: Log in to Docker Hardened Images
         if: env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != ''
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: dhi.io
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Log in to GitHub Container Registry
-        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Generate image metadata
-        id: meta
-        uses: docker/metadata-action@v5
+      - name: Generate server image metadata
+        id: server
+        uses: docker/metadata-action@v6
         with:
-          images: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
-          tags: |
+          images: ghcr.io/${{ github.repository_owner }}/ferrisflow
+          bake-target: server-metadata
+          tags: &image-tags |
             type=ref,event=branch
             type=ref,event=tag
             type=sha,prefix=sha-
-            type=raw,value=e2e,enable=${{ github.event_name == 'pull_request' }}
             type=raw,value=edge,enable=${{ github.ref == 'refs/heads/main' }}
             type=raw,value=stable,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-') }}
             type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-') }}
             type=raw,value=beta,enable=${{ startsWith(github.ref, 'refs/tags/v') && contains(github.ref, '-') }}
 
-      - name: Build image
-        uses: docker/build-push-action@v6
+      - name: Generate frontend image metadata
+        id: frontend
+        uses: docker/metadata-action@v6
         with:
-          context: .
-          file: Dockerfile
-          target: ${{ matrix.target }}
-          platforms: linux/amd64
-          build-args: |
-            STATIC_RUNTIME_IMAGE=${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' && 'dhi.io/static:20261020-alpine3.23' || 'gcr.io/distroless/static-debian13:nonroot' }}
-          push: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ matrix.target }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.target }}
-          load: ${{ github.event_name == 'pull_request' }}
+          images: ghcr.io/${{ github.repository_owner }}/ferrisflow-frontend
+          bake-target: frontend-metadata
+          tags: *image-tags
+
+      - name: Generate fullstack image metadata
+        id: fullstack
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/ferrisflow-fullstack
+          bake-target: fullstack-metadata
+          tags: *image-tags
+
+      # One build for all three images, so the server and the web app compile once.
+      - name: Build and push images
+        uses: docker/bake-action@v7
+        env:
+          STATIC_RUNTIME_IMAGE: ${{ env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' && 'dhi.io/static:20261020-alpine3.23' || 'gcr.io/distroless/static-debian13:nonroot' }}
+          BUILD_CACHE: ghcr.io/${{ github.repository_owner }}/ferrisflow-buildcache:release
+        with:
+          source: .
+          files: |
+            ./docker-bake.hcl
+            cwd://${{ steps.server.outputs.bake-file }}
+            cwd://${{ steps.frontend.outputs.bake-file }}
+            cwd://${{ steps.fullstack.outputs.bake-file }}
+          push: true
