@@ -23,6 +23,7 @@ mod pages;
 mod plugin_menu;
 mod plugins;
 mod parts;
+mod records;
 mod run_view;
 mod settings;
 mod sign_in;

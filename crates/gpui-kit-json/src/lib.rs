@@ -21,6 +21,7 @@ pub mod project;
 pub mod render;
 mod starter;
 mod style;
+pub mod table;
 mod text;
 mod widget;
 

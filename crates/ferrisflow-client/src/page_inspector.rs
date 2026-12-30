@@ -537,6 +537,9 @@ impl Rows<'_> {
                 self.action("/props/onRowClick", "When a row is pressed");
                 self.buttons("/props/toolbar", "Toolbar button", "Add toolbar button");
                 self.buttons("/props/rowActions", "Row button", "Add row button");
+                self.note("One row button shows in the row. More of them go in its … menu, apart from the primary one.");
+                self.buttons("/props/bulkActions", "Bulk action", "Add bulk action");
+                self.note("{{ item.rows }} holds the selected rows, and {{ item.count }} how many there are.");
             }
             NodeKind::Widget(props) => {
                 let template = self.offers.widgets.and_then(|widgets| widgets.get(&props.name)).cloned();
@@ -665,6 +668,8 @@ impl Rows<'_> {
                 self.row_source();
                 let fields = self.fields_of(node);
                 self.prop("searchable", "Show search", Control::Toggle);
+                self.prop("selectable", "Rows can be selected", Control::Toggle);
+                self.setting("/props/rowKey".to_owned(), "Field that tells rows apart", Control::Suggest(fields.clone()));
                 self.prop("empty", "Text when empty", Control::Line);
                 for index in 0..props.columns.len() {
                     let key = format!("/props/columns/{index}");

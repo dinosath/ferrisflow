@@ -9,14 +9,22 @@ use sea_orm::{ActiveModelTrait, EntityTrait, IntoActiveModel, Set};
 const PREFIX: &str = "ui.";
 /// The longest key a preference may have.
 const MAX_KEY: usize = 64;
-/// The largest value a preference may hold.
-const MAX_VALUE: usize = 1024;
+/// The largest value a preference may hold. The layout of a table with many columns takes a few kilobytes.
+const MAX_VALUE: usize = 8 * 1024;
 
 fn check_key(key: &str) -> CoreResult<()> {
     if key.starts_with(PREFIX) && key.len() <= MAX_KEY && key.len() > PREFIX.len() {
         Ok(())
     } else {
         Err(CoreError::Invalid(format!("preference keys start with `{PREFIX}` and are at most {MAX_KEY} characters")))
+    }
+}
+
+fn check_value(value: &str) -> CoreResult<()> {
+    if value.len() <= MAX_VALUE {
+        Ok(())
+    } else {
+        Err(CoreError::TooLarge(format!("preference values are at most {MAX_VALUE} bytes")))
     }
 }
 
@@ -38,9 +46,7 @@ impl<'a> Preferences<'a> {
     /// Stores a preference, replacing any earlier value.
     pub async fn set(&self, key: &str, value: &str) -> CoreResult<()> {
         check_key(key)?;
-        if value.len() > MAX_VALUE {
-            return Err(CoreError::TooLarge(format!("preference values are at most {MAX_VALUE} bytes")));
-        }
+        check_value(value)?;
         match app_setting::Entity::find_by_id(key.to_owned()).one(&self.core.db).await? {
             Some(row) => {
                 let mut active = row.into_active_model();
@@ -59,7 +65,7 @@ impl<'a> Preferences<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::check_key;
+    use super::{check_key, check_value};
 
     #[test]
     fn only_ui_keys_are_accepted() {
@@ -67,5 +73,11 @@ mod tests {
         assert!(check_key("auth.admin_password").is_err());
         assert!(check_key("ui.").is_err());
         assert!(check_key(&format!("ui.{}", "x".repeat(80))).is_err());
+    }
+
+    #[test]
+    fn a_value_has_room_for_the_layout_of_a_wide_table_and_no_more() {
+        assert!(check_value(&"x".repeat(8 * 1024)).is_ok());
+        assert!(check_value(&"x".repeat(8 * 1024 + 1)).is_err());
     }
 }

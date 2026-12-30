@@ -9,30 +9,28 @@ use super::{
 use crate::{
     nav::Navigate,
     parts::{self, Choice, ChoiceState},
-    visitor,
+    records, visitor,
 };
-use ferrisflow_client::{Backend, Workflow};
+use ferrisflow_client::{Backend, BackendError, ErrorKind, Workflow, plain_message};
 use gpui_kit::assets::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    Styled as _, Subscription, Window, div,
+    Styled as _, Subscription, WeakEntity, Window, div,
     component::{
-        ActiveTheme as _, Sizable as _, WindowExt as _,
+        ActiveTheme as _, WindowExt as _,
         button::Button,
-        checkbox::Checkbox,
         dialog::DialogButtonProps,
-        empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle},
         h_flex,
         input::{Input, InputEvent, InputState},
         notification::NotificationType,
         pagination::Pagination,
-        scroll::ScrollableElement as _,
         select::{Select, SelectEvent},
-        table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow},
         v_flex,
     },
 };
+use gpui_kit_json::render::table::{RecordColumn, RecordTable, RecordTableSpec, RecordTableState, RowAction};
+use gpui_kit_json::table::{SortBy, SortValue, Wording};
 use serde_json::json;
 use std::rc::Rc;
 
@@ -43,7 +41,11 @@ pub struct WorkflowListView {
     query: Entity<InputState>,
     status: ChoiceState,
     page: usize,
-    selected: Vec<i32>,
+    /// How many workflows match the search and the filter, on every page.
+    matching: usize,
+    /// `None` is the order the view is set up with.
+    sort: Option<SortBy>,
+    table: Entity<RecordTableState<Workflow>>,
     saving: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -63,29 +65,43 @@ impl WorkflowListView {
         let subscriptions = vec![
             cx.subscribe_in(&query, window, |this, _, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::Change) {
-                    this.page = 1;
-                    cx.notify();
+                    this.go_to_page(1, cx);
                 }
             }),
             cx.subscribe_in(&status, window, |this, _, _: &SelectEvent<Vec<Choice>>, _, cx| {
-                this.page = 1;
-                cx.notify();
+                this.go_to_page(1, cx);
             }),
         ];
-        Self { backend, loaded, config, query, status, page: 1, selected: Vec::new(), saving: false, _subscriptions: subscriptions }
+        let spec = table_spec(&backend, &loaded, &config, cx.weak_entity());
+        let table = cx.new(|cx| RecordTableState::new(spec, window, cx));
+        let mut this = Self {
+            backend,
+            loaded,
+            config,
+            query,
+            status,
+            page: 1,
+            matching: 0,
+            sort: None,
+            table,
+            saving: false,
+            _subscriptions: subscriptions,
+        };
+        this.go_to_page(1, cx);
+        this
     }
 
-    fn rows(&self, cx: &Context<Self>) -> Vec<Workflow> {
+    /// Gives the table the workflows of a page of what matches.
+    fn go_to_page(&mut self, page: usize, cx: &mut Context<Self>) {
         let query = self.query.read(cx).value().to_string();
         let status = self.status.read(cx).selected_value().map(|value| value.to_string()).unwrap_or_default();
-        list_rows(&self.loaded.workflows, &self.config, &query, StatusFilter::from_value(&status))
-    }
-
-    fn toggle(&mut self, id: i32, checked: bool, cx: &mut Context<Self>) {
-        self.selected.retain(|selected| *selected != id);
-        if checked {
-            self.selected.push(id);
+        let mut rows = list_rows(&self.loaded.workflows, &self.config, &query, StatusFilter::from_value(&status));
+        if let Some(sort) = &self.sort {
+            rows.sort_by(|a, b| sort_value(a, &sort.key).order(&sort_value(b, &sort.key), sort.descending));
         }
+        let (current, _, range) = page_of(rows.len(), self.config.page_size, page);
+        (self.page, self.matching) = (current, rows.len());
+        self.table.update(cx, |table, cx| table.set_rows(rows.drain(range), cx));
         cx.notify();
     }
 
@@ -128,7 +144,9 @@ impl WorkflowListView {
                 match result {
                     Ok(_) => {
                         this.config = config;
-                        this.page = 1;
+                        let spec = table_spec(&this.backend, &this.loaded, &this.config, cx.weak_entity());
+                        this.table.update(cx, |table, cx| table.set_spec(spec, window, cx));
+                        this.go_to_page(1, cx);
                         window.push_notification((NotificationType::Success, "Saved the view."), cx);
                     }
                     Err(error) => window.push_notification(
@@ -142,85 +160,95 @@ impl WorkflowListView {
         })
         .detach();
     }
+}
 
-    fn render_table(&self, rows: &[Workflow], cx: &mut Context<Self>) -> impl IntoElement {
-        let mut head = TableRow::new();
-        if self.config.bulk {
-            head = head.child(TableHead::new().w_12().flex_none().child(""));
-        }
-        for field in &self.config.fields {
-            head = head.child(TableHead::new().child(field.label.clone()));
-        }
-        head = head
-            .child(TableHead::new().w_24().flex_none().child("Status"))
-            .child(TableHead::new().w_24().flex_none().child(""));
-        let mut body = TableBody::new();
-        for workflow in rows {
-            let id = workflow.id;
-            let target = workflow.clone();
-            let mut row = TableRow::new().id(("plugin-workflow", id as usize));
-            if self.config.bulk {
-                row = row.child(
-                    TableCell::new().w_12().flex_none().child(
-                        Checkbox::new(("select-workflow", id as usize))
-                            .checked(self.selected.contains(&id))
-                            .on_click(cx.listener(move |this, checked: &bool, _, cx| this.toggle(id, *checked, cx))),
-                    ),
-                );
-            }
-            for field in &self.config.fields {
-                row = row.child(TableCell::new().child(workflow_cell(workflow, &field.name)));
-            }
-            row = row
-                .child(TableCell::new().w_24().flex_none().child(if workflow.active { "Active" } else { "Inactive" }))
-                .child(
-                    TableCell::new().w_24().flex_none().child(
-                        Button::new(("run-plugin-workflow", id as usize))
-                            .small()
-                            .label("Run…")
-                            .on_click(cx.listener(move |this, _, window, cx| this.run(target.clone(), window, cx))),
-                    ),
-                );
-            body = body.child(row);
-        }
-        Table::new().child(TableHeader::new().child(head)).child(body)
+/// The name of the column that says whether a workflow is active.
+const STATUS: &str = "status";
+
+fn status(workflow: &Workflow) -> &'static str {
+    if workflow.active { "Active" } else { "Inactive" }
+}
+
+fn sort_value(workflow: &Workflow, column: &str) -> SortValue {
+    if column == STATUS { SortValue::text(status(workflow)) } else { SortValue::of(&workflow_cell(workflow, column).into()) }
+}
+
+fn table_spec(
+    backend: &Rc<dyn Backend>, loaded: &LoadedView, config: &ListView, view: WeakEntity<WorkflowListView>,
+) -> RecordTableSpec<Workflow> {
+    let mut columns: Vec<_> = config
+        .fields
+        .iter()
+        .filter(|field| field.name != STATUS)
+        .map(|field| {
+            let name = field.name.clone();
+            RecordColumn::new(name.clone(), field.label.clone(), move |workflow: &Workflow| workflow_cell(workflow, &name)).grow()
+        })
+        .collect();
+    columns.push(RecordColumn::new(STATUS, "Status", status).width(7.));
+    let sorted = view.clone();
+    let running = view.clone();
+    let label = loaded.view["name"].as_str().unwrap_or("Plugin workflows").to_owned();
+    let spec = RecordTableSpec::new(label, |workflow: &Workflow| workflow.id.to_string(), |workflow| workflow.name.clone(), columns)
+        .paged()
+        .layout(records::layout(backend, &format!("plugin-view.{}.{}", loaded.plugin_uid, loaded.view_id)))
+        .on_sort(move |sort, _, cx| {
+            let sort = sort.cloned();
+            sorted
+                .update(cx, |list, cx| {
+                    list.sort = sort;
+                    list.go_to_page(1, cx);
+                })
+                .ok();
+        })
+        .row_action(
+            RowAction::new("run", "Run…", move |workflow: &Rc<Workflow>, window, cx| {
+                running.update(cx, |list, cx| list.run((**workflow).clone(), window, cx)).ok();
+            })
+            .primary(),
+        );
+    if !config.bulk {
+        return spec;
     }
+    let run = records::each(
+        "run-all",
+        Wording { verb: "Run", done: "run", one: "workflow", many: "workflows" },
+        backend,
+        view,
+        |backend, workflow: Rc<Workflow>| async move {
+            let outcome = backend.run_workflow(workflow.id, None).await?;
+            if outcome.success {
+                return Ok(());
+            }
+            let reason = outcome.error.as_deref().map(plain_message).unwrap_or_else(|| "The run failed.".to_owned());
+            Err(BackendError::new(ErrorKind::Failed, reason))
+        },
+        |_, _, _| {},
+    );
+    spec.bulk_action(run.icon(IconName::Play).confirm("They run one after the other, without any input."))
 }
 
 impl Render for WorkflowListView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let visiting = visitor::is_visiting(cx);
-        let rows = self.rows(cx);
-        let (current, count, range) = page_of(rows.len(), self.config.page_size, self.page);
+        let (current, count, _) = page_of(self.matching, self.config.page_size, self.page);
         let title = self.loaded.view["name"].as_str().unwrap_or("Plugin workflows").to_owned();
         let description = self.loaded.view["description"].as_str().filter(|text| !text.is_empty()).map(str::to_owned);
         let searching = !self.query.read(cx).value().trim().is_empty();
 
-        let body = if self.loaded.workflows.is_empty() {
-            Empty::new()
-                .header(
-                    EmptyHeader::new()
-                        .title(EmptyTitle::new().child("No workflows to run"))
-                        .description(EmptyDescription::new().child(if visiting {
-                            "Sign in to see and run the workflows of this view."
-                        } else {
-                            "This view doesn’t list any workflows."
-                        })),
-                )
-                .into_any_element()
-        } else if rows.is_empty() {
-            let text = if searching { "Try a different name, or clear the search." } else { "Try another status." };
-            Empty::new()
-                .header(
-                    EmptyHeader::new()
-                        .title(EmptyTitle::new().child("No matching workflows"))
-                        .description(EmptyDescription::new().child(text)),
-                )
-                .into_any_element()
+        let empty = if self.loaded.workflows.is_empty() {
+            let about = if visiting {
+                "Sign in to see and run the workflows of this view."
+            } else {
+                "This view doesn’t list any workflows."
+            };
+            records::nothing_yet("No workflows to run", about, None)
         } else {
-            self.render_table(&rows[range], cx).into_any_element()
+            let about = if searching { "Try a different name, or clear the search." } else { "Try another status." };
+            records::nothing_yet("No matching workflows", about, None)
         };
+        let table = RecordTable::new(&self.table).empty(empty);
 
         v_flex()
             .size_full()
@@ -246,7 +274,6 @@ impl Render for WorkflowListView {
                     .id("plugin-workflow-list")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scrollbar()
                     .gap_3()
                     .p_6()
                     .child(div().text_color(muted).child(
@@ -265,24 +292,18 @@ impl Render for WorkflowListView {
                             .child(div().flex_1())
                             .child(div().text_sm().text_color(muted).child(format!(
                                 "{} workflow{}",
-                                rows.len(),
-                                if rows.len() == 1 { "" } else { "s" }
+                                self.matching,
+                                if self.matching == 1 { "" } else { "s" }
                             ))),
                     )
-                    .child(body)
+                    .child(table)
                     .when(count > 1, |column| {
                         column.child(
                             Pagination::new("plugin-workflow-pages")
                                 .current_page(current)
                                 .total_pages(count)
-                                .on_click(cx.listener(|this, page: &usize, _, cx| {
-                                    this.page = *page;
-                                    cx.notify();
-                                })),
+                                .on_click(cx.listener(|this, page: &usize, _, cx| this.go_to_page(*page, cx))),
                         )
-                    })
-                    .when(self.config.bulk && !self.selected.is_empty(), |column| {
-                        column.child(div().text_sm().text_color(muted).child(format!("{} selected", self.selected.len())))
                     }),
             )
     }

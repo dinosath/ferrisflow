@@ -36,18 +36,38 @@ fn radius(ui: &mut Ui) -> f32 {
     ui.with(|_, cx| f32::from(Theme::global(cx).radius))
 }
 
+fn font(ui: &mut Ui) -> String {
+    ui.with(|_, cx| Theme::global(cx).font_family.to_string())
+}
+
+#[gpui_kit::test]
+async fn a_design_stored_before_the_app_starts_is_kept(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let mut ui = Ui::start_prepared(cx, 1300., async |backend| {
+        backend.set_preference("ui.design", "sea-glass").await.unwrap();
+    })
+    .await;
+    ui.go("Settings");
+    ui.click("Appearance");
+    ui.wait_for_text("Design: Sea glass");
+    assert_eq!(radius(&mut ui), 6.0, "the whole app wears it, not only the picker");
+}
+
 #[gpui_kit::test]
 async fn the_chosen_design_restyles_the_app_and_is_remembered(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx).await;
     ui.go("Settings");
     ui.click("Appearance");
-    ui.wait_for_text("Design: Sea glass");
-    let sea_glass = primary(&mut ui);
+    // A fresh database starts on the default.
+    ui.wait_for_text("Design: shadcn");
+    let shadcn = primary(&mut ui);
+    assert_eq!(font(&mut ui), "Geist");
 
     ui.click("Canon");
     ui.wait_for_text("Design: Canon");
     let canon = primary(&mut ui);
-    assert_ne!(sea_glass, canon, "Canon has its own accent");
+    assert_eq!(font(&mut ui), "Bricolage Grotesque", "a design without a font keeps the usual one");
+    assert_ne!(shadcn, canon, "Canon has its own accent");
 
     ui.click("Gate board");
     ui.wait_for_text("Design: Gate board");
@@ -91,7 +111,7 @@ async fn a_plugin_can_bring_designs_that_follow_it_being_removed_and_installed_a
 
     ui.go("Settings");
     ui.click("Appearance");
-    ui.wait_for_text("Design: Sea glass");
+    ui.wait_for_text("Design: shadcn");
     assert!(ui.has("Harbour"), "the plugin's design is offered: {:?}", ui.labels());
     assert!(!ui.has("Round"), "a design with corners outside the range is left out");
     assert!(
@@ -111,7 +131,7 @@ async fn a_plugin_can_bring_designs_that_follow_it_being_removed_and_installed_a
     ui.wait_until_gone("Remove Ocean pack");
     ui.go("Settings");
     ui.click("Appearance");
-    ui.wait_for_text("Design: Sea glass");
+    ui.wait_for_text("Design: shadcn");
     assert!(!ui.has("Harbour"), "a disabled plugin offers no designs");
     assert_eq!(before, primary(&mut ui));
 

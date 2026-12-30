@@ -5,7 +5,7 @@ use crate::{
     parts,
 };
 use ferrisflow_client::{
-    Backend, content_transfer, plain_message,
+    Backend, TableRecords, content_transfer, plain_message,
     table_file::{self, Format},
     tables, transfer,
 };
@@ -83,8 +83,7 @@ async fn exported(backend: &dyn Backend, data: &Data, choice: Export) -> Result<
     match (data, choice) {
         (Data::Table { table, .. }, Export::Rows(format)) => {
             let records = backend.all_table_records(table).await.map_err(|error| error.message().to_owned())?;
-            let name = table.strip_prefix("public.").unwrap_or(table);
-            Ok((transfer::file_name(name, format.extension()), table_file::write(&records, format)))
+            Ok(rows_file(table, &records, format))
         }
         (_, choice) => {
             let with_entries = matches!(choice, Export::ContentTypes { with_entries: true });
@@ -94,9 +93,25 @@ async fn exported(backend: &dyn Backend, data: &Data, choice: Export) -> Result<
 }
 
 fn export(backend: Rc<dyn Backend>, data: Data, choice: Export, window: &mut Window, cx: &mut App) {
+    save(async move { exported(&*backend, &data, choice).await }, window, cx)
+}
+
+/// Exports the rows of `records`, which are some of those in `table`.
+pub fn export_rows(table: &str, records: &TableRecords, format: Format, window: &mut Window, cx: &mut App) {
+    let file = rows_file(table, records, format);
+    save(async move { Ok(file) }, window, cx)
+}
+
+fn rows_file(table: &str, records: &TableRecords, format: Format) -> (String, String) {
+    let name = table.strip_prefix("public.").unwrap_or(table);
+    (transfer::file_name(name, format.extension()), table_file::write(records, format))
+}
+
+/// Asks where to save the file, given by its name and contents, and says how that went.
+fn save(file: impl Future<Output = Result<(String, String), String>> + 'static, window: &mut Window, cx: &mut App) {
     window
         .spawn(cx, async move |cx| {
-            let saved = match exported(&*backend, &data, choice).await {
+            let saved = match file.await {
                 Ok((name, text)) => files::save(&name, text, cx).await,
                 Err(reason) => Err(plain_message(&reason)),
             };

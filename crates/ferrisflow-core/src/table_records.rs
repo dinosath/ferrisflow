@@ -1,4 +1,4 @@
-//! Reading every row of a table, and writing rows from a file back into one.
+//! Reading every row of a table, writing rows from a file back into one, and deleting a row.
 
 use crate::{
     CoreError, CoreResult,
@@ -15,8 +15,8 @@ use serde_json::{Map, Value};
 /// them consistent, which rows written from a file would bypass.
 const MANAGED: [&str; 5] = ["workflows", "executions", "plugins", "content_types", "content_views"];
 
-/// Whether rows may be written into `table` from a file. That is only for tables that hold what
-/// people and plugins store.
+/// Whether rows may be written into `table` from a file, or deleted from it one by one. That is only for
+/// tables that hold what people and plugins store.
 pub fn accepts_import(table: &str) -> bool {
     !is_protected_table(table) && !MANAGED.iter().any(|managed| table.eq_ignore_ascii_case(managed))
 }
@@ -89,6 +89,60 @@ pub(crate) async fn all(db: &DatabaseConnection, table: &str) -> CoreResult<Vec<
             serde_json::from_str(&text).map_err(|error| CoreError::Internal(error.to_string()))
         })
         .collect()
+}
+
+/// The column that tells the rows of `table` apart: its primary key when that is one column, or `id`.
+async fn key(db: &impl ConnectionTrait, table: &str) -> CoreResult<Option<Column>> {
+    let backend = db.get_database_backend();
+    let statement = if backend == DatabaseBackend::Postgres {
+        Statement::from_sql_and_values(
+            backend,
+            "SELECT a.attname::text AS name FROM pg_index i \
+             JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey) \
+             WHERE i.indisprimary AND i.indrelid = CAST($1 AS text)::regclass",
+            [quoted(table).into()],
+        )
+    } else {
+        Statement::from_string(backend, format!("SELECT name FROM pragma_table_info({}) WHERE pk > 0", quoted(table)))
+    };
+    let rows = db.query_all_raw(statement).await?;
+    let names = rows.iter().map(|row| row.try_get::<String>("", "name")).collect::<Result<Vec<_>, _>>()?;
+    let name = if let [name] = names.as_slice() { name.as_str() } else { "id" };
+    Ok(columns(db, table).await?.into_iter().find(|column| column.name == name))
+}
+
+/// The name of the column that rows of `table` are deleted by, or `None` when they can't be: the app
+/// keeps the table itself, or nothing tells its rows apart.
+pub(crate) async fn deletes_by(db: &DatabaseConnection, table: &str) -> CoreResult<Option<String>> {
+    if !accepts_import(table) {
+        return Ok(None);
+    }
+    Ok(key(db, table).await?.map(|column| column.name))
+}
+
+/// Delete the row of `table` whose key is `id`.
+pub(crate) async fn delete(db: &DatabaseConnection, table: &str, id: &str) -> CoreResult<()> {
+    let Some(key) = key(db, table).await? else {
+        return Err(CoreError::Invalid(format!("“{table}” has no primary key or id, so one record can’t be told from another.")));
+    };
+    let not_found = || CoreError::NotFound("This record no longer exists.".to_owned());
+    let backend = db.get_database_backend();
+    let (test, value): (String, SqlValue) = if backend == DatabaseBackend::Postgres {
+        (format!("CAST({} AS text) = $1", quoted(&key.name)), id.into())
+    } else {
+        // An id that is no value of the column cannot be the id of a row.
+        let value = sqlite_value(&key.name, &key.kind, &Value::from(id)).map_err(|_| not_found())?;
+        (format!("{} = ?", quoted(&key.name)), value)
+    };
+    let sql = format!("DELETE FROM {} WHERE {test}", quoted(table));
+    let transaction = db.begin().await?;
+    let deleted = transaction.execute_raw(Statement::from_sql_and_values(backend, sql, [value])).await;
+    match deleted.map_err(|error| CoreError::Invalid(database_reason(&error)))?.rows_affected() {
+        0 => Err(not_found()),
+        1 => Ok(transaction.commit().await?),
+        // Without a primary key an `id` may be there twice. Dropping the transaction puts them back.
+        count => Err(CoreError::Conflict(format!("{count} records have this {}, so none was deleted.", key.name))),
+    }
 }
 
 /// Write `request.rows` into `table`: all of them, or none when one is refused.
@@ -363,6 +417,41 @@ mod tests {
         assert_eq!(core.workflows().all_records("book").await.unwrap()["rows"], json!([]));
     }
 
+    #[tokio::test]
+    async fn a_record_is_deleted_by_its_key() {
+        let core = core().await;
+        core.db.execute_unprepared("CREATE TABLE shelf (code TEXT PRIMARY KEY, room TEXT)").await.unwrap();
+        let tables = core.workflows();
+        tables.import_records("book", request(json!([{ "id": 1, "title": "Dune" }, { "id": 10, "title": "Emma" }]), false)).await.unwrap();
+        tables.import_records("shelf", request(json!([{ "code": "it's" }, { "code": "b" }]), false)).await.unwrap();
+        assert_eq!(tables.database_records("book").await.unwrap()["key"], "id");
+        assert_eq!(tables.database_records("shelf").await.unwrap()["key"], "code");
+        tables.delete_record("book", "1").await.unwrap();
+        tables.delete_record("shelf", "it's").await.unwrap();
+        assert_eq!(tables.all_records("book").await.unwrap()["rows"][0]["title"], "Emma");
+        assert_eq!(tables.all_records("shelf").await.unwrap()["rows"], json!([{ "code": "b", "room": null }]));
+        for gone in ["1", "1 OR 1=1", ""] {
+            assert!(matches!(tables.delete_record("book", gone).await, Err(CoreError::NotFound(_))), "{gone}");
+        }
+    }
+
+    #[tokio::test]
+    async fn records_that_cannot_be_told_apart_are_not_deleted() {
+        let core = core().await;
+        core.db.execute_unprepared("CREATE TABLE reading (at TEXT, value INTEGER)").await.unwrap();
+        core.db.execute_unprepared("CREATE TABLE twice (id INTEGER, name TEXT)").await.unwrap();
+        core.db.execute_unprepared("CREATE TABLE pair (a INTEGER, b INTEGER, PRIMARY KEY (a, b))").await.unwrap();
+        core.db.execute_unprepared("INSERT INTO twice VALUES (1, 'a'), (1, 'b'), (2, 'c')").await.unwrap();
+        let tables = core.workflows();
+        for table in ["reading", "pair"] {
+            assert!(tables.database_records(table).await.unwrap()["key"].is_null(), "{table}");
+            assert!(tables.delete_record(table, "1").await.unwrap_err().to_string().contains("no primary key"), "{table}");
+        }
+        assert!(matches!(tables.delete_record("twice", "1").await, Err(CoreError::Conflict(_))));
+        assert_eq!(tables.all_records("twice").await.unwrap()["rows"].as_array().unwrap().len(), 3);
+        tables.delete_record("twice", "2").await.unwrap();
+    }
+
     /// A table a later migration adds must be put in one of the lists, or be named here.
     #[tokio::test]
     async fn tables_of_the_app_take_no_rows_from_a_file() {
@@ -374,6 +463,8 @@ mod tests {
         for table in ["users", "workflows", "public.app_settings"] {
             let refused = core.workflows().import_records(table, request(json!([{ "id": 1 }]), true)).await;
             assert!(refused.is_err(), "{table}");
+            assert!(matches!(core.workflows().delete_record(table, "1").await, Err(CoreError::Forbidden(_))), "{table}");
+            assert!(core.workflows().database_records(table).await.unwrap()["key"].is_null(), "{table}");
         }
     }
 }

@@ -25,6 +25,8 @@ This repository contains Ferrisflow, a Rust workflow application. Its UI is writ
 
 - Follow the `gpui-kit` and `gpui-kit-design-guides` skills in `.claude/skills/`. Check real APIs in the dependency source instead of guessing.
 - Colors, radii and spacing come from `cx.theme()` and the rem scale; no raw hex, rgb or px values in views.
+- `shadcn` is the default design; `DESIGN.md` documents it and the designs people can choose instead.
+- Record tables use the shared `DataTable` component: `RecordTable` in `gpui-kit-json` (`render::table`), built on `gpui_kit::component::table::DataTable`, with the helpers in `crates/ferrisflow-ui/src/records.rs`. Do not build one by hand with `Table::new()`. Offer an action only to someone who can run it, and give each table its own layout ID, so that its columns are remembered.
 - Use `Button` for commands, stable domain-based `ElementId`s (never list indexes), sentence-case copy, and an `…` on commands that open a dialog.
 - Confirm destructive actions with an alert dialog whose button names the action ("Delete"). Error messages say what happened and how to recover.
 - Hold view state in `Entity<T>`; load data with `cx.spawn` and `Remote<T>` so stale replies are ignored and old data stays visible while refreshing.

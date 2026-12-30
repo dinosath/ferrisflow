@@ -4,7 +4,7 @@
 use crate::{harness::Ui, visitor::Server};
 use ferrisflow_client::Backend;
 use ferrisflow_local::LocalStore;
-use gpui_kit::test::{TestEventExt as _, TestQueryExt as _};
+use gpui_kit::test::TestEventExt as _;
 use gpui_kit::{Bounds, Pixels, PlatformInput, ScrollDelta, ScrollEvent, TestAppContext, point, px};
 use serde_json::json;
 use std::rc::Rc;
@@ -76,19 +76,17 @@ fn assert_the_table_is_tidy(ui: &mut Ui) {
         }
     }
 
-    // The row's buttons sit side by side after the last column.
-    let buttons = ui.with(|window, _| {
-        ["Read…", "Edit…", "Delete…"]
-            .map(|label| window.find_all_by_label(label).last().map(|element| element.bounds()).expect(label))
-    });
+    // The table is wider than the window, so its last columns are reached by scrolling, while the menu of
+    // the row's actions stays in reach.
     let last_column = headers[HEADERS.len() - 1];
-    assert!(buttons[0].left() >= last_column.right(), "the buttons cover the last column: {buttons:?}");
-    for pair in buttons.windows(2) {
-        assert!(pair[0].right() <= pair[1].left(), "the buttons overlap: {buttons:?}");
+    assert!(last_column.right() > px(1300.), "nine columns should not fit in 1300 pixels: {last_column:?}");
+    let menu = ui.labels().into_iter().find(|label| label.starts_with("Actions for A Very Long Story")).expect("the row's menu");
+    ui.click(&menu);
+    for entry in ["Read…", "Edit…", "Delete…"] {
+        ui.wait_for_label(entry);
     }
-
-    // The table is wider than the window, so it scrolls sideways to the buttons.
-    assert!(!ui.has("Delete…"), "nine columns and three buttons should not fit in 1300 pixels");
+    ui.press("escape");
+    ui.wait_until_gone("Read…");
     ui.with(|window, cx| {
         let at = point(px(700.), synopsis.1.center().y);
         window.pointer_move(at, None, cx);
@@ -101,7 +99,9 @@ fn assert_the_table_is_tidy(ui: &mut Ui) {
             cx,
         );
     });
-    ui.wait_for_label("Delete…");
+    ui.wait_until("the last column", |ui| {
+        texts(ui).iter().any(|(text, bounds)| text == HEADERS[HEADERS.len() - 1] && bounds.right() <= px(1300.))
+    });
 }
 
 /// The same flow against a server, signed in as the one account it has.

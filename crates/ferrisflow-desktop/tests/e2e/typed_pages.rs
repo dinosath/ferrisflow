@@ -75,7 +75,7 @@ async fn a_form_runs_its_workflow_and_the_table_shows_the_result(cx: &mut TestAp
     let runs = backend.executions().await.unwrap();
     assert_eq!(runs.len(), 1, "only the form is a run: {runs:?}");
 
-    ui.click("Delete");
+    ui.click("Delete Dune");
     ui.wait_for_text("No books yet");
 }
 

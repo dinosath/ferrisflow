@@ -42,7 +42,7 @@ async fn a_user_can_be_created_edited_and_deleted(cx: &mut TestAppContext) {
 
     ui.click("Edit ada");
     ui.wait_for_label("Password");
-    ui.click("Display name");
+    ui.click_field("Display name");
     ui.press("secondary-a");
     ui.type_text("Ada King");
     ui.click("Save");
@@ -54,7 +54,7 @@ async fn a_user_can_be_created_edited_and_deleted(cx: &mut TestAppContext) {
     ui.click("Cancel");
     ui.wait_until_gone("Password");
 
-    ui.click("Delete ada");
+    ui.row_menu("ada", "Delete…");
     ui.wait_for_label("Delete");
     ui.click("Delete");
     ui.wait_until_gone("Edit ada");

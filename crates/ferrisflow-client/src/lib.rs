@@ -6,7 +6,6 @@
 
 mod error;
 pub mod format;
-pub mod groups;
 pub mod history;
 pub mod meta;
 pub mod ows_canvas;
@@ -167,6 +166,8 @@ pub trait Backend {
     /// Writes rows into a table: all of them, or none when one is refused. A stored row with the
     /// same `id` stays as it is unless `replace` is set.
     async fn import_table_records(&self, table: &str, rows: &[Value], replace: bool) -> BackendResult<TableImport>;
+    /// Deletes one record by the value of [`TableRecords::key`]. Tables that Ferrisflow manages refuse.
+    async fn delete_table_record(&self, table: &str, id: &str) -> BackendResult<()>;
     /// Waits a little for a change to a table. `None` when nothing changed in time.
     async fn listen_for_database_event(&self, table: &str) -> BackendResult<Option<Value>>;
 

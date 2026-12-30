@@ -38,6 +38,8 @@ pub struct ListQuery {
     pub sort: Option<String>,
     /// `asc` (default) or `desc`.
     pub order: Option<String>,
+    /// Only the workflows of the plugin with this ID, or with an empty one, those of no plugin.
+    pub source: Option<String>,
 }
 
 impl Default for ListQuery {
@@ -48,6 +50,7 @@ impl Default for ListQuery {
             search: None,
             sort: None,
             order: None,
+            source: None,
         }
     }
 }

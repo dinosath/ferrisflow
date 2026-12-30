@@ -208,6 +208,19 @@ async fn import_database_records(
     Ok(Json(state.workflows().import_records(&table, request).await.map_err(api_error)?))
 }
 
+#[derive(Deserialize)]
+struct RecordQuery {
+    /// The value of the record's primary key, or of its `id`.
+    id: String,
+}
+
+async fn delete_database_record(
+    State(state): State<AppState>, Path(table): Path<String>, Query(query): Query<RecordQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    state.workflows().delete_record(&table, &query.id).await.map_err(api_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[derive(Debug, Deserialize)]
 pub struct ListenForDatabaseEventRequest {
     pub table: String,
@@ -285,6 +298,7 @@ pub fn routes() -> axum::Router<AppState> {
         .route(
             "/api/database/tables/{table}/records",
             get(database_records)
+                .delete(delete_database_record)
                 .merge(post(import_database_records).layer(DefaultBodyLimit::max(MAX_IMPORT_BYTES))),
         )
         .route("/api/database/events/listen", post(listen_for_database_event))

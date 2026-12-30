@@ -27,7 +27,7 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, ImageSource, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     SharedString, Styled as _, Subscription, WeakEntity, Window, canvas, div, rems,
 };
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -441,7 +441,10 @@ impl PageView {
                 view.update(cx, |view, cx| view.set_node(node.clone(), cx));
                 RowsView::Chart(view)
             }
-            (_, NodeKind::DataTable(_)) => RowsView::Table(cx.new(|cx| TableView::new(page, node.clone(), window, cx))),
+            (_, NodeKind::DataTable(_)) => {
+                let layout = self.table_layout(&node.id);
+                RowsView::Table(cx.new(|cx| TableView::new(page, node.clone(), layout, window, cx)))
+            }
             (_, NodeKind::List(_)) => RowsView::List(cx.new(|cx| ListView::new(page, node.clone(), window, cx))),
             (_, NodeKind::Repeater(_)) => RowsView::Repeater(cx.new(|_| RepeaterView::new(page, node.clone(), window))),
             (_, kind) if kind.chart().is_some() => RowsView::Chart(cx.new(|_| ChartView::new(page, node.clone()))),
@@ -713,6 +716,11 @@ impl PageView {
         fine
     }
 
+    /// Where the arrangement of a table is kept.
+    pub(crate) fn table_layout(&self, node: &NodeId) -> Option<super::table::LayoutStore> {
+        if self.is_building() { None } else { self.host.table_layout(node) }
+    }
+
     /// Whether the workflows of this page can be run by whoever is looking.
     pub(crate) fn can_run(&self) -> bool {
         self.host.can_run()
@@ -761,11 +769,16 @@ impl PageView {
     fn perform(&mut self, origin: &Origin, action: &ActionRef, window: &mut Window, cx: &mut Context<Self>) {
         let effect = match action {
             ActionRef::Workflow { then, .. } => {
-                let Some((workflow, input)) =
+                let Some((workflow, mut input)) =
                     self.evaluate(origin, cx, |scopes| action.workflow_call(scopes).map(|(w, input)| (w.clone(), input)))
                 else {
                     return;
                 };
+                if let (ActionRef::Workflow { input: set, .. }, ActionSlot::Bulk(_), Some((_, item))) = (action, origin.slot, &origin.row)
+                    && set.is_empty()
+                {
+                    input = json!({ "rows": item["rows"] });
+                }
                 let key = origin.key();
                 let started = self.runner.update(cx, |runner, cx| runner.start(key.clone(), &workflow, input, cx));
                 if started {

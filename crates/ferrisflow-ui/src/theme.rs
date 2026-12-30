@@ -1,28 +1,25 @@
-//! The sea-glass theme: the shared tokens from `ferrisflow_client::theme_palette`, applied to
-//! gpui-kit's theme, plus the fonts the plan names.
+//! The chosen design applied to gpui-kit's theme: its colours, corners and fonts.
 //!
-//! GPUI has no backdrop blur, so glass is a translucent fill with a hairline edge and a soft
-//! shadow. Data surfaces use the more opaque glass, which the palette's contrast tests cover.
+//! GPUI has no backdrop blur, so a glass design reads as a translucent fill with a hairline edge.
+//! Data surfaces are opaque, which the palette's contrast tests cover.
 
 use ferrisflow_client::Backend;
 use ferrisflow_client::design::{Catalogue, DESIGN_PREFERENCE, Design};
-use ferrisflow_client::theme_palette::{Palette, Rgba, THEME_PREFERENCE, ThemeChoice};
+use ferrisflow_client::theme_palette::{Palette, Rail, Rgba, THEME_PREFERENCE, ThemeChoice};
 use gpui_kit::component::{Theme, ThemeColor, ThemeMode};
 use gpui_kit::{App, Background, Global, Hsla, linear_color_stop, linear_gradient, px};
 use std::borrow::Cow;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// The UI face. Bundled in the binary, so it does not depend on the operating system.
-pub const UI_FONT: &str = "Bricolage Grotesque";
-/// The code face, for OWS, definitions and log lines.
-pub const CODE_FONT: &str = "Martian Mono";
-
-/// The font files the app ships with, for both the desktop and the web builds.
+/// The font files the app ships with, on every platform. The families are the ones a design may name:
+/// `ferrisflow_client::design::UI_FONTS` and `CODE_FONTS`.
 pub fn bundled_fonts() -> Vec<Cow<'static, [u8]>> {
     vec![
         Cow::Borrowed(include_bytes!("../assets/fonts/BricolageGrotesque[opsz,wdth,wght].ttf").as_slice()),
         Cow::Borrowed(include_bytes!("../assets/fonts/MartianMono[wdth,wght].ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../assets/fonts/Geist[wght].ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../assets/fonts/GeistMono[wght].ttf").as_slice()),
     ]
 }
 
@@ -100,7 +97,7 @@ pub fn apply(choice: ThemeChoice, cx: &mut App) {
         ThemeChoice::Light => Theme::change(ThemeMode::Light, None, cx),
         ThemeChoice::Dark => Theme::change(ThemeMode::Dark, None, cx),
     }
-    // Changing the mode loads that mode's registered colours, so the sea-glass colours go on afterwards.
+    // Changing the mode loads that mode's registered colours, so the design's colours go on afterwards.
     let chosen = design(cx);
     let palette = chosen.palette(Theme::global(cx).mode.is_dark());
     Theme::update(cx, |theme| {
@@ -109,8 +106,8 @@ pub fn apply(choice: ThemeChoice, cx: &mut App) {
         theme.colors = colors;
         theme.radius = px(chosen.radius);
         theme.radius_lg = px(chosen.radius_lg);
-        theme.font_family = UI_FONT.into();
-        theme.mono_font_family = CODE_FONT.into();
+        theme.font_family = chosen.ui_font().to_owned().into();
+        theme.mono_font_family = chosen.code_font().to_owned().into();
     });
 }
 
@@ -125,44 +122,71 @@ pub fn current(cx: &App) -> Palette {
     design(cx).palette(Theme::global(cx).mode.is_dark()).clone()
 }
 
-/// What the side rail is painted with: its background, its text, and the highlight behind the open item.
-/// A design without its own rail uses the page surface.
-pub fn rail(cx: &App) -> (Hsla, Hsla, Hsla) {
+/// What the side rail is painted with.
+pub struct RailPaint {
+    pub background: Hsla,
+    pub ink: Hsla,
+    /// The highlight behind the open item.
+    pub active: Hsla,
+    /// The hairline between the rail and the page.
+    pub border: Hsla,
+}
+
+/// The side rail's paint. A design without its own rail uses the page surface.
+pub fn rail(cx: &App) -> RailPaint {
+    let colors = &Theme::global(cx).colors;
     match current(cx).rail {
-        Some(rail) => (hsla(rail.background), hsla(rail.ink), hsla(rail.active.over(rail.background))),
-        None => {
-            let theme = Theme::global(cx);
-            (theme.colors.background, theme.colors.muted_foreground, theme.colors.accent)
-        }
+        Some(rail) => RailPaint {
+            background: hsla(rail.background),
+            ink: hsla(rail.ink),
+            active: hsla(rail.active.over(rail.background)),
+            border: rail.border.map_or(colors.border, |border| hsla(border.over(rail.background))),
+        },
+        None => RailPaint {
+            background: colors.background,
+            ink: colors.muted_foreground,
+            active: colors.accent,
+            border: colors.border,
+        },
     }
 }
 
-/// The fixed backdrop behind the whole app: a gradient across the palette's stops.
+/// The fixed backdrop behind the whole app: a gradient across the palette's stops, or one flat colour
+/// when they are all the same.
 pub fn backdrop(cx: &App) -> Background {
-    let palette = current(cx);
-    linear_gradient(
-        135.,
-        linear_color_stop(hsla(palette.backdrop[0]), 0.),
-        linear_color_stop(hsla(palette.backdrop[3]), 1.),
-    )
+    let [first, .., last] = current(cx).backdrop;
+    if first == last {
+        return hsla(first).into();
+    }
+    linear_gradient(135., linear_color_stop(hsla(first), 0.), linear_color_stop(hsla(last), 1.))
 }
 
-/// The fill and hairline edge of a glass card floating over the backdrop. The fill stays translucent
-/// so the gradient shows through, which is what makes it read as glass rather than a panel.
+/// The fill and hairline edge of a card floating over the backdrop. A glass fill stays translucent so
+/// the gradient shows through, which is what makes it read as glass rather than a panel.
 pub fn glass_card(cx: &App) -> (Hsla, Hsla) {
     let palette = current(cx);
-    (hsla(palette.glass_strong), hsla(palette.hair))
+    (hsla(palette.glass_strong), hsla(palette.border.unwrap_or(palette.hair)))
 }
 
 /// Maps the palette onto gpui-kit's colour fields. Data surfaces are opaque (the glass composited
-/// over the backdrop), so text never depends on what is behind them.
+/// over the backdrop), so text never depends on what is behind them. A token the palette leaves out is
+/// derived from the others.
 fn tint(palette: &Palette, colors: &mut ThemeColor) {
-    let base = palette.backdrop[3];
-    let surface = palette.glass_strong.over(base);
-    let muted = palette.glass.over(base);
-    let border = palette.hair.over(surface);
-    let input = Rgba::new(palette.ink.r, palette.ink.g, palette.ink.b, 0.28).over(surface);
-    let hover = Rgba::new(palette.accent.r, palette.accent.g, palette.accent.b, 0.14).over(surface);
+    let surface = palette.surface();
+    let accent = |alpha: f32| Rgba::new(palette.accent.r, palette.accent.g, palette.accent.b, alpha).over(surface);
+    // The design's own token, or the colour derived in its place. Both end up opaque.
+    let or = |token: Option<Rgba>, derived: Rgba| token.map_or(derived, |colour| colour.over(surface));
+    let muted = or(palette.muted, palette.glass.over(palette.backdrop[3]));
+    let border = or(palette.border, palette.hair.over(surface));
+    let input = or(palette.input_border, Rgba::new(palette.ink.r, palette.ink.g, palette.ink.b, 0.28).over(surface));
+    let hover = or(palette.hover, accent(0.14));
+    let ring = or(palette.ring, palette.accent);
+    let link = or(palette.link, palette.accent);
+    let active = or(palette.table_active, hover);
+    let active_border = or(palette.table_active_border, palette.accent);
+    let table_head = or(palette.table_head, muted);
+    let button = or(palette.button, muted);
+    let button_hover = or(palette.button_hover, hover);
 
     colors.background = hsla(surface);
     colors.foreground = hsla(palette.ink);
@@ -170,9 +194,9 @@ fn tint(palette: &Palette, colors: &mut ThemeColor) {
     colors.muted_foreground = hsla(palette.ink_2);
     colors.border = hsla(border);
     colors.input = hsla(input);
-    colors.ring = hsla(palette.accent);
+    colors.ring = hsla(ring);
     colors.caret = hsla(palette.accent);
-    colors.link = hsla(palette.accent);
+    colors.link = hsla(link);
     colors.popover = hsla(surface);
     colors.popover_foreground = hsla(palette.ink);
     colors.secondary = hsla(muted);
@@ -180,10 +204,10 @@ fn tint(palette: &Palette, colors: &mut ThemeColor) {
     colors.accent = hsla(hover);
     colors.accent_foreground = hsla(palette.ink);
     colors.list_hover = hsla(hover);
-    colors.list_active = hsla(hover);
-    colors.list_head = hsla(muted);
+    colors.list_active = hsla(active);
+    colors.list_head = hsla(table_head);
     colors.primary = hsla(palette.accent);
-    colors.primary_hover = hsla(Rgba::new(palette.accent.r, palette.accent.g, palette.accent.b, 0.88).over(surface));
+    colors.primary_hover = hsla(or(palette.primary_hover, accent(0.88)));
     colors.primary_active = hsla(palette.accent);
     colors.primary_foreground = hsla(palette.accent_ink);
     colors.danger = hsla(palette.fail);
@@ -197,17 +221,17 @@ fn tint(palette: &Palette, colors: &mut ThemeColor) {
     let on = |ground: Rgba| hsla(readable_on(palette, ground));
     colors.table = hsla(surface);
     colors.table_even = hsla(surface);
-    colors.table_head = hsla(muted);
+    colors.table_head = hsla(table_head);
     colors.table_head_foreground = hsla(palette.ink_2);
-    colors.table_foot = hsla(muted);
+    colors.table_foot = hsla(table_head);
     colors.table_foot_foreground = hsla(palette.ink_2);
     colors.table_hover = hsla(hover);
-    colors.table_active = hsla(hover);
-    colors.table_active_border = hsla(palette.accent);
-    colors.table_row_border = hsla(border);
+    colors.table_active = hsla(active);
+    colors.table_active_border = hsla(active_border);
+    colors.table_row_border = hsla(or(palette.table_row_border, border));
     colors.list = hsla(surface);
     colors.list_even = hsla(surface);
-    colors.list_active_border = hsla(palette.accent);
+    colors.list_active_border = hsla(active_border);
     colors.group_box = hsla(muted);
     colors.group_box_foreground = hsla(palette.ink);
     colors.accordion = hsla(surface);
@@ -230,10 +254,17 @@ fn tint(palette: &Palette, colors: &mut ThemeColor) {
     colors.sidebar_accent_foreground = hsla(palette.ink);
     colors.sidebar_primary = hsla(palette.accent);
     colors.sidebar_primary_foreground = hsla(palette.accent_ink);
-    colors.button = hsla(muted);
+    if let Some(Rail { background, ink, active, border: Some(border) }) = palette.rail {
+        colors.sidebar = hsla(background);
+        colors.sidebar_foreground = hsla(ink);
+        colors.sidebar_border = hsla(border.over(background));
+        colors.sidebar_accent = hsla(active.over(background));
+        colors.sidebar_accent_foreground = hsla(ink);
+    }
+    colors.button = hsla(button);
     colors.button_foreground = hsla(palette.ink);
-    colors.button_hover = hsla(hover);
-    colors.button_active = hsla(hover);
+    colors.button_hover = hsla(button_hover);
+    colors.button_active = hsla(button_hover);
     colors.button_secondary = hsla(muted);
     colors.button_secondary_hover = hsla(hover);
     colors.button_secondary_active = hsla(hover);
@@ -263,7 +294,7 @@ fn tint(palette: &Palette, colors: &mut ThemeColor) {
     colors.switch = hsla(input);
     colors.switch_thumb = hsla(surface);
     colors.chart_grid = hsla(border);
-    colors.selection = hsla(Rgba::new(palette.accent.r, palette.accent.g, palette.accent.b, 0.30).over(surface));
+    colors.selection = hsla(or(palette.selection, accent(0.30)));
     colors.drop_target = hsla(hover);
 }
 
@@ -303,42 +334,132 @@ mod tests {
         }
     }
 
+    /// A colour of the theme as the palette's own type, to compare and to measure.
+    fn rgb(colour: Hsla) -> Rgba {
+        let c: gpui_kit::Rgba = colour.into();
+        let byte = |channel: f32| (channel * 255.0).round() as u8;
+        Rgba::new(byte(c.r), byte(c.g), byte(c.b), c.a)
+    }
+
     #[test]
-    fn tables_lists_and_bars_take_the_design_not_the_stock_colours() {
+    fn tables_lists_and_bars_take_the_active_design() {
         use ferrisflow_client::theme_palette::contrast;
-        let stock = ThemeColor::default();
         for chosen in ferrisflow_client::design::all() {
             for dark in [false, true] {
+                let palette = chosen.palette(dark);
+                // Magenta everywhere: whatever still shows it was never given a colour by the design.
+                let untouched = Hsla::from(gpui_kit::Rgba { r: 1., g: 0., b: 1., a: 0.5 });
                 let mut colors = ThemeColor::default();
-                tint(chosen.palette(dark), &mut colors);
+                for field in [
+                    &mut colors.table, &mut colors.table_even, &mut colors.table_head, &mut colors.table_hover,
+                    &mut colors.table_active, &mut colors.table_row_border, &mut colors.list, &mut colors.list_even,
+                    &mut colors.tab_bar, &mut colors.title_bar, &mut colors.sidebar, &mut colors.button, &mut colors.input,
+                    &mut colors.ring, &mut colors.link,
+                ] {
+                    *field = untouched;
+                }
+                tint(palette, &mut colors);
                 let name = format!("{} {}", chosen.name, if dark { "dark" } else { "light" });
-                assert_eq!(colors.table, colors.background, "{name}: the table body is the surface");
-                assert_eq!(colors.list_even, colors.background, "{name}: even list rows are the surface");
-                assert_eq!(colors.table_head, colors.muted, "{name}: the table head");
-                for (what, field, default) in [
-                    ("table", colors.table, stock.table),
-                    ("table_even", colors.table_even, stock.table_even),
-                    ("tab_bar", colors.tab_bar, stock.tab_bar),
-                    ("title_bar", colors.title_bar, stock.title_bar),
-                    ("sidebar", colors.sidebar, stock.sidebar),
+                let surface = palette.surface();
+                let muted = palette.muted.unwrap_or(palette.glass).over(palette.backdrop[3]);
+                for (what, field, expected) in [
+                    ("table", colors.table, surface),
+                    ("table_even", colors.table_even, surface),
+                    ("list", colors.list, surface),
+                    ("list_even", colors.list_even, surface),
+                    ("title_bar", colors.title_bar, surface),
+                    ("tab_bar", colors.tab_bar, muted),
+                    ("table_head", colors.table_head, palette.table_head.unwrap_or(muted)),
+                    ("button", colors.button, palette.button.unwrap_or(muted)),
+                    ("ring", colors.ring, palette.ring.unwrap_or(palette.accent)),
+                    ("link", colors.link, palette.link.unwrap_or(palette.accent)),
                 ] {
                     assert_eq!(field.a, 1.0, "{name}: {what} is opaque");
-                    assert_ne!(field, default, "{name}: {what} still has the stock colour");
+                    assert_eq!(rgb(field), expected, "{name}: {what} comes from the design");
                 }
-                // Text on the table is readable: the body text on the body, the head text on the head.
-                let rgb = |c: Hsla| {
-                    let c: gpui_kit::Rgba = c.into();
-                    Rgba::new((c.r * 255.0).round() as u8, (c.g * 255.0).round() as u8, (c.b * 255.0).round() as u8, 1.0)
-                };
+                for (what, field) in [
+                    ("table_hover", colors.table_hover),
+                    ("table_active", colors.table_active),
+                    ("table_row_border", colors.table_row_border),
+                    ("sidebar", colors.sidebar),
+                    ("input", colors.input),
+                ] {
+                    assert_eq!(field.a, 1.0, "{name}: {what} is opaque");
+                    assert_ne!(field, untouched, "{name}: {what} was not given a colour");
+                }
                 for (what, text, ground) in [
                     ("body", colors.foreground, colors.table),
                     ("head", colors.table_head_foreground, colors.table_head),
+                    ("button", colors.button_foreground, colors.button),
+                    ("primary button", colors.primary_foreground, colors.primary),
+                    ("sidebar", colors.sidebar_foreground, colors.sidebar),
                     ("success", colors.success_foreground, colors.success),
                     ("warning", colors.warning_foreground, colors.warning),
                 ] {
                     let ratio = contrast(rgb(text), rgb(ground));
                     assert!(ratio >= 4.5, "{name}: {what} text is {ratio:.2}:1");
                 }
+                // The lighter accent derived for a design that names no hover falls short in Sea glass.
+                if palette.primary_hover.is_some() {
+                    let ratio = contrast(rgb(colors.primary_foreground), rgb(colors.primary_hover));
+                    assert!(ratio >= 4.5, "{name}: text on a primary button under the pointer is {ratio:.2}:1");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shadcn_separates_its_dark_buttons_from_its_light_hover() {
+        let chosen = Catalogue::bundled().find("shadcn").unwrap();
+        let mut colors = ThemeColor::default();
+        tint(&chosen.light, &mut colors);
+        for (what, field, expected) in [
+            ("page", colors.background, 0xFFFFFF),
+            ("primary", colors.primary, 0x171717),
+            ("primary hover", colors.primary_hover, 0x262626),
+            ("hover", colors.accent, 0xF5F5F5),
+            ("border", colors.border, 0xE5E5E5),
+            ("field edge", colors.input, 0xE5E5E5),
+            ("focus ring", colors.ring, 0xA3A3A3),
+            ("table head", colors.table_head, 0xFAFAFA),
+            ("plain button", colors.button, 0xFFFFFF),
+            ("sidebar", colors.sidebar, 0xFAFAFA),
+        ] {
+            assert_eq!(rgb(field), Rgba::hex(expected), "{what}");
+        }
+    }
+
+    /// Every colour of a tinted theme by its field name, as `#rrggbbaa`.
+    fn painted(palette: &Palette) -> std::collections::BTreeMap<String, String> {
+        let mut colors = ThemeColor::default();
+        tint(palette, &mut colors);
+        let fields = serde_json::to_value(colors).unwrap();
+        let hex = |value: &serde_json::Value| {
+            let colour: gpui_kit::Rgba = serde_json::from_value::<Hsla>(value.clone()).unwrap().into();
+            let byte = |channel: f32| (channel * 255.0).round() as u8;
+            format!("#{:02x}{:02x}{:02x}{:02x}", byte(colour.r), byte(colour.g), byte(colour.b), byte(colour.a))
+        };
+        fields.as_object().unwrap().iter().map(|(name, value)| (name.clone(), hex(value))).collect()
+    }
+
+    /// The fixture was written by the theme as it was before the optional tokens existed.
+    #[test]
+    fn a_design_without_the_optional_tokens_keeps_its_exact_colours() {
+        let mut now = std::collections::BTreeMap::new();
+        for id in ["sea-glass", "canon", "gate-board"] {
+            let chosen = Catalogue::bundled().find(id).unwrap();
+            for (mode, palette) in [("light", &chosen.light), ("dark", &chosen.dark)] {
+                now.insert(format!("{id} {mode}"), painted(palette));
+            }
+        }
+        if std::env::var_os("WRITE_GOLDEN").is_some() {
+            std::fs::write("tests/fixtures/theme-colours.json", serde_json::to_string_pretty(&now).unwrap()).unwrap();
+        }
+        let before: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>> =
+            serde_json::from_str(include_str!("../tests/fixtures/theme-colours.json")).unwrap();
+        for (design, colours) in before {
+            for (field, colour) in colours {
+                assert_eq!(now[&design][&field], colour, "{design}: {field}");
             }
         }
     }
@@ -346,7 +467,16 @@ mod tests {
     #[test]
     fn the_bundled_fonts_are_present_and_not_empty() {
         let fonts = bundled_fonts();
-        assert_eq!(fonts.len(), 2);
+        assert_eq!(fonts.len(), 4);
         assert!(fonts.iter().all(|font| font.len() > 10_000), "a bundled font should be a real font file");
+        // Every family a design may name is in one of the files, whose name table holds it in UTF-16.
+        for family in ferrisflow_client::design::UI_FONTS.iter().chain(&ferrisflow_client::design::CODE_FONTS) {
+            let needle: Vec<u8> = family.encode_utf16().flat_map(u16::to_be_bytes).collect();
+            let found = fonts.iter().any(|font| font.windows(needle.len()).any(|bytes| bytes == needle));
+            assert!(found, "no bundled font file is called {family}");
+        }
+        for license in [include_str!("../assets/fonts/OFL.txt"), include_str!("../assets/fonts/OFL-Geist.txt")] {
+            assert!(license.contains("SIL Open Font License"), "each font ships with its license");
+        }
     }
 }

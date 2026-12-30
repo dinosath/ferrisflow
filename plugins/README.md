@@ -27,7 +27,7 @@ Its consumers supply no CRUD implementations.
 and the data its `GET` workflows answer without signing in. Without it a plugin is
 private. A page, a view or a workflow (in `document.metadata`) may set its own
 `visibility`, `public` or `private`. Visitors never see the actions a view declares
-in `createAction`, `actions`, `rowAction`, `rowActions`, `dataTransfer`, `entriesTable`
+in `createAction`, `actions`, `rowAction`, `rowActions`, `bulkActions`, `dataTransfer`, `entriesTable`
 and `exportPlugin`. An administrator can
 override the manifest on the plugin's screen.
 
@@ -65,16 +65,26 @@ Additional reusable primitives for plugins:
 - `clock.now`: return the current UTC timestamp in RFC 3339 format.
 
 Native OWS `run.workflow` tasks can call other active, installed workflows.
-Datatable `config.actions` and `config.rowActions` expose named workflows;
-`inputMapping` maps input property names to dotted paths in the selected row.
+Datatable `config.actions`, `config.rowActions` and `config.bulkActions` expose named
+workflows; `inputMapping` maps input property names to dotted paths in the selected row.
 
 ## View configuration
 
 The app knows no plugin by name: a screen offers only what its view declares.
 
-A `datatable` view takes `columns`, `createAction`, `actions`, `rowActions`,
+A `datatable` view takes `columns`, `createAction`, `actions`, `rowActions`, `bulkActions`,
 `rowNavigation.pathTemplate` and `dataTransfer` (`"content-types"` adds import and
 export of content types).
+
+`bulkActions` takes entries such as `{"label": "Archive", "workflow": "books-archive"}` and
+adds checkboxes to the table. The workflow must be in `config.workflowNames`, and runs once
+for all the selected rows. Its input is `{"rows": [...]}`: the rows as the data source sent
+them, or with `inputMapping`, an object with the mapped values for each row. The fields of an
+`input` in the entry are sent beside `rows`. The person sees the input and confirms it before
+the workflow runs. Rows are told apart by `id`, else by `uid`.
+
+A `workflow-list` view with `config.listView.settings.enableBulkActions` lets people run
+several of its workflows at once, one after the other and without input.
 
 A `record` view shows one record at `/plugins/<plugin>/views/<view>/<id>`. Its
 `dataSource.api.path` either holds `{id}` or lists records, with `config.key` naming
@@ -123,6 +133,14 @@ reads `42` from `/plugins/<plugin>/pages/book/42` as `{{ params.id }}`.
 
 A page may still name a view with `{"id", "view"}`, and pages in the first format
 (`"source": "core.page"`) are converted when they open.
+
+- **Tables** (`DataTable`) let people reorder, hide and resize columns, sort, and select rows. The
+  arrangement is remembered per table, by the `id` of its node and the `field` of each column, so keep
+  those the same between versions. With one `rowActions` entry, or one whose `look` is `primary`, that one
+  is a button in the row; the others are in the row's `…` menu. `bulkActions` takes the same entries for the
+  selected rows and adds checkboxes, which `"selectable": true` also does. Its actions read `{{ item.rows }}`,
+  the selected rows as they were loaded, and `{{ item.count }}`. A workflow without an `input` is called once with
+  `{"rows": [...]}`. `rowKey` names the field that tells rows apart, `id` when it is left out.
 
 ## Widgets
 

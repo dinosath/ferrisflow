@@ -147,8 +147,9 @@ async fn the_content_types_page_creates_a_type_and_opens_it(cx: &mut TestAppCont
     ui.click("Run");
     ui.wait_for_label("Article");
     ui.press("escape");
-    ui.wait_until_gone("API ID");
-    ui.click("Article");
+    // The dialog is gone: “API ID” is a column of the table as well.
+    ui.wait_until_gone("Fields schema");
+    ui.click_role(Role::Link, "Article");
     ui.wait_for_label("Export type plugin");
 }
 
@@ -201,8 +202,8 @@ async fn a_workflow_list_view_lists_only_the_workflows_it_names(cx: &mut TestApp
 
     ui.click("Acme workflows");
     ui.wait_for_label("Configure view…");
-    // One row per named workflow: its run button is the only one on the view.
-    let runs = ui.labels().iter().filter(|label| *label == "Run…").count();
+    // One row per named workflow: its button is the only one on the view.
+    let runs = ui.labels().iter().filter(|label| label.starts_with("Run ")).count();
     assert_eq!(runs, 1, "only the named workflow should be listed: {:?}", ui.labels());
 }
 

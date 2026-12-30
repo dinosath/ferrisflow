@@ -236,8 +236,25 @@ impl<'a> Ui<'a> {
 
     /// Click a field by its label, then type into it.
     pub fn fill(&mut self, label: &str, text: &str) {
-        self.click(label);
+        self.click_field(label);
         self.type_text(text);
+    }
+
+    /// Click a field by its label. A column of a table behind the form may be called the same.
+    pub fn click_field(&mut self, label: &str) {
+        let field = |role| matches!(role, Role::TextInput | Role::MultilineTextInput | Role::SearchInput | Role::PasswordInput);
+        self.wait_for_label(label);
+        let role = self.with(|window, _| {
+            let found = window.find_all_by_label(label);
+            found.iter().filter(|element| element.visible()).filter_map(|element| element.role()).find(|role| field(*role))
+        });
+        self.click_matching(label, role)
+    }
+
+    /// Pick an entry of the `…` menu of the row that `name` names.
+    pub fn row_menu(&mut self, name: &str, entry: &str) {
+        self.click(&format!("Actions for {name}"));
+        self.click(entry);
     }
 
     /// Open a sidebar destination.
@@ -247,7 +264,9 @@ impl<'a> Ui<'a> {
 
     pub fn value_of(&mut self, label: &str) -> Option<String> {
         self.settle();
-        self.with(|window, _| window.try_find_by_label(label).and_then(|element| element.value().map(str::to_owned)))
+        self.with(|window, _| {
+            window.find_all_by_label(label).iter().rev().find_map(|element| element.value().map(str::to_owned))
+        })
     }
 
     pub fn disabled(&mut self, label: &str) -> bool {

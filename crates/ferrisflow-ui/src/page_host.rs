@@ -5,8 +5,8 @@ use ferrisflow_client::{Backend, PageAddress, WorkflowSummary};
 use futures_util::future::LocalBoxFuture;
 use gpui_kit::component::{WindowExt as _, notification::NotificationType};
 use gpui_kit::{App, ImageSource, Window};
-use gpui_kit_json::render::{PageHost, SourceContext};
-use gpui_kit_json::{DataSourceSpec, SourceKind, WorkflowRef};
+use gpui_kit_json::render::{PageHost, SourceContext, table::LayoutStore};
+use gpui_kit_json::{DataSourceSpec, NodeId, SourceKind, WorkflowRef};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -123,5 +123,13 @@ impl PageHost for BackendHost {
             images::ImageSource::Url(url) => Some(ImageSource::from(url)),
             images::ImageSource::File(path) => path.is_file().then(|| ImageSource::from(PathBuf::from(path))),
         }
+    }
+
+    fn table_layout(&self, node: &NodeId) -> Option<LayoutStore> {
+        let page = match self.address.as_ref()? {
+            PageAddress::Stored(id) => format!("page.{id}"),
+            PageAddress::Plugin { uid, page } => format!("plugin.{uid}.{page}"),
+        };
+        Some(crate::records::layout(&self.backend, &format!("{page}.{node}")))
     }
 }

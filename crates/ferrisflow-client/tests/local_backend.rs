@@ -678,6 +678,27 @@ async fn an_import_stops_at_a_type_with_other_fields_and_at_a_bad_entry() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn records_are_deleted_one_by_one_but_not_the_apps_own() {
+    let (backend, path) = backend().await;
+    backend.api_call("POST", "/api/content-type-registry", Some(&article_type())).await.unwrap();
+    let rows = [serde_json::json!({ "title": "One" }), serde_json::json!({ "title": "Two" })];
+    backend.import_table_records("article", &rows, false).await.unwrap();
+    assert_eq!(backend.table_records("article").await.unwrap().key.as_deref(), Some("id"));
+    backend.delete_table_record("article", "1").await.unwrap();
+    let left = backend.table_records("article").await.unwrap().rows;
+    assert_eq!((left.len(), &left[0]["title"]), (1, &serde_json::json!("Two")));
+    assert_eq!(backend.delete_table_record("article", "1").await.unwrap_err().kind(), ErrorKind::NotFound);
+
+    let workflow = backend.create_workflow(&WorkflowDraft::blank("Keep me")).await.unwrap();
+    for table in ["workflows", "executions", "plugins", "content_types", "content_views", "users", "app_settings", "credentials"] {
+        assert_eq!(backend.table_records(table).await.unwrap().key, None, "{table}");
+        assert!(backend.delete_table_record(table, &workflow.id.to_string()).await.is_err(), "{table}");
+    }
+    assert!(backend.workflow(workflow.id).await.is_ok());
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_csv_export_of_a_table_imports_back() {
     use ferrisflow_client::table_file::{self, Format};
     let (backend, path) = backend().await;
@@ -812,4 +833,21 @@ async fn the_reading_log_example_keeps_its_books_in_a_table_of_its_own() {
         .find(|w| w.namespace == "example_reading_log" && w.name == "delete").unwrap();
     assert!(backend.run_workflow(deleted.id, Some(serde_json::json!({ "id": id }))).await.unwrap().success);
     assert_eq!(backend.page_data(&page, "books", &context).await.unwrap(), serde_json::json!([]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn workflows_are_listed_by_the_plugin_that_brought_them() {
+    let (backend, path) = backend().await;
+    let mine = backend.create_workflow(&WorkflowDraft::blank("Mine")).await.unwrap();
+    let from = async |source: Option<&str>| {
+        let query = ListQuery { page_size: 100, source: source.map(str::to_owned), ..ListQuery::default() };
+        backend.list_workflows(&query).await.unwrap()
+    };
+    let own = from(Some("")).await;
+    assert_eq!((own.total, own.items.iter().map(|workflow| workflow.id).collect::<Vec<_>>()), (1, vec![mine.id]));
+    let plugin = from(Some("ferrisflow.content-types")).await;
+    assert!(plugin.total > 0 && plugin.items.iter().all(|workflow| workflow.id != mine.id));
+    assert_eq!(from(None).await.total, own.total + plugin.total);
+    assert_eq!(from(Some("not.installed")).await.total, 0);
+    let _ = std::fs::remove_file(path);
 }

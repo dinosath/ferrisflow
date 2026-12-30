@@ -462,6 +462,7 @@ workflows, cannot be imported or exported this way.
 ```text
 GET  /api/database/tables/{table}/records?all=true
 POST /api/database/tables/{table}/records   {"rows":[{"title":"Dune"}],"replace":false}
+DELETE /api/database/tables/{table}/records?id=7
 ```
 
 An import over the API takes up to 32 MB at a time and needs write access.
