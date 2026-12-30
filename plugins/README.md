@@ -92,8 +92,9 @@ titled by `heading`, with `first` and `latest` buttons.
 ## Pages
 
 `pages` holds pages written as typed JSON. `examples/plugins/reading-log.json` is a whole
-plugin to start from: a dashboard, forms, a page about one record and a widget. Import it on
-the Plugins screen. The page builder writes the same format, so the easiest way to make a
+plugin to start from: a dashboard, forms, a page about one record, a widget, and a table of its own that
+the workflow in `hooks.postInstall` creates. That workflow runs again at every start, so it has
+to leave what is there alone, as `createTable` does. Import the example on the Plugins screen. The page builder writes the same format, so the easiest way to make a
 page is to build it in the app and copy its JSON.
 
 A page has `schemaVersion: 2`, an `id`, a `name`, `data`, `root` and, when it needs them,
@@ -104,10 +105,10 @@ reads `42` from `/plugins/<plugin>/pages/book/42` as `{{ params.id }}`.
 - **Nodes** are `{id, component, props, style, children}`. Components and their settings
   have the names of GPUI Kit. `style` takes tokens such as `"gap": 4`, `"text": "text_xl"`
   or `"color": "muted_foreground"`, never a color code or a position.
-- **Data** is loaded from a `workflow`, or from a `collection` (a content type). A workflow
-  must be exposed to views (`"exposedTo": ["view"]` in `document.metadata`) or answer a
-  `GET` route. Each source loads on its own, and what shows it says when it is loading,
-  empty or failed.
+- **Data** comes from a `workflow`, or is `static` and written in the page. The workflow may
+  belong to any plugin. It must be exposed to views (`"exposedTo": ["view"]` in
+  `document.metadata`) or answer a `GET` route. Each source loads on its own, and what shows
+  it says when it is loading, empty or failed.
 - **Expressions** are `{{ data.<source>.<field> }}`, `{{ form.<control> }}`,
   `{{ item.<field> }}`, `{{ params.<name> }}`, `{{ state.<name> }}`, `{{ props.<input> }}`
   and, after a workflow ran, `{{ result.<field> }}`. A filter may follow: `count`,
@@ -116,7 +117,9 @@ reads `42` from `/plugins/<plugin>/pages/book/42` as `{{ params.id }}`.
   asks first, and `then` lists what follows: `refresh`, `notify`, `close`, `navigate`,
   `showOutput`, `setState` or `resetForm`. `open`, `close`, `navigate`, `setState` and
   `refresh` also work without a workflow. An optional number or date that was left empty
-  is not sent. Visitors can look at a public page, but not run its actions.
+  is not sent, so a new record goes without it. Emptying one that started with a value from
+  the page's data sends `null`, which clears it: let the workflow's input accept that, as in
+  `"type": ["integer", "null"]`. Visitors can look at a public page, but not run its actions.
 
 A page may still name a view with `{"id", "view"}`, and pages in the first format
 (`"source": "core.page"`) are converted when they open.

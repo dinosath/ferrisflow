@@ -1,11 +1,11 @@
-//! Data for typed pages: the output of the workflow or collection behind each data source.
+//! Data for typed pages: the output of the workflow behind each data source.
 //!
 //! The caller names a stored page and one of its sources, never a workflow. The workflow and how its
 //! input is made come from the page as it is stored, so someone who may only read a page cannot run
 //! anything its author did not put there. Loading is not recorded: a dashboard would push the real
 //! runs out of the history.
 
-use super::workflows::{ExecuteRequest, RestCall, RunMode};
+use super::workflows::{ExecuteRequest, RunMode};
 use crate::{
     Core, CoreError, CoreResult,
     models::workflow::{self, Column, Entity},
@@ -14,7 +14,7 @@ use gpui_kit_json::{ActionRef, DataSourceSpec, PageDocument, Scopes, SourceKind,
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use semver::{Version, VersionReq};
 use serde::Serialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 /// Where a page is stored.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -140,20 +140,6 @@ impl<'a> PageData<'a> {
                 let found = self.find(workflow).await?;
                 self.run(found, input_of(&source, context)).await
             }
-            SourceKind::Collection { collection } => {
-                match self.core.workflows().find_rest_route("GET", &collection_path(collection)?).await {
-                    Ok(route) => self.run_route(route.workflow, collection).await,
-                    // Types made by hand have no workflows of their own.
-                    Err(CoreError::NotFound(_)) => {
-                        let path = format!("/api/content/{collection}");
-                        let call =
-                            RestCall { method: "GET".into(), path, query: None, headers: Map::new(), body: Value::Null };
-                        let run = self.core.workflows().call_rest(call).await?;
-                        Ok(json!({ "success": run["success"], "output": run["output"], "error": run["error"] }))
-                    }
-                    Err(error) => Err(error),
-                }
-            }
             SourceKind::Static { value } => Ok(json!({ "success": true, "output": value })),
             _ => Err(CoreError::Invalid("This kind of data source cannot be loaded".to_owned())),
         }
@@ -172,14 +158,6 @@ impl<'a> PageData<'a> {
             workflow_name: Some(found.row.name),
         };
         self.core.workflows().run_as(request, RunMode::Unrecorded).await
-    }
-
-    /// Runs the workflow that lists a collection, with the request its route would get.
-    pub(super) async fn run_route(&self, row: workflow::Model, collection: &str) -> CoreResult<Value> {
-        let input = json!({ "request": {
-            "method": "GET", "path": collection_path(collection)?, "params": {}, "query": null, "headers": {}, "body": null,
-        }});
-        self.run(Found { row, definition: Value::Null }, input).await
     }
 
     /// Checks the workflows a page refers to, so a page cannot be saved with one that is not there.
@@ -223,15 +201,6 @@ pub(super) fn input_of(source: &DataSourceSpec, context: &Value) -> Value {
     }
     let scopes = Scopes { params: context["params"].as_object(), state: context["state"].as_object(), ..Default::default() };
     input.resolve(&scopes)
-}
-
-/// Where a content type's entries are listed. The name goes into a path, so it has to be a plain one.
-pub(super) fn collection_path(collection: &str) -> CoreResult<String> {
-    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
-    if collection.is_empty() || collection.starts_with('.') || !collection.chars().all(plain) {
-        return Err(CoreError::Invalid(format!("“{collection}” is not a content type")));
-    }
-    Ok(format!("/api/collections/{collection}"))
 }
 
 fn newest(rows: &[workflow::Model], reference: &WorkflowRef, for_loading: bool) -> CoreResult<Found> {
@@ -302,13 +271,5 @@ mod tests {
         let rows = [row(1, "wipe", "1.0.0", json!({}))];
         assert!(matches!(newest(&rows, &reference("wipe", ""), true), Err(CoreError::Forbidden(_))));
         assert!(newest(&rows, &reference("wipe", ""), false).is_ok(), "a button may still run it");
-    }
-
-    #[test]
-    fn collection_names_stay_one_part_of_the_path() {
-        assert_eq!(collection_path("library_book").unwrap(), "/api/collections/library_book");
-        for name in ["", "a/b", "..", "a?b", "a%2fb"] {
-            assert!(collection_path(name).is_err(), "{name}");
-        }
     }
 }

@@ -147,9 +147,7 @@ impl PageEditor {
         let is_page = source == pd::PAGE_TYPE;
         let show_content = fields::show_content(&self.doc);
         let mut data = vec![];
-        data.extend(self.control("source", "Source", cx).map(|control| {
-            if self.is_stored() { div().child(control).into_any_element() } else { control }
-        }));
+        data.extend(self.control("source", "Source", cx));
         if show_content {
             data.extend(self.control("workflow", "Workflow", cx));
             data.push(hint(

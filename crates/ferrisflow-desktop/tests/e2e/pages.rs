@@ -1,8 +1,9 @@
 //! Making pages: in the builder for a page of its own, in the view editor for a content type's entries.
 
 use crate::harness::Ui;
-use ferrisflow_client::Backend;
+use ferrisflow_client::{Backend, WorkflowDraft, page_document::default_view};
 use gpui_kit::{Role, TestAppContext};
+use serde_json::json;
 
 fn open_builder(ui: &mut Ui) {
     ui.go("Pages");
@@ -223,17 +224,29 @@ async fn install_library(backend: &dyn Backend) {
     backend.install_plugin(&serde_json::from_str(package).unwrap()).await.unwrap();
 }
 
-/// Starts a view of a content type, which opens the view editor.
+/// Opens a view of a content type that was stored before pages had data sources of their own.
 async fn open_view_editor(ui: &mut Ui<'_>) {
-    install_library(&*ui.backend()).await;
-    open_builder(ui);
-    ui.click("Source");
-    ui.click("Books");
+    let backend = ui.backend();
+    install_library(&*backend).await;
+    let mut workflow = WorkflowDraft::blank("Shelf");
+    workflow.active = true;
+    workflow.definition_json = json!({
+        "document": { "dsl": "1.0.0", "namespace": "tests", "name": "shelf", "version": "1.0.0",
+            "metadata": { "exposedTo": ["view"] } },
+        "do": [{ "answer": { "set": { "rows": [] } } }],
+    })
+    .to_string();
+    backend.create_workflow(&workflow).await.unwrap();
+    let mut view = default_view(&json!({ "uid": "library_book", "display_name": "Books" }));
+    view["workflows"]["dataSource"]["workflow"] = json!({ "namespace": "tests", "name": "shelf" });
+    backend.create_content_view("library_book", &view).await.unwrap();
+    ui.go("Pages");
+    ui.click("Edit Books page");
     ui.wait_for_label("Add…");
 }
 
 #[gpui_kit::test]
-async fn a_content_type_as_the_source_opens_the_view_editor_and_a_blank_page_leaves_it(cx: &mut TestAppContext) {
+async fn a_stored_view_of_a_content_type_still_opens_in_its_editor(cx: &mut TestAppContext) {
     let mut ui = Ui::start(cx).await;
     open_view_editor(&mut ui).await;
     ui.click("Show grid");
@@ -244,9 +257,21 @@ async fn a_content_type_as_the_source_opens_the_view_editor_and_a_blank_page_lea
     ui.click("Preview");
     ui.wait_until_gone("Show grid");
     ui.click("Build");
-    ui.click("Source");
-    ui.click("Blank page");
-    ui.wait_for_label("Components");
+    ui.click("Save");
+    ui.wait_for_label("Edit Books page");
+}
+
+#[gpui_kit::test]
+async fn a_new_page_knows_workflows_and_no_content_types(cx: &mut TestAppContext) {
+    let mut ui = Ui::start(cx).await;
+    install_library(&*ui.backend()).await;
+    open_builder(&mut ui);
+    assert!(!ui.has("Source"), "a page has no content type");
+    ui.click_role(Role::Tab, "Data");
+    ui.click("Add data source");
+    ui.click("Kind");
+    ui.wait_for_label("Fixed values");
+    assert!(!ui.has("Content type"));
 }
 
 #[gpui_kit::test]
