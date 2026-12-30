@@ -16,6 +16,8 @@ mod nav;
 mod overview;
 mod palette;
 mod page_editor;
+mod page_host;
+mod page_screen;
 mod pages;
 mod plugin_menu;
 mod plugins;

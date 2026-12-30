@@ -15,6 +15,7 @@ local = ["dep:ferrisflow-core", "dep:tokio"]
 [dependencies]
 async-trait.workspace = true
 base64 = "0.22"
+semver = "1"
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml = "0.9"

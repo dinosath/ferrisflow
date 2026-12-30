@@ -47,17 +47,31 @@ pub(crate) fn legend_item(name: SharedString, color: Hsla, cx: &App) -> AnyEleme
         .into_any_element()
 }
 
-/// What stands in for rows that are not there: why, in words.
-pub(crate) fn rows_message(id: SharedString, state: &RowsState, empty: SharedString, cx: &App) -> AnyElement {
+/// What stands in for the rows of `node` when they are not there: why, in words, and a way to try again.
+pub(crate) fn rows_message(
+    page: &WeakEntity<PageView>, node: &Arc<Node>, state: &RowsState, empty: SharedString, cx: &App,
+) -> AnyElement {
+    let id = SharedString::from(format!("{}-state", node.id));
     let quiet = |text: SharedString| {
         div().py_6().text_sm().text_color(cx.theme().muted_foreground).child(super::nodes::said(text)).into_any_element()
     };
     match state {
         RowsState::Failed(message) => {
             let message = shared(message);
-            div()
+            let source = node.kind.rows().and_then(|rows| rows.source_id()).cloned();
+            let page = page.clone();
+            v_flex()
                 .w_full()
-                .child(Alert::error(id, message.clone()).title("Couldn’t load this"))
+                .items_start()
+                .gap_2()
+                .child(Alert::error(id.clone(), message.clone()).title("Couldn’t load this"))
+                .children(source.map(|source| {
+                    Button::new(SharedString::from(format!("{id}-retry"))).outline().label("Try again").on_click(
+                        move |_, _, cx| {
+                            page.update(cx, |page, cx| page.refresh_sources(&[source.clone()], cx)).ok();
+                        },
+                    )
+                }))
                 .test_text(message)
                 .into_any_element()
         }
@@ -356,7 +370,7 @@ impl Render for TableView {
         let NodeKind::DataTable(props) = &node.kind else { return div().into_any_element() };
         let body = match &self.state {
             RowsState::Ready if props.columns.is_empty() => {
-                rows_message(format!("{}-state", node.id).into(), &RowsState::Empty, "Add a column to see the rows.".into(), cx)
+                rows_message(&self.page, &node, &RowsState::Empty, "Add a column to see the rows.".into(), cx)
             }
             RowsState::Ready => {
                 let shown = self.table.read(cx).delegate().visible.len().clamp(1, ROWS_SHOWN);
@@ -382,7 +396,7 @@ impl Render for TableView {
             }
             state => {
                 let empty = self.text(FieldKey("empty", 0), &props.empty, cx);
-                rows_message(format!("{}-state", node.id).into(), state, empty, cx)
+                rows_message(&self.page, &node, state, empty, cx)
             }
         };
         v_flex().w_full().min_w_0().gap_3().children(self.toolbar(props, cx)).child(body).into_any_element()
@@ -508,6 +522,7 @@ impl ListDelegate for Lines {
 }
 
 pub(crate) struct ListView {
+    page: WeakEntity<PageView>,
     node: Arc<Node>,
     list: Entity<ListState<Lines>>,
     state: RowsState,
@@ -516,7 +531,7 @@ pub(crate) struct ListView {
 impl ListView {
     pub fn new(page: WeakEntity<PageView>, node: Arc<Node>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let lines = Lines {
-            page,
+            page: page.clone(),
             node: node.clone(),
             items: Vec::new(),
             lines: Vec::new(),
@@ -526,7 +541,7 @@ impl ListView {
         };
         let searchable = lines.props().is_some_and(|props| props.searchable);
         let list = cx.new(|cx| ListState::new(lines, window, cx).searchable(searchable));
-        Self { node, list, state: RowsState::Unbound }
+        Self { page, node, list, state: RowsState::Unbound }
     }
 
     pub fn set_node(&mut self, node: Arc<Node>, cx: &mut Context<Self>) {
@@ -577,7 +592,7 @@ impl Render for ListView {
             RowsState::Loading => {
                 v_flex().gap_2().children((0..3).map(|_| Skeleton::new().h_8().w_full())).into_any_element()
             }
-            state => rows_message(format!("{}-state", node.id).into(), state, shared(props.empty.source()), cx),
+            state => rows_message(&self.page, &node, state, shared(props.empty.source()), cx),
         }
     }
 }
@@ -703,7 +718,7 @@ impl Render for RepeaterView {
                 .gap(rems(gap))
                 .children((0..columns).map(|_| Skeleton::new().h_24().w_full().rounded_md()))
                 .into_any_element(),
-            state => rows_message(format!("{}-state", self.node.id).into(), state, empty, cx),
+            state => rows_message(&self.page, &self.node, state, empty, cx),
         }
     }
 }

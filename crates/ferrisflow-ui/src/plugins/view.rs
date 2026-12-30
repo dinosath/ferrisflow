@@ -4,11 +4,12 @@
 use super::{
     data_table::DataTableView,
     record::RecordView,
-    view_model::{find_view, view_of_page, workflows_of_view},
+    view_model::{find_view, typed_page, view_of_page, workflows_of_view},
     workflow_list::WorkflowListView,
 };
 use crate::{
     nav::{Navigate, Route},
+    page_screen::PageScreen,
     parts, visitor,
     workflows::run_dialog::RunDialog,
 };
@@ -32,7 +33,7 @@ use std::rc::Rc;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ViewTarget {
     View { uid: String, view_id: String },
-    Page { uid: String, page_id: String },
+    Page { uid: String, page_id: String, params: Vec<String> },
     /// One record, as a view of type `record` shows it.
     Record { uid: String, view_id: String, id: String },
 }
@@ -80,7 +81,8 @@ impl PluginView {
             let loaded = load_view(&*backend, &target, visiting).await;
             this.update_in(cx, |this, window, cx| {
                 this.body = match loaded {
-                    Ok(loaded) => this.show(loaded, window, cx),
+                    Ok(Loaded::View(loaded)) => this.show(loaded, window, cx),
+                    Ok(Loaded::Page(doc)) => this.show_page(doc, window, cx),
                     Err(message) => Body::Failed(message.into()),
                 };
                 cx.notify();
@@ -88,6 +90,15 @@ impl PluginView {
             .ok();
         })
         .detach();
+    }
+
+    fn show_page(&mut self, doc: Value, window: &mut Window, cx: &mut Context<Self>) -> Body {
+        let ViewTarget::Page { uid, page_id, params } = self.target.clone() else { return Body::Loading };
+        let backend = self.backend.clone();
+        let screen = cx.new(|cx| PageScreen::of_plugin(backend, uid, page_id, params, doc, window, cx));
+        self._forward =
+            Some(cx.subscribe_in(&screen, window, |_, _, event: &Navigate, _, cx| cx.emit(Navigate(event.0.clone()))));
+        Body::Ready(screen.into())
     }
 
     fn show(&mut self, loaded: LoadedView, window: &mut Window, cx: &mut Context<Self>) -> Body {
@@ -142,7 +153,7 @@ impl Render for PluginView {
 }
 
 /// The way back to the list of plugins. Visitors came from the public menu, so they get none.
-pub(super) fn back_to_plugins<T: EventEmitter<Navigate>>(cx: &mut Context<T>) -> Option<Button> {
+pub(crate) fn back_to_plugins<T: EventEmitter<Navigate>>(cx: &mut Context<T>) -> Option<Button> {
     (!visitor::is_visiting(cx)).then(|| {
         Button::new("back-to-plugins")
             .ghost()
@@ -167,10 +178,22 @@ pub(crate) async fn all_workflows(backend: &dyn Backend) -> BackendResult<Vec<Wo
     }
 }
 
-async fn load_view(backend: &dyn Backend, target: &ViewTarget, visiting: bool) -> Result<LoadedView, String> {
+/// What a plugin's page or view turned out to be.
+enum Loaded {
+    View(LoadedView),
+    /// A typed page, as the manifest holds it.
+    Page(Value),
+}
+
+async fn load_view(backend: &dyn Backend, target: &ViewTarget, visiting: bool) -> Result<Loaded, String> {
     let (ViewTarget::View { uid, .. } | ViewTarget::Page { uid, .. } | ViewTarget::Record { uid, .. }) = target;
     let plugin =
         backend.plugin(uid).await.map_err(|error| format!("Couldn’t load the plugin. {}", error.message()))?;
+    if let ViewTarget::Page { page_id, .. } = target {
+        if let Some(page) = typed_page(&plugin.manifest, page_id) {
+            return Ok(Loaded::Page(page.clone()));
+        }
+    }
     let view_id = match target {
         ViewTarget::View { view_id, .. } | ViewTarget::Record { view_id, .. } => view_id.clone(),
         ViewTarget::Page { page_id, .. } => view_of_page(&plugin.manifest, page_id)?,
@@ -182,13 +205,13 @@ async fn load_view(backend: &dyn Backend, target: &ViewTarget, visiting: bool) -
     } else {
         all_workflows(backend).await.map_err(|error| format!("Couldn’t load the workflows. {}", error.message()))?
     };
-    Ok(LoadedView {
+    Ok(Loaded::View(LoadedView {
         plugin_uid: plugin.uid,
         plugin_name: plugin.name,
         view_id,
         workflows: workflows_of_view(workflows, &view),
         view,
-    })
+    }))
 }
 
 /// Open the run dialog for `workflow`, starting from `initial` when given. The dialog comes back so

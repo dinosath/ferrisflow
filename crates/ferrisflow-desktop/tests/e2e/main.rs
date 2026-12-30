@@ -14,5 +14,6 @@ mod plugins;
 mod runs;
 mod secrets;
 mod shell;
+mod typed_pages;
 mod visitor;
 mod workflows;

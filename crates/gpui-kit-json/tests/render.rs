@@ -286,6 +286,10 @@ async fn data_that_never_loaded_says_why(cx: &mut TestAppContext) {
     ui.answer("sales", Err("The shop is closed".into()));
     ui.assert_shows("The shop is closed");
     ui.assert_hides("No sales yet.");
+    ui.click_label("Try again");
+    ui.answer("sales", Ok(months()));
+    ui.assert_shows("January");
+    ui.assert_hides("The shop is closed");
 }
 
 #[gpui_kit::test]

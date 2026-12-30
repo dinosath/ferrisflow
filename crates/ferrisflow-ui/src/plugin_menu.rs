@@ -70,7 +70,7 @@ mod tests {
     fn an_entry_leads_to_a_screen_a_link_or_nowhere() {
         assert_eq!(
             target(&item("/plugins/acme.menu/pages/home")),
-            Some(Target::Page(Route::PluginPage("acme.menu".into(), "home".into())))
+            Some(Target::Page(Route::PluginPage("acme.menu".into(), "home".into(), vec![])))
         );
         assert_eq!(target(&item("/workflows")), Some(Target::Page(Route::Workflows)));
         assert_eq!(

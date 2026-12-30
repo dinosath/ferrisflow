@@ -1,6 +1,7 @@
 //! Charts. A chart is an entity of its own: it redraws when its data or settings change, not when the
 //! rest of the page does.
 
+use super::page::PageView;
 use super::rows::{legend_item, rows_message};
 use super::style::{chart_color, shared};
 use crate::project::{ChartPoint, RowsState, chart_points};
@@ -13,13 +14,14 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    AnyElement, Context, FontWeight, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div,
+    AnyElement, Context, FontWeight, IntoElement, ParentElement as _, Render, SharedString, Styled as _, WeakEntity, Window, div,
     prelude::FluentBuilder as _, rems,
 };
 use serde_json::Value;
 use std::sync::Arc;
 
 pub(crate) struct ChartView {
+    page: WeakEntity<PageView>,
     node: Arc<Node>,
     rows: Vec<Arc<Value>>,
     points: Vec<ChartPoint>,
@@ -51,8 +53,8 @@ fn series_name(series: &ChartSeries) -> SharedString {
 }
 
 impl ChartView {
-    pub fn new(node: Arc<Node>) -> Self {
-        Self { node, rows: Vec::new(), points: Vec::new(), state: RowsState::Unbound }
+    pub fn new(page: WeakEntity<PageView>, node: Arc<Node>) -> Self {
+        Self { page, node, rows: Vec::new(), points: Vec::new(), state: RowsState::Unbound }
     }
 
     pub fn set_node(&mut self, node: Arc<Node>, cx: &mut Context<Self>) {
@@ -216,14 +218,13 @@ impl Render for ChartView {
             RowsState::Ready => div().w_full().h(height).child(self.chart(props, cx)).into_any_element(),
             RowsState::Loading => Skeleton::new().w_full().h(height).rounded_md().into_any_element(),
             state => {
-                let element_id = SharedString::from(format!("{}-state", self.node.id));
                 div()
                     .w_full()
                     .min_h(height)
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(rows_message(element_id, state, shared(props.empty.source()), cx))
+                    .child(rows_message(&self.page, &self.node, state, shared(props.empty.source()), cx))
                     .into_any_element()
             }
         };

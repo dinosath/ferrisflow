@@ -8,6 +8,7 @@ use crate::{
     overview::Overview,
     palette::{OpenPalette, Palette},
     page_editor::PageEditor,
+    page_screen::PageScreen,
     pages::Pages,
     parts, plugin_menu,
     plugins::{
@@ -315,8 +316,12 @@ impl Workspace {
                 let page = cx.new(|cx| PageEditor::new(backend, Some(record_id), window, cx));
                 self.mount(page, window, cx);
             }
-            Route::PluginPage(uid, page_id) => {
-                let target = ViewTarget::Page { uid, page_id };
+            Route::Page(record_id, params) => {
+                let page = cx.new(|cx| PageScreen::new(backend, record_id, params, window, cx));
+                self.mount(page, window, cx);
+            }
+            Route::PluginPage(uid, page_id, params) => {
+                let target = ViewTarget::Page { uid, page_id, params };
                 let page = cx.new(|cx| PluginView::new(backend, target, window, cx));
                 self.mount(page, window, cx);
             }

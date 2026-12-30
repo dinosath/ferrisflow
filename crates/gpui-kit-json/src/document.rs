@@ -256,13 +256,20 @@ impl PageDocument {
         if overlays.len() != self.overlays.len() {
             issues.push(Issue { node: None, message: "Two dialogs have the same id.".into() });
         }
+        let mut widgets = HashSet::new();
+        self.walk(&mut |node| {
+            if matches!(node.kind, NodeKind::Widget(_)) {
+                widgets.insert(node.id.as_str());
+            }
+        });
         let mut seen = HashSet::new();
         self.walk(&mut |node| {
             let mut issue = |message: String| issues.push(Issue { node: Some(node.id.clone()), message });
             if !seen.insert(&node.id) {
                 issue(format!("Two nodes have the id “{}”.", node.id));
             }
-            if node.id.as_str().contains('/') {
+            // What widgets draw has ids under the widget's own, so nothing else may.
+            if node.id.as_str().split_once('/').is_some_and(|(owner, _)| widgets.contains(owner)) {
                 issue(format!("The id “{}” cannot contain a slash.", node.id));
             }
             for child in &node.children {

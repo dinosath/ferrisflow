@@ -29,6 +29,26 @@ pub fn pretty_json(text: &str) -> String {
         .unwrap_or_else(|_| text.to_owned())
 }
 
+/// One part of a path with its `%2F`-style codes turned back into characters.
+pub fn decode_path_part(part: &str) -> String {
+    let mut bytes = Vec::with_capacity(part.len());
+    let mut rest = part.as_bytes();
+    while let [first, tail @ ..] = rest {
+        let code = tail.get(..2).filter(|_| *first == b'%').and_then(|hex| std::str::from_utf8(hex).ok());
+        match code.and_then(|hex| u8::from_str_radix(hex, 16).ok()) {
+            Some(byte) => {
+                bytes.push(byte);
+                rest = &tail[2..];
+            }
+            None => {
+                bytes.push(*first);
+                rest = tail;
+            }
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -41,6 +61,13 @@ mod tests {
         assert_eq!(duration(850), "850 ms");
         assert_eq!(duration(3_200), "3.2 s");
         assert_eq!(duration(125_000), "2 min 5 s");
+    }
+
+    #[test]
+    fn decodes_parts_of_a_path() {
+        assert_eq!(decode_path_part("a%2Fb%20%C3%BC"), "a/b ü");
+        assert_eq!(decode_path_part("50%"), "50%");
+        assert_eq!(decode_path_part("%zz"), "%zz");
     }
 
     #[test]

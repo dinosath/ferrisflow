@@ -188,6 +188,18 @@ impl WidgetRegistry {
         self.widgets.insert(name.into(), Arc::new(template));
     }
 
+    /// Adds what one provider offers, as `provider/id`. Templates that cannot be used are returned.
+    pub fn insert_all(&mut self, provider: &str, templates: &Value) -> Vec<WidgetError> {
+        let mut problems = Vec::new();
+        for template in templates.as_array().into_iter().flatten() {
+            match WidgetTemplate::from_json(template.clone()) {
+                Ok(template) => self.insert(format!("{provider}/{}", template.id), template),
+                Err(error) => problems.push(error),
+            }
+        }
+        problems
+    }
+
     pub fn get(&self, name: &str) -> Option<&Arc<WidgetTemplate>> {
         self.widgets.get(name)
     }

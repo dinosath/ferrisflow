@@ -14,6 +14,8 @@ pub enum Route {
     PageNew,
     /// The editor for a stored page, by record id.
     PageEdit(i32),
+    /// A stored page, opened to use it: its record id, and the values of its parameters.
+    Page(i32, Vec<String>),
     Workflows,
     /// The workflow list with the "new workflow" dialog already open.
     NewWorkflow,
@@ -28,8 +30,8 @@ pub enum Route {
     Plugins,
     /// One installed plugin, by uid.
     PluginDetail(String),
-    /// A page a plugin adds: plugin uid and page id.
-    PluginPage(String, String),
+    /// A page a plugin adds: plugin uid, page id, and the values of the page's parameters.
+    PluginPage(String, String, Vec<String>),
     /// A view a plugin adds: plugin uid and view id.
     PluginView(String, String),
     /// One record a plugin view shows: plugin uid, view id and the record's id.
@@ -61,7 +63,7 @@ impl Route {
         Some(match self {
             Self::Overview => Destination::Overview,
             Self::DataTables => Destination::DataTables,
-            Self::Pages | Self::PageNew | Self::PageEdit(_) | Self::PluginPage(..) | Self::PluginView(..)
+            Self::Pages | Self::PageNew | Self::PageEdit(_) | Self::Page(..) | Self::PluginPage(..) | Self::PluginView(..)
             | Self::PluginRecord(..) => {
                 Destination::Pages
             }
@@ -99,7 +101,11 @@ impl Route {
             ["settings", "account"] | ["account"] => Some(Self::Settings(SettingsTab::Account)),
             ["plugins"] => Some(Self::Plugins),
             ["plugins", uid] => Some(Self::PluginDetail((*uid).to_owned())),
-            ["plugins", uid, "pages", page] => Some(Self::PluginPage((*uid).to_owned(), (*page).to_owned())),
+            ["plugins", uid, "pages", page, params @ ..] => {
+                Some(Self::PluginPage((*uid).to_owned(), (*page).to_owned(), page_params(params)))
+            }
+            ["pages"] => Some(Self::Pages),
+            ["pages", id, params @ ..] => Some(Self::Page(id.parse().ok()?, page_params(params))),
             ["plugins", uid, "views", view] => Some(Self::PluginView((*uid).to_owned(), (*view).to_owned())),
             ["plugins", uid, "views", view, id] => {
                 Some(Self::PluginRecord((*uid).to_owned(), (*view).to_owned(), (*id).to_owned()))
@@ -107,6 +113,11 @@ impl Route {
             _ => None,
         }
     }
+}
+
+/// The parameters at the end of a page's path. A path cannot hold every character, so they are encoded.
+fn page_params(parts: &[&str]) -> Vec<String> {
+    parts.iter().map(|part| ferrisflow_client::format::decode_path_part(part)).collect()
 }
 
 /// How the shell arranges itself. A narrow window cannot fit the rail beside a page, so it
@@ -221,8 +232,14 @@ mod tests {
     fn plugin_paths_lead_to_their_screens() {
         assert_eq!(
             Route::from_path("/plugins/acme.books/pages/books"),
-            Some(Route::PluginPage("acme.books".into(), "books".into()))
+            Some(Route::PluginPage("acme.books".into(), "books".into(), vec![]))
         );
+        assert_eq!(
+            Route::from_path("/plugins/acme.books/pages/book/7/a%2Fb"),
+            Some(Route::PluginPage("acme.books".into(), "book".into(), vec!["7".into(), "a/b".into()]))
+        );
+        assert_eq!(Route::from_path("/pages/4"), Some(Route::Page(4, vec![])));
+        assert_eq!(Route::from_path("/pages/four"), None);
         assert_eq!(
             Route::from_path("/plugins/acme/views/table?tab=1"),
             Some(Route::PluginView("acme".into(), "table".into()))
@@ -238,7 +255,7 @@ mod tests {
 
     #[test]
     fn plugin_pages_belong_to_the_pages_destination() {
-        assert_eq!(Route::PluginPage("a".into(), "b".into()).destination(), Some(Destination::Pages));
+        assert_eq!(Route::PluginPage("a".into(), "b".into(), vec![]).destination(), Some(Destination::Pages));
         assert_eq!(Route::PluginDetail("a".into()).destination(), Some(Destination::Plugins));
     }
 

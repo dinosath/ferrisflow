@@ -60,6 +60,11 @@ impl<'a> Ui<'a> {
         Ui { cx, handle, _store: None }
     }
 
+    /// The local store the app is open on, to set things up and to see what was stored.
+    pub fn backend(&self) -> Rc<dyn Backend> {
+        self._store.as_ref().expect("the app was opened on a local store").0.backend()
+    }
+
     pub fn with<R>(&mut self, run: impl FnOnce(&mut Window, &mut App) -> R) -> R {
         self.cx.update_window(self.handle, |_, window, cx| run(window, cx)).unwrap()
     }

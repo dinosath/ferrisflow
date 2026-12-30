@@ -388,7 +388,7 @@ impl PageView {
             (_, NodeKind::DataTable(_)) => RowsView::Table(cx.new(|cx| TableView::new(page, node.clone(), window, cx))),
             (_, NodeKind::List(_)) => RowsView::List(cx.new(|cx| ListView::new(page, node.clone(), window, cx))),
             (_, NodeKind::Repeater(_)) => RowsView::Repeater(cx.new(|cx| RepeaterView::new(page, node.clone(), cx))),
-            (_, kind) if kind.chart().is_some() => RowsView::Chart(cx.new(|_| ChartView::new(node.clone()))),
+            (_, kind) if kind.chart().is_some() => RowsView::Chart(cx.new(|_| ChartView::new(page, node.clone()))),
             _ => return,
         };
         self.rows.insert(node.id.clone(), view);
@@ -778,7 +778,7 @@ impl PageView {
             }
             Effect::Close => self.close_overlay(&origin.node, window, cx),
             Effect::Navigate { to } => {
-                let to = resolve(self, cx, to);
+                let to = self.evaluate(origin, cx, |scopes| to.address(&Scopes { result, ..*scopes }));
                 self.host.clone().navigate(&to, window, cx);
             }
             Effect::SetState { key, value } => {
@@ -825,7 +825,12 @@ impl PageView {
 
     /// Loads all the page's data again.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.data.update(cx, |data, cx| data.refresh(&[], cx));
+        self.refresh_sources(&[], cx);
+    }
+
+    /// Loads these data sources again, or all of them when none is named.
+    pub(crate) fn refresh_sources(&mut self, sources: &[Text], cx: &mut Context<Self>) {
+        self.data.update(cx, |data, cx| data.refresh(sources, cx));
     }
 
     fn tell(&self, message: impl Into<SharedString>, tone: Tone, window: &mut Window, cx: &mut Context<Self>) {

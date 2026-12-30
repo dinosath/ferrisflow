@@ -697,3 +697,40 @@ async fn a_csv_export_of_a_table_imports_back() {
     assert_eq!(missing.kind(), ErrorKind::NotFound);
     let _ = std::fs::remove_file(path);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_typed_page_finds_workflows_and_loads_its_data_offline() {
+    use ferrisflow_client::{PageAddress, WorkflowSummary};
+    let (backend, path) = backend().await;
+    let mut draft = WorkflowDraft::blank("People");
+    draft.active = true;
+    draft.definition_json = serde_json::json!({
+        "document": { "dsl": "1.0.0", "namespace": "tests", "name": "people", "version": "1.0.0",
+            "metadata": { "exposedTo": ["view"] } },
+        "do": [{ "answer": { "set": { "region": "${ .region }" } } }],
+    })
+    .to_string();
+    backend.create_workflow(&draft).await.unwrap();
+
+    let all = backend.workflow_summaries().await.unwrap();
+    let people = all.iter().find(|workflow| workflow.name == "people").expect("the new workflow");
+    assert!(people.loads, "it may load data for a page");
+    assert_eq!(WorkflowSummary::newest(&all, &people.reference()).map(|found| found.id), Some(people.id));
+
+    let page = serde_json::json!({
+        "schemaVersion": 2, "id": "home", "name": "Home", "source": "core.page", "type": "grid",
+        "options": { "showContent": false }, "params": [{ "name": "region" }],
+        "data": [{ "id": "people", "type": "workflow", "workflow": { "namespace": "tests", "name": "people" },
+            "input": { "region": "{{ params.region }}" } }],
+        "root": { "id": "root", "component": "v_flex" },
+    });
+    backend.create_content_view("core.page", &page).await.unwrap();
+    let views = backend.content_views().await.unwrap();
+    let id = views.iter().find(|view| view.id == "home").and_then(|view| view.record_id).expect("the new page");
+    let context = serde_json::json!({ "params": { "region": "north" } });
+    let data = backend.page_data(&PageAddress::Stored(id), "people", &context).await.unwrap();
+    assert_eq!(data["region"], "north", "{data}");
+    let missing = backend.page_data(&PageAddress::Stored(id), "nothing", &context).await.unwrap_err();
+    assert_eq!(missing.kind(), ErrorKind::NotFound, "{}", missing.message());
+    let _ = std::fs::remove_file(path);
+}

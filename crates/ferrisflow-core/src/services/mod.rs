@@ -10,6 +10,7 @@ pub mod ai;
 pub mod content_views;
 pub mod credential_kinds;
 pub mod credential_scope;
+pub mod page_data;
 pub mod plugin_packages;
 pub mod plugins;
 pub mod preferences;
@@ -90,6 +91,11 @@ impl crate::Core {
 
     pub fn preferences(&self) -> preferences::Preferences<'_> {
         preferences::Preferences::new(self)
+    }
+
+    /// The data typed pages show, and the workflows they can use.
+    pub fn page_data(&self) -> page_data::PageData<'_> {
+        page_data::PageData::new(self)
     }
 
     /// What people may read without signing in.

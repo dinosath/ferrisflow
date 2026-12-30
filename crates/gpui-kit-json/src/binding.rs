@@ -419,6 +419,28 @@ impl Template {
 
     /// The text with every expression replaced by its value.
     pub fn text(&self, scopes: &Scopes) -> Text {
+        self.text_with(scopes, |_, value| display(value))
+    }
+
+    /// An address: the values in it are encoded, so one with a slash stays a single part of the path.
+    /// A value at the start is taken as it is, because it is the address itself.
+    pub fn address(&self, scopes: &Scopes) -> Text {
+        self.text_with(scopes, |start, value| {
+            if start {
+                return display(value);
+            }
+            let mut encoded = String::new();
+            for byte in display(value).bytes() {
+                match byte {
+                    b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => encoded.push(byte.into()),
+                    byte => encoded.push_str(&format!("%{byte:02X}")),
+                }
+            }
+            encoded
+        })
+    }
+
+    fn text_with(&self, scopes: &Scopes, show: impl Fn(bool, &Value) -> String) -> Text {
         if !self.is_bound() {
             return self.source.clone();
         }
@@ -428,7 +450,8 @@ impl Template {
                 Part::Literal(literal) => text.push_str(literal),
                 Part::Bound(binding) => {
                     if let Some(value) = binding.resolve(scopes) {
-                        text.push_str(&display(&value));
+                        let shown = show(text.is_empty(), &value);
+                        text.push_str(&shown);
                     }
                 }
             }
@@ -582,6 +605,16 @@ impl Condition {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn values_in_an_address_stay_one_part_of_it() {
+        let item = serde_json::json!({ "id": "a/b ü", "url": "https://example.com/x" });
+        let scopes = Scopes { item: Some(&item), ..Default::default() };
+        let address = |source: &str| Template::parse(source).unwrap().address(&scopes).to_string();
+        assert_eq!(address("/pages/4/{{ item.id }}"), "/pages/4/a%2Fb%20%C3%BC");
+        assert_eq!(address("{{ item.url }}"), "https://example.com/x");
+    }
+
     use serde_json::json;
 
     fn text(source: &str, scopes: &Scopes) -> String {

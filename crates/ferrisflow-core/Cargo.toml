@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 argon2 = "0.5"
+gpui-kit-json.workspace = true
 async-trait.workspace = true
 automod.workspace = true
 chrono.workspace = true

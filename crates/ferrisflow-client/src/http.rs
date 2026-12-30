@@ -5,7 +5,7 @@ use crate::{
     DatabaseTables, TableImport, TableRecords,
     AiProvider, AiProviderDraft, AuthOptions, Backend, Credential, CredentialDraft, CredentialKind, EncryptionStatus, KeyRotation, Variable, VariableDraft, User, UserDraft, BackendError, BackendKind, BackendResult,
     ChatReply, ChatTurn, Execution, ErrorKind, ListQuery, NextRuns, Page, Principal, RunOutcome, Validation,
-    DeletedWorkflow, Workflow, WorkflowDraft, WorkflowRevision,
+    DeletedWorkflow, PageAddress, Workflow, WorkflowDraft, WorkflowRevision, WorkflowSummary,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -241,6 +241,19 @@ impl Backend for HttpBackend {
                 .json(&json!({ "workflow_id": id, "input": input })),
         )
         .await
+    }
+
+    async fn workflow_summaries(&self) -> BackendResult<Vec<WorkflowSummary>> {
+        self.json(self.request(Method::GET, "/api/workflows/summaries")).await
+    }
+
+    async fn page_data(&self, page: &PageAddress, source: &str, context: &Value) -> BackendResult<Value> {
+        let path = match page {
+            PageAddress::Stored(id) => format!("/api/content-views/{id}/data/{source}"),
+            PageAddress::Plugin { uid, page } => format!("/api/plugins/{uid}/pages/{page}/data/{source}"),
+        };
+        let request = self.request(Method::GET, &path).query(&[("context", context.to_string())]);
+        crate::page_output(self.json(request).await?)
     }
 
     async fn executions(&self) -> BackendResult<Vec<Execution>> {

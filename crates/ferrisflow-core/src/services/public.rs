@@ -8,6 +8,7 @@
 //! that is not public, so a caller cannot tell private content from content that does not exist.
 
 use super::{
+    page_data::{PageAddress, collection_path, get_route, input_of, source_of},
     plugins::MenuItem,
     workflows::{ExecuteRequest, RestCall, RunMode},
 };
@@ -15,6 +16,7 @@ use crate::{
     Core, CoreError, CoreResult,
     models::{content_type, plugin, workflow},
 };
+use gpui_kit_json::{PageDocument, SourceKind, WidgetRegistry};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -180,7 +182,7 @@ fn leads_to_public(path: &str, uid: &str, access: PluginAccess, parts: &PublicPa
     }
     let path = path.split(['?', '#']).next().unwrap_or_default();
     match path.trim_matches('/').split('/').collect::<Vec<_>>().as_slice() {
-        ["plugins", owner, "pages", page] => {
+        ["plugins", owner, "pages", page, ..] => {
             *owner == uid && parts.pages.iter().any(|item| id_of(item) == Some(page))
         }
         ["plugins", owner, "views", view] => {
@@ -241,9 +243,12 @@ impl<'a> Public<'a> {
     pub async fn plugin(&self, uid: &str) -> CoreResult<Option<Value>> {
         let Some(row) = plugin::Entity::find_by_id(uid).one(&self.core.db).await? else { return Ok(None) };
         let manifest = parse(&row.manifest_json)?;
-        let parts = public_parts(PluginAccess::of(&row, &manifest), &manifest);
+        let mut parts = public_parts(PluginAccess::of(&row, &manifest), &manifest);
         if parts.pages.is_empty() && parts.views.is_empty() {
             return Ok(None);
+        }
+        for page in &mut parts.pages {
+            self.expand(page).await?;
         }
         Ok(Some(json!({
             "uid": row.uid,
@@ -307,7 +312,28 @@ impl<'a> Public<'a> {
 
     /// A public stored page, by its record id.
     pub async fn page(&self, record_id: i32) -> CoreResult<Option<Value>> {
-        only_public(self.core.content_views().record(record_id).await)
+        let mut found = only_public(self.core.content_views().record(record_id).await)?;
+        if let Some(doc) = &mut found {
+            self.expand(doc).await?;
+        }
+        Ok(found)
+    }
+
+    /// Replaces the widgets of a typed page with what they draw. Visitors cannot read the plugins the
+    /// widgets come from.
+    async fn expand(&self, doc: &mut Value) -> CoreResult<()> {
+        if !PageDocument::is_page(doc) || !doc.to_string().contains("\"Widget\"") {
+            return Ok(());
+        }
+        let Ok(page) = PageDocument::from_json(doc.clone()) else { return Ok(()) };
+        let mut widgets = WidgetRegistry::default();
+        for (row, manifest) in self.plugins().await? {
+            if row.enabled {
+                widgets.insert_all(&row.uid, &manifest["widgets"]);
+            }
+        }
+        *doc = page.expanded(&widgets).to_json();
+        Ok(())
     }
 
     /// The content types that public data views show, as the content type registry lists them.
@@ -367,6 +393,64 @@ impl<'a> Public<'a> {
             json!({ "success": true, "result": run["result"], "ui": run["ui"] })
         } else {
             json!({ "success": false, "result": null, "ui": null, "execution": { "error": FAILED } })
+        }))
+    }
+
+    /// Loads one data source of a public page. Actions of a page need a sign-in; there is no call for
+    /// them here.
+    pub async fn load_page_data(
+        &self, address: &PageAddress, source: &str, context: &Value,
+    ) -> CoreResult<Option<Value>> {
+        let doc = match address {
+            PageAddress::Stored(id) => self.page(*id).await?,
+            PageAddress::Plugin { uid, page } => self.plugin(uid).await?.and_then(|plugin| {
+                items(&plugin["manifest"], "pages").find(|item| id_of(item) == Some(page)).cloned()
+            }),
+        };
+        let Some(doc) = doc else { return Ok(None) };
+        let source = match source_of(doc, source) {
+            Ok(source) => source,
+            Err(CoreError::NotFound(_)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let owners = self.plugin_access().await?;
+        // A page someone published shares what it shows, unless the workflow behind it was made private.
+        // A plugin's page shares what the plugin's own visibility opens.
+        let open = |definition: &Value| match address {
+            PageAddress::Stored(_) => !closed(&owners, definition),
+            PageAddress::Plugin { .. } => get_route(definition).is_some() && workflow_visible(&owners, definition),
+        };
+        let data = self.core.page_data();
+        let run = match &source.kind {
+            SourceKind::Static { value } => return Ok(Some(json!({ "success": true, "output": value }))),
+            SourceKind::Workflow { workflow, .. } => {
+                let found = match data.find(workflow).await {
+                    Ok(found) => found,
+                    Err(CoreError::NotFound(_) | CoreError::Invalid(_) | CoreError::Forbidden(_)) => return Ok(None),
+                    Err(error) => return Err(error),
+                };
+                if !open(&found.definition) {
+                    return Ok(None);
+                }
+                data.run(found, input_of(&source, context)).await?
+            }
+            SourceKind::Collection { collection } => {
+                let Ok(path) = collection_path(collection) else { return Ok(None) };
+                let route = match self.core.workflows().find_rest_route("GET", &path).await {
+                    Ok(route) => route,
+                    Err(CoreError::NotFound(_) | CoreError::Conflict(_)) => return Ok(None),
+                    Err(error) => return Err(error),
+                };
+                if !open(&parse(&route.workflow.definition_json)?) {
+                    return Ok(None);
+                }
+                data.run_route(route.workflow, collection).await?
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(match run["success"].as_bool() {
+            Some(true) => json!({ "success": true, "output": run["output"] }),
+            _ => json!({ "success": false, "output": null, "error": FAILED }),
         }))
     }
 

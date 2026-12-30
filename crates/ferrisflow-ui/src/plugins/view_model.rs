@@ -29,6 +29,12 @@ pub fn workflows_of_view(all: Vec<Workflow>, view: &Value) -> Vec<Workflow> {
         .collect()
 }
 
+/// A page of the plugin that is a page of its own, not the name of a view.
+pub fn typed_page<'a>(manifest: &'a Value, page_id: &str) -> Option<&'a Value> {
+    let page = manifest["pages"].as_array()?.iter().find(|page| page["id"] == page_id)?;
+    page.get("schemaVersion").is_some().then_some(page)
+}
+
 /// The view a page shows, by the page's id.
 pub fn view_of_page(manifest: &Value, page_id: &str) -> Result<String, String> {
     let page = manifest
