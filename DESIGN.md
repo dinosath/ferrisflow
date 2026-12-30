@@ -49,6 +49,18 @@ Beyond the required tokens a palette may set the optional ones listed in
 `crates/ferrisflow-client/themes/README.md`. shadcn needs them because its primary colour is nearly black
 while its hover is light grey; designs that leave them out derive those colours from their accent.
 
+## Record tables
+
+Every list of records is the shared `DataTable` of `crates/gpui-kit-json` (`src/render/table/`), built on
+GPUI Kit's virtualized `DataTable`. It looks like one card: a hairline border, a quiet header, hairlines
+between rows and none between columns.
+
+- The toolbar has search and filters on the left, and outline buttons and the primary action on the right.
+  While rows are selected, the bulk actions take its place. They never cover rows.
+- **Columns** shows, hides and reorders columns, and resets them. The layout is remembered per table.
+- A row has at most one visible button, and a `…` menu with the rest, which a right click opens too.
+- Deleting asks first, names what goes and how many, and keeps what could not be deleted selected.
+
 ## Sea glass
 
 Sea glass (light) and Deep water (dark) use a four-stop gradient backdrop at 135°, which sits behind every

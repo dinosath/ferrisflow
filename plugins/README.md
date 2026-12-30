@@ -124,6 +124,14 @@ reads `42` from `/plugins/<plugin>/pages/book/42` as `{{ params.id }}`.
 A page may still name a view with `{"id", "view"}`, and pages in the first format
 (`"source": "core.page"`) are converted when they open.
 
+- **Tables** (`DataTable`) let people reorder, hide and resize columns, sort, and select rows. The
+  arrangement is remembered per table, by the `id` of its node and the `field` of each column, so keep
+  those the same between versions. With one `rowActions` entry, or one whose `look` is `primary`, that one
+  is a button in the row; the others are in the row's `…` menu. `bulkActions` takes the same entries for the
+  selected rows and adds checkboxes, which `"selectable": true` also does. Its actions read `{{ item.rows }}`,
+  the selected rows as they were loaded, and `{{ item.count }}`. A workflow without an `input` is called once with
+  `{"rows": [...]}`. `rowKey` names the field that tells rows apart, `id` when it is left out.
+
 ## Widgets
 
 `widgets` holds parts that pages can reuse. A widget has an `id`, a `name`, `inputs`

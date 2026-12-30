@@ -10,12 +10,13 @@ mod nodes;
 mod page;
 mod rows;
 mod style;
+pub mod table;
 
 pub use data::{PageDataStore, RunKey, SourceChanged, SourceContext, WorkflowRunner};
 pub use page::{Decorator, PageView};
 pub use style::{apply as apply_style, chart_color, color};
 
-use crate::{DataSourceSpec, WorkflowRef};
+use crate::{DataSourceSpec, NodeId, WorkflowRef};
 use futures_util::future::LocalBoxFuture;
 use gpui_kit::{App, ImageSource, Window};
 use serde_json::Value;
@@ -39,4 +40,10 @@ pub trait PageHost {
 
     /// The picture at an address, or `None` when there is none.
     fn picture(&self, src: &str) -> Option<ImageSource>;
+
+    /// Where the arrangement of a table of this page is kept. Without a place it lasts as long as the page
+    /// is open.
+    fn table_layout(&self, _node: &NodeId) -> Option<table::LayoutStore> {
+        None
+    }
 }

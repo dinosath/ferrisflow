@@ -319,8 +319,33 @@ async fn searching_a_table_keeps_only_the_matching_rows(cx: &mut TestAppContext)
     ui.settle();
     ui.assert_shows("February");
     ui.assert_hides("January");
-    ui.click_label("Remove");
+    ui.click_label("Remove February");
     assert_eq!(ui.runs(), [("remove".to_owned(), json!({ "month": "February" }))]);
+}
+
+#[gpui_kit::test]
+async fn bulk_actions_send_the_selected_rows_once(cx: &mut TestAppContext) {
+    let mut content = page(sales(), json!([table()]));
+    let workflow = |name: &str| json!({ "namespace": "shop", "name": name });
+    content["root"]["children"][0]["props"]["rowKey"] = json!("month");
+    content["root"]["children"][0]["props"]["bulkActions"] = json!([
+        { "label": "Archive", "onClick": { "type": "workflow", "workflow": workflow("archive") } },
+        { "label": "Email", "onClick": { "type": "workflow", "workflow": workflow("email"),
+            "confirm": "Email {{ item.count }} months?", "input": { "months": "{{ item.rows }}", "by": "me" } } }
+    ]);
+    let mut ui = Ui::open(cx, content).await;
+    ui.answer("sales", Ok(months()));
+    ui.click_label("Select January");
+    ui.click_label("Select March");
+    ui.assert_shows("2 selected");
+    let rows = json!([{ "month": "January", "total": 20 }, { "month": "March", "total": 12 }]);
+    ui.click_label("Archive");
+    assert_eq!(ui.runs(), [("archive".to_owned(), json!({ "rows": rows }))]);
+    assert!(ui.is_disabled("Archive"), "it is running");
+    ui.finish_run(Ok(Value::Null));
+    ui.click_label("Email");
+    ui.click_label("Continue");
+    assert_eq!(ui.runs()[1], ("email".to_owned(), json!({ "months": rows, "by": "me" })));
 }
 
 #[gpui_kit::test]
@@ -412,6 +437,8 @@ async fn visitors_cannot_run_workflows(cx: &mut TestAppContext) {
         assert!(ui.is_disabled(label), "{label} is off");
         ui.click_label(label);
     }
+    let labels: Vec<String> = ui.with(|window, _| window.elements().into_iter().filter_map(|e| e.label().map(str::to_owned)).collect());
+    assert!(!labels.iter().any(|label| label.starts_with("Remove")), "rows offer nothing that would be refused");
     ui.type_into("month", "April");
     ui.with(|window, cx| window.press("enter", cx));
     ui.settle();
@@ -469,7 +496,7 @@ async fn a_row_opens_a_sheet_filled_with_it_and_closes_when_saved(cx: &mut TestA
     let mut ui = Ui::open(cx, content).await;
     ui.answer("sales", Ok(json!([{ "month": "March", "total": 1 }])));
     assert!(ui.with(|window, _| window.try_find_by_label("Save").is_none()));
-    ui.click_label("Edit");
+    ui.click_label("Edit March");
     let month = ui.input("edit_month");
     assert_eq!(month.read_with(ui.cx, |input, _| input.value()), "March");
     ui.click_label("Save");

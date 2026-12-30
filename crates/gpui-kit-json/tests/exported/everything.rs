@@ -95,6 +95,8 @@ pub struct StatsMonthsRow {
 }
 
 /// The rows of the table `table`. Only the rows in view are drawn.
+///
+/// Not exported: selecting rows and what can be done with them: `Archive`. `TableState::multiple` is a start for it.
 struct TableTable {
     view: WeakEntity<Everything>,
     rows: Vec<BooksRow>,

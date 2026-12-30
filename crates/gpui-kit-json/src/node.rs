@@ -123,6 +123,13 @@ props! {
     DataTableProps {
         title: Template, rows: Option<Binding>, columns: Vec<TableColumn>, searchable: bool, toolbar: Vec<ActionItem>,
         row_actions: Vec<ActionItem>, on_row_click: Option<ActionRef>, empty: Template,
+        /// Adds a checkbox to every row. Bulk actions do so too.
+        selectable: bool,
+        /// What can be done with the selected rows. An action reads them as `{{ item.rows }}`, and how many
+        /// there are as `{{ item.count }}`. A workflow without an input gets `{ "rows": [ … ] }`.
+        bulk_actions: Vec<ActionItem>,
+        /// The field that tells rows apart, so that a selection outlives a reload. `id` when it is empty.
+        row_key: Text,
     }
 }
 props! {
@@ -549,6 +556,7 @@ impl NodeKind {
             Self::List(props) => one(ActionSlot::Click, &props.on_click),
             Self::DataTable(props) => items(ActionSlot::Toolbar, &props.toolbar)
                 .chain(items(ActionSlot::Row, &props.row_actions))
+                .chain(items(ActionSlot::Bulk, &props.bulk_actions))
                 .chain(props.on_row_click.iter().map(|action| (ActionSlot::Click, action)))
                 .collect(),
             kind => kind.control().map(|control| one(ActionSlot::Change, &control.on_change)).unwrap_or_default(),
@@ -602,6 +610,9 @@ impl NodeKind {
                 for (index, item) in props.row_actions.iter().enumerate() {
                     visit(FieldKey("row_action", index as u16), &item.label);
                 }
+                for (index, item) in props.bulk_actions.iter().enumerate() {
+                    visit(FieldKey("bulk_action", index as u16), &item.label);
+                }
             }
             Self::List(props) => one("empty", &props.empty),
             Self::Repeater(props) => one("empty", &props.empty),
@@ -652,6 +663,8 @@ pub enum ActionSlot {
     Change,
     Toolbar(u16),
     Row(u16),
+    /// On the selected rows of a table.
+    Bulk(u16),
 }
 
 #[cfg(test)]
@@ -705,11 +718,12 @@ mod tests {
         let table = Node::from_json(json!({ "component": "DataTable", "props": {
             "toolbar": [{ "label": "New", "onClick": { "type": "open", "overlay": "new" } }],
             "rowActions": [{ "label": "Off" }, { "label": "Delete", "onClick": { "type": "close" } }],
+            "bulkActions": [{ "label": "Archive", "onClick": { "type": "refresh" } }],
             "onRowClick": { "type": "refresh" },
         } }))
         .unwrap();
         let slots: Vec<ActionSlot> = table.kind.actions().into_iter().map(|(slot, _)| slot).collect();
-        assert_eq!(slots, [ActionSlot::Toolbar(0), ActionSlot::Row(1), ActionSlot::Click]);
+        assert_eq!(slots, [ActionSlot::Toolbar(0), ActionSlot::Row(1), ActionSlot::Bulk(0), ActionSlot::Click]);
         assert_eq!(table.kind.action(ActionSlot::Row(1)), Some(&ActionRef::Close));
         assert_eq!(table.kind.action(ActionSlot::Row(0)), None);
     }

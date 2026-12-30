@@ -1232,8 +1232,17 @@ impl Exporter {
             }
         let last = last.replace('\n', "\n    ");
         let body = format!("{row}match column {{{cells}\n    _ => {last}\n}}", last = if last.ends_with('}') { last } else { last + "," });
+        // Selecting rows and arranging columns is work of the page's own table, which an exported screen
+        // does without: it only depends on GPUI Kit.
+        let left_out = if props.selectable || !props.bulk_actions.is_empty() {
+            let names: Vec<String> = props.bulk_actions.iter().map(|item| format!("`{}`", one_line(item.label.source()))).collect();
+            let of = if names.is_empty() { String::new() } else { format!(" and what can be done with them: {}", names.join(", ")) };
+            format!("///\n/// Not exported: selecting rows{of}. `TableState::multiple` is a start for it.\n")
+        } else {
+            String::new()
+        };
         self.items.push(format!(
-            "/// The rows of the table `{id}`. Only the rows in view are drawn.\nstruct {delegate} {{\n{view_field}    rows: Vec<{row_type}>,\n    \
+            "/// The rows of the table `{id}`. Only the rows in view are drawn.\n{left_out}struct {delegate} {{\n{view_field}    rows: Vec<{row_type}>,\n    \
              columns: Vec<Column>,\n}}\n\nimpl TableDelegate for {delegate} {{\n    \
              fn columns_count(&self, _: &App) -> usize {{\n        self.columns.len()\n    }}\n\n    \
              fn rows_count(&self, _: &App) -> usize {{\n        self.rows.len()\n    }}\n\n    \

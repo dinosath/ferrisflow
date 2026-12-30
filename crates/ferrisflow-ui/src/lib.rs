@@ -27,6 +27,7 @@ mod run_view;
 mod settings;
 mod sign_in;
 mod status_bead;
+mod table_layout;
 mod theme;
 mod visitor;
 mod workflow_records;

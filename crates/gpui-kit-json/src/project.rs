@@ -2,10 +2,10 @@
 //! copies finished text and numbers.
 
 use crate::binding::{display, format_number, number_of, split_path, walk};
-use crate::{Binding, ChartProps, ColumnFormat, LoadState, LoadedSource, Scopes, TableColumn, Text};
+use crate::table::{SortValue, fingerprint};
+use crate::{Binding, ChartProps, ColumnFormat, LoadState, LoadedSource, Scopes, Text};
 use serde_json::Value;
-use std::borrow::Borrow;
-use std::cmp::Ordering;
+use std::collections::HashMap;
 
 /// The rows in a value: a list, or an object that holds one as `rows` or `items`.
 pub fn rows_of(value: &Value) -> Option<&Vec<Value>> {
@@ -21,15 +21,8 @@ pub fn bound_rows(binding: &Binding, scopes: &Scopes) -> Option<Vec<Value>> {
     binding.resolve(scopes).and_then(|value| rows_of(&value).cloned())
 }
 
-/// A table's cells as text, with what sorting and searching need.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct TableRows {
-    cells: Vec<Vec<Text>>,
-    numbers: Vec<Vec<Option<f64>>>,
-    searchable: Vec<String>,
-}
-
-fn cell(value: Option<&Value>, format: ColumnFormat) -> Text {
+/// What a cell of a table says, given the field it shows.
+pub fn cell(value: Option<&Value>, format: ColumnFormat) -> Text {
     let Some(value) = value else { return Text::default() };
     match format {
         ColumnFormat::Number => number_of(value).map_or_else(|| display(value), format_number).into(),
@@ -42,56 +35,30 @@ fn cell(value: Option<&Value>, format: ColumnFormat) -> Text {
     }
 }
 
-impl TableRows {
-    pub fn new<R: Borrow<Value>>(columns: &[TableColumn], rows: impl IntoIterator<Item = R>) -> Self {
-        let paths: Vec<_> = columns.iter().map(|column| split_path(&column.field)).collect();
-        let mut table = Self::default();
-        for row in rows {
-            let row = row.borrow();
-            let values: Vec<Option<&Value>> = paths.iter().map(|path| walk(row, path)).collect();
-            let cells: Vec<Text> =
-                values.iter().zip(columns).map(|(value, column)| cell(*value, column.format)).collect();
-            table.searchable.push(cells.iter().map(|cell| cell.to_lowercase()).collect::<Vec<_>>().join("\n"));
-            table.numbers.push(values.iter().map(|value| value.and_then(number_of)).collect());
-            table.cells.push(cells);
-        }
-        table
+/// What a cell sorts by: the value, not the text it shows.
+pub fn sort_value(value: Option<&Value>, format: ColumnFormat) -> SortValue {
+    let Some(value) = value else { return SortValue::Empty };
+    match (format, number_of(value)) {
+        (ColumnFormat::Number, Some(number)) => SortValue::number(number),
+        _ => SortValue::of(value),
     }
+}
 
-    pub fn len(&self) -> usize {
-        self.cells.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.cells.is_empty()
-    }
-
-    pub fn cell(&self, row: usize, column: usize) -> Text {
-        self.cells.get(row).and_then(|cells| cells.get(column)).cloned().unwrap_or_default()
-    }
-
-    /// The rows to show, in order: the ones that match the search, sorted by a column.
-    pub fn visible(&self, query: &str, sort: Option<(usize, bool)>) -> Vec<usize> {
-        let query = query.trim().to_lowercase();
-        let mut rows: Vec<usize> =
-            (0..self.len()).filter(|row| query.is_empty() || self.searchable[*row].contains(&query)).collect();
-        if let Some((column, descending)) = sort {
-            rows.sort_by(|a, b| {
-                let order = self.compare(*a, *b, column);
-                if descending { order.reverse() } else { order }
-            });
-        }
-        rows
-    }
-
-    /// Numbers compare as numbers, everything else as text.
-    fn compare(&self, a: usize, b: usize, column: usize) -> Ordering {
-        let number = |row: usize| self.numbers[row].get(column).copied().flatten();
-        match (number(a), number(b)) {
-            (Some(a), Some(b)) => a.total_cmp(&b),
-            _ => self.cell(a, column).to_lowercase().cmp(&self.cell(b, column).to_lowercase()),
-        }
-    }
+/// A key for every row of a table: the field `named`, or `id`, or else what the row holds. Rows with the
+/// same key are told apart by their order.
+pub fn row_keys<R: AsRef<Value>>(rows: &[R], named: &str) -> Vec<String> {
+    let path = split_path(if named.is_empty() { "id" } else { named });
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    rows.iter()
+        .map(|row| {
+            let row = row.as_ref();
+            let field = walk(row, &path).filter(|value| !value.is_null()).map(display).filter(|key| !key.is_empty());
+            let key = field.unwrap_or_else(|| format!("~{:x}", fingerprint(&row.to_string())));
+            let count = seen.entry(key.clone()).or_default();
+            *count += 1;
+            if *count == 1 { key } else { format!("{key}~{count}") }
+        })
+        .collect()
 }
 
 /// One category of a chart, with a value for each series.
@@ -149,36 +116,24 @@ mod tests {
     use serde_json::json;
     use std::sync::Arc;
 
-    fn columns() -> Vec<TableColumn> {
-        serde_json::from_value(json!([
-            { "field": "name" }, { "field": "stats.views", "format": "number" }, { "field": "live", "format": "boolean" },
-        ]))
-        .unwrap()
-    }
-
-    fn rows() -> Vec<Value> {
-        vec![
-            json!({ "name": "beta", "stats": { "views": 1200 }, "live": true }),
-            json!({ "name": "Alpha", "stats": { "views": 90 }, "live": false }),
-            json!({ "name": "gamma" }),
-        ]
-    }
-
     #[test]
     fn cells_are_formatted_and_missing_values_are_blank() {
-        let table = TableRows::new(&columns(), rows());
-        assert_eq!([0, 1, 2].map(|column| table.cell(0, column).to_string()), ["beta", "1,200", "Yes"]);
-        assert_eq!([0, 1, 2].map(|column| table.cell(2, column).to_string()), ["gamma", "", ""]);
-        assert_eq!(table.cell(9, 9), Text::default());
+        let text = |value: Option<Value>, format| cell(value.as_ref(), format).to_string();
+        assert_eq!(text(Some(json!(1200)), ColumnFormat::Number), "1,200");
+        assert_eq!(text(Some(json!(true)), ColumnFormat::Boolean), "Yes");
+        assert_eq!(text(Some(json!("beta")), ColumnFormat::Tag), "beta");
+        assert_eq!(text(None, ColumnFormat::Number), "");
+        assert_eq!(sort_value(Some(&json!("90")), ColumnFormat::Number), SortValue::Number(90.));
+        assert_eq!(sort_value(None, ColumnFormat::Text), SortValue::Empty);
     }
 
     #[test]
-    fn rows_are_searched_and_sorted_by_value() {
-        let table = TableRows::new(&columns(), rows());
-        assert_eq!(table.visible("", Some((0, false))), [1, 0, 2], "case does not matter");
-        assert_eq!(table.visible("", Some((1, true)))[0], 0, "1200 is more than 90, though it sorts first as text");
-        assert_eq!(table.visible(" ALPHA ", None), [1]);
-        assert!(table.visible("nothing", None).is_empty());
+    fn rows_keep_their_key_when_they_move() {
+        let rows = |rows: Value| -> Vec<Arc<Value>> { rows.as_array().unwrap().iter().cloned().map(Arc::new).collect() };
+        assert_eq!(row_keys(&rows(json!([{ "id": 7 }, { "id": "b" }, { "id": 7 }])), ""), ["7", "b", "7~2"]);
+        assert_eq!(row_keys(&rows(json!([{ "meta": { "sku": "x" }, "id": 1 }])), "meta.sku"), ["x"]);
+        let plain = row_keys(&rows(json!([{ "a": 1 }, { "a": 2 }])), "");
+        assert_eq!(row_keys(&rows(json!([{ "a": 2 }, { "a": 1 }])), ""), [plain[1].clone(), plain[0].clone()]);
     }
 
     #[test]

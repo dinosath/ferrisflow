@@ -32,7 +32,8 @@
           "title": "Books", "rows": "{{ data.books }}",
           "columns": [{ "field": "title", "label": "Title", "width": "md" }, { "field": "pages", "format": "number" }, { "field": "status", "format": "tag" }],
           "toolbar": [{ "label": "Add book…", "look": "primary", "onClick": { "type": "open", "overlay": "add" } }],
-          "rowActions": [{ "label": "Delete", "look": "danger", "onClick": { "type": "workflow", "workflow": { "namespace": "shop", "name": "delete" }, "confirm": "Delete {{ item.title }}?", "input": { "id": "{{ item.id }}" }, "then": [{ "type": "refresh", "sources": ["books"] }] } }]
+          "rowActions": [{ "label": "Delete", "look": "danger", "onClick": { "type": "workflow", "workflow": { "namespace": "shop", "name": "delete" }, "confirm": "Delete {{ item.title }}?", "input": { "id": "{{ item.id }}" }, "then": [{ "type": "refresh", "sources": ["books"] }] } }],
+          "bulkActions": [{ "label": "Archive", "icon": "archive", "onClick": { "type": "workflow", "workflow": { "namespace": "shop", "name": "archive" } } }]
         } },
         { "id": "list", "component": "List", "props": { "rows": "{{ data.books }}", "title": "{{ item.title }}", "description": "by {{ item.author }}" } },
         { "id": "cards", "component": "Repeater", "props": { "rows": "{{ data.books }}", "columns": 3 }, "children": [
