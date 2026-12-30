@@ -51,3 +51,5 @@ release = false
 [[package]]
 name = "gpui-kit-json"
 release = false
+# release-plz also looks up the last release of crates it does not release, and v0.5.0 is older than this one.
+git_tag_name = "gpui-kit-json-v{{ version }}"
