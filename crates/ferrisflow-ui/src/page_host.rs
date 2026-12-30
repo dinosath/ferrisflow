@@ -65,7 +65,9 @@ pub struct BackendHost {
     pub go: Rc<dyn Fn(Route, &mut App)>,
 }
 
-async fn load_draft(workflows: Rc<Catalogue>, source: DataSourceSpec, input: Value) -> Result<Value, String> {
+async fn load_draft(
+    backend: Rc<dyn Backend>, workflows: Rc<Catalogue>, source: DataSourceSpec, input: Value,
+) -> Result<Value, String> {
     match &source.kind {
         SourceKind::Workflow { workflow, .. } if workflow.name.is_empty() => Err("Choose a workflow.".to_owned()),
         SourceKind::Workflow { workflow, .. } => {
@@ -73,6 +75,15 @@ async fn load_draft(workflows: Rc<Catalogue>, source: DataSourceSpec, input: Val
                 return Err(format!("The workflow “{}” is not available to pages.", workflow.name));
             }
             workflows.run(workflow, input).await
+        }
+        SourceKind::Collection { collection } if collection.is_empty() => Err("Choose a content type.".to_owned()),
+        SourceKind::Collection { collection } => {
+            let reply = backend.api_get(&format!("/api/content/{collection}")).await;
+            let mut reply = reply.map_err(|error| error.message().to_owned())?;
+            match reply["error"].as_str() {
+                Some(error) => Err(error.to_owned()),
+                None => Ok(reply["output"].take()),
+            }
         }
         _ => Err("This kind of data source cannot be loaded.".to_owned()),
     }
@@ -82,16 +93,13 @@ impl PageHost for BackendHost {
     fn load(
         &self, source: &DataSourceSpec, input: Value, context: SourceContext,
     ) -> LocalBoxFuture<'static, Result<Value, String>> {
-        let source = source.clone();
+        let (backend, workflows, source) = (self.backend.clone(), self.workflows.clone(), source.clone());
         match self.address.clone() {
-            Some(address) => {
-                let backend = self.backend.clone();
+            Some(address) => Box::pin(async move {
                 let context = json!({ "params": context.params, "state": context.state });
-                Box::pin(async move {
-                    backend.page_data(&address, &source.id, &context).await.map_err(|error| error.message().to_owned())
-                })
-            }
-            None => Box::pin(load_draft(self.workflows.clone(), source, input)),
+                backend.page_data(&address, &source.id, &context).await.map_err(|error| error.message().to_owned())
+            }),
+            None => Box::pin(load_draft(backend, workflows, source, input)),
         }
     }
 

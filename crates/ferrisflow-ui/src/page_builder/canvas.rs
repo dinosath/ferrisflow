@@ -149,7 +149,7 @@ impl CanvasView {
         this
     }
 
-    /// The page as it is drawn, with the data it has loaded.
+    #[cfg(test)]
     pub fn page(&self) -> &Entity<PageView> {
         &self.page
     }

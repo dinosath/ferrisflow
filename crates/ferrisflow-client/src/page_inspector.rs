@@ -6,14 +6,12 @@
 
 use crate::{WorkflowSummary, page_document as pd};
 use gpui_kit_json::binding::display;
-use gpui_kit_json::project::rows_of;
 use gpui_kit_json::{
-    BoxLook, Breakpoint, ButtonLook, ChartColor, ColorRole, ColumnFormat, Columns, Curve, Direction,
-    Fit, Height, InputType, Items, Justify, MarkerLook, Node, NodeId, NodeKind, OverlayKind, PageDocument, Rounded, Scope, Scopes,
-    Space, TabsLook, TextAlign, TextFormat, TextSize, Text, Tone, Weight, WidgetRegistry, Width,
+    Binding, BoxLook, Breakpoint, ButtonLook, ChartColor, ColorRole, ColumnFormat, Columns, Curve, Direction,
+    Fit, Height, InputType, Items, Justify, MarkerLook, Node, NodeId, NodeKind, OverlayKind, PageDocument, Rounded,
+    Space, TabsLook, TextAlign, TextFormat, TextSize, Tone, Weight, WidgetRegistry, Width,
 };
 use serde_json::{Map, Value, json};
-use std::collections::HashMap;
 use std::sync::Arc;
 
 /// What the inspector shows the settings of.
@@ -108,93 +106,11 @@ pub enum Row {
 #[derive(Clone, Copy, Default)]
 pub struct Offers<'a> {
     pub workflows: &'a [WorkflowSummary],
-    /// What the page's data sources have loaded, by source. The fields of its rows are offered.
-    pub samples: Option<&'a HashMap<Text, Arc<Value>>>,
+    /// The content type registry.
+    pub content_types: &'a [Value],
     pub widgets: Option<&'a WidgetRegistry>,
-}
-
-/// How many rows are looked at for their fields. A field may be missing from the first ones.
-const SAMPLED: usize = 20;
-
-/// The repeater around a node, whose rows the node reads as `item`.
-fn repeater_of<'a>(page: &'a PageDocument, id: &NodeId) -> Option<&'a Arc<Node>> {
-    let ancestors = page.ancestors(id);
-    ancestors.iter().rev().filter_map(|id| page.node(id)).find(|node| matches!(node.kind, NodeKind::Repeater(_)))
-}
-
-/// The first rows a node shows, from what the page has loaded.
-fn sample_rows(page: &PageDocument, node: &Node, samples: &HashMap<Text, Arc<Value>>) -> Vec<Value> {
-    let Some(binding) = node.kind.rows() else { return Vec::new() };
-    let around = (binding.scope() == Scope::Item).then(|| repeater_of(page, &node.id)).flatten();
-    let item = around.and_then(|repeater| sample_rows(page, repeater, samples).into_iter().next());
-    let scopes = Scopes { item: item.as_ref(), state: Some(&page.state), data: Some(samples), ..Scopes::default() };
-    let rows = binding.resolve(&scopes);
-    rows.as_deref().and_then(rows_of).into_iter().flatten().take(SAMPLED).cloned().collect()
-}
-
-/// The fields rows have, in the order they first appear. What is in an object is offered by its path.
-fn fields_in(rows: &[Value]) -> Vec<Entry> {
-    fn add(prefix: &str, row: &Value, fields: &mut Vec<Entry>) {
-        for (key, value) in row.as_object().into_iter().flatten() {
-            let path = if prefix.is_empty() { key.clone() } else { format!("{prefix}.{key}") };
-            // A key with a dot in it cannot be told from a path.
-            if key.contains('.') || fields.iter().any(|(known, _)| *known == *path) {
-                continue;
-            }
-            match value {
-                Value::Object(inner) if !inner.is_empty() => add(&path, value, fields),
-                _ => fields.push((path.clone().into(), title_of(&path))),
-            }
-        }
-    }
-    let mut fields = Vec::new();
-    rows.iter().for_each(|row| add("", row, &mut fields));
-    fields
-}
-
-/// `finished_on` as `Finished on`.
-fn title_of(path: &str) -> String {
-    let words = path.replace(['_', '-', '.'], " ");
-    let mut letters = words.trim().chars();
-    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
-}
-
-/// The data sources whose rows decide what the settings of a subject offer.
-pub fn sources_of<'a>(page: &'a PageDocument, subject: &Subject) -> Vec<&'a Text> {
-    let Subject::Node(id) = subject else { return Vec::new() };
-    let mut sources = Vec::new();
-    let mut at = page.node(id);
-    while let Some(rows) = at.and_then(|node| node.kind.rows()) {
-        sources.extend(rows.source_id());
-        at = at.filter(|_| rows.scope() == Scope::Item).and_then(|node| repeater_of(page, &node.id));
-    }
-    sources
-}
-
-/// Whether the settings of a subject are the same on two versions of a page, so that an edit to
-/// something else needs no work. This only compares: nothing is written as JSON.
-pub fn same_settings(before: &PageDocument, after: &PageDocument, subject: &Subject) -> bool {
-    // What every subject can refer to by name.
-    let overlays = before.overlays.len() == after.overlays.len()
-        && before.overlays.iter().zip(&after.overlays).all(|(a, b)| a.id == b.id && a.kind == b.kind && a.title == b.title);
-    if !overlays || before.data != after.data || before.params != after.params || before.state != after.state {
-        return false;
-    }
-    let Subject::Node(id) = subject else {
-        return before.name == after.name && before.host.get("visibility") == after.host.get("visibility");
-    };
-    let (Some(a), Some(b)) = (before.node(id), after.node(id)) else { return false };
-    // An edit inside the node makes a new node, but its own settings stay.
-    let own = Arc::ptr_eq(a, b)
-        || a.name == b.name && a.visible_when == b.visible_when && a.style == b.style && a.kind == b.kind;
-    // Where it is decides whether it can move, and which rows it reads.
-    let siblings = |page: &PageDocument| {
-        let place = page.place_of(id)?;
-        let count = page.node(&place.parent)?.children.len();
-        Some((place, count))
-    };
-    let rows = |page: &PageDocument| repeater_of(page, id).map(|repeater| (repeater.id.clone(), repeater.kind.rows().cloned()));
-    own && siblings(before) == siblings(after) && rows(before) == rows(after)
+    /// Whether the page was saved before. Its id and source are fixed then.
+    pub stored: bool,
 }
 
 struct Rows<'a> {
@@ -244,6 +160,7 @@ pub fn settings(page: &PageDocument, subject: &Subject) -> Option<Value> {
             let mut json = json!({
                 "name": page.name.as_str(),
                 "visibility": page.host.get("visibility").cloned().unwrap_or_default(),
+                "source": page.host.get("source").cloned().unwrap_or_default(),
                 "params": serde_json::to_value(&page.params).unwrap_or_default(),
                 "data": serde_json::to_value(&page.data).unwrap_or_default(),
                 "state": page.state,
@@ -328,9 +245,24 @@ impl Rows<'_> {
         self.prop("rows", "Rows", Control::Suggest(sources));
     }
 
-    /// The fields of the rows a node shows, as far as they are loaded.
-    fn fields_of(&self, node: &Node) -> Vec<Entry> {
-        self.offers.samples.map(|samples| fields_in(&sample_rows(self.page, node, samples))).unwrap_or_default()
+    /// The fields the rows of a node are known to have.
+    fn fields_of(&self, rows: Option<&Binding>) -> Vec<Entry> {
+        let source = rows.and_then(Binding::source_id).and_then(|id| self.page.source(id));
+        let Some(source) = source else { return Vec::new() };
+        let uid = match &source.kind {
+            gpui_kit_json::SourceKind::Collection { collection } => collection.to_string(),
+            // The workflow that lists a content type is named after it.
+            gpui_kit_json::SourceKind::Workflow { workflow, .. } => workflow.name.trim_end_matches("-list").to_owned(),
+            _ => return Vec::new(),
+        };
+        let fields = pd::content_type_fields(self.offers.content_types, &uid);
+        fields
+            .iter()
+            .map(|field| {
+                let name = pd::field_name(field);
+                (name.into(), field.get("label").and_then(Value::as_str).unwrap_or(name).to_owned())
+            })
+            .collect()
     }
 
     /// The expressions that work in this place.
@@ -338,7 +270,8 @@ impl Rows<'_> {
         let mut values: Vec<String> = self.page.data.iter().map(|source| format!("data.{}", source.id)).collect();
         values.extend(self.page.params.iter().map(|param| format!("params.{}", param.name)));
         values.extend(self.page.state.keys().map(|key| format!("state.{key}")));
-        let repeated = repeater_of(self.page, &node.id).is_some();
+        let ancestors = self.page.ancestors(&node.id);
+        let repeated = ancestors.iter().filter_map(|id| self.page.node(id)).any(|node| matches!(node.kind, NodeKind::Repeater(_)));
         if repeated || node.kind.rows().is_some() && node.kind.control().is_none() && node.kind.chart().is_none() {
             values.push("item.<field>".into());
         }
@@ -352,6 +285,14 @@ impl Rows<'_> {
 
     fn page(&mut self) {
         self.setting("/name", "Title", Control::Line);
+        if !self.offers.stored {
+            let types = self.offers.content_types.iter().filter_map(|item| {
+                let uid = item.get("uid").and_then(Value::as_str)?;
+                Some((uid.into(), item.get("display_name").and_then(Value::as_str).unwrap_or(uid).to_owned()))
+            });
+            let sources = std::iter::once((pd::PAGE_TYPE.into(), "Blank page".to_owned())).chain(types).collect();
+            self.setting("/source", "Source", Control::Choice(sources));
+        }
         self.setting("/visibility", "Public", Control::Member("public".into()));
         self.note("A public page can be viewed without signing in. Its buttons and forms still need a sign-in.");
         self.heading("Address");
@@ -376,6 +317,7 @@ impl Rows<'_> {
             self.setting(format!("{key}/id"), "Name", Control::Line);
             let kinds = vec![
                 (json!({ "type": "workflow", "workflow": { "name": "" } }), "Workflow".to_owned()),
+                (json!({ "type": "collection", "collection": "" }), "Content type".to_owned()),
                 (json!({ "type": "static", "value": [] }), "Fixed values".to_owned()),
             ];
             self.setting(key.clone(), "Kind", Control::Variant(kinds));
@@ -384,6 +326,14 @@ impl Rows<'_> {
                     self.workflow(&format!("{key}/workflow"), true);
                     self.input(&format!("{key}/input"), &source["workflow"]);
                     self.setting(format!("{key}/select"), "Part of the output", Control::Line);
+                }
+                Some("collection") => {
+                    let types = self.offers.content_types.iter().filter_map(|item| {
+                        let uid = item.get("uid").and_then(Value::as_str)?;
+                        Some((uid.into(), item.get("display_name").and_then(Value::as_str).unwrap_or(uid).to_owned()))
+                    });
+                    let types = std::iter::once(("".into(), "Choose a content type".to_owned())).chain(types).collect();
+                    self.setting(format!("{key}/collection"), "Content type", Control::Choice(types));
                 }
                 _ => self.setting(format!("{key}/value"), "Values (JSON)", Control::Json),
             }
@@ -663,7 +613,7 @@ impl Rows<'_> {
             NodeKind::DataTable(props) => {
                 self.prop("title", "Title", Control::Line);
                 self.row_source();
-                let fields = self.fields_of(node);
+                let fields = self.fields_of(props.rows.as_ref());
                 self.prop("searchable", "Show search", Control::Toggle);
                 self.prop("empty", "Text when empty", Control::Line);
                 for index in 0..props.columns.len() {
@@ -755,7 +705,7 @@ impl Rows<'_> {
         let Some(chart) = node.kind.chart() else { return };
         self.prop("title", "Title", Control::Line);
         self.row_source();
-        let fields = self.fields_of(node);
+        let fields = self.fields_of(chart.rows.as_ref());
         self.prop("x", "Category field", Control::Suggest(fields.clone()));
         for index in 0..chart.series.len() {
             let key = format!("/props/series/{index}");
@@ -809,7 +759,8 @@ impl Rows<'_> {
             let sources = self.sources();
             self.prop("optionRows", "Options from data", Control::Suggest(sources));
             if self.at("/props/optionRows").is_string() {
-                let fields = self.fields_of(node);
+                let rows = node.kind.rows().cloned();
+                let fields = self.fields_of(rows.as_ref());
                 self.prop("optionValue", "Value field", Control::Suggest(fields.clone()));
                 self.prop("optionLabel", "Title field", Control::Suggest(fields));
             } else {
@@ -1128,7 +1079,7 @@ mod tests {
     fn page() -> PageDocument {
         PageDocument::from_json(json!({
             "schemaVersion": 2, "id": "p", "name": "Books", "source": "core.page",
-            "data": [{ "id": "books", "type": "workflow", "workflow": { "namespace": "shop", "name": "books" } }],
+            "data": [{ "id": "books", "type": "collection", "collection": "book" }],
             "root": { "id": "root", "component": "v_flex", "children": [
                 { "id": "title", "component": "heading", "props": { "text": "Books" } },
                 { "id": "table", "component": "DataTable", "props": { "rows": "{{ data.books }}" } },
@@ -1228,89 +1179,19 @@ mod tests {
         assert_eq!(page, before);
     }
 
-    fn suggested(page: &PageDocument, id: &str, label: &str, samples: &HashMap<Text, Arc<Value>>) -> Vec<String> {
-        let shown = rows(page, &node(id), Tab::Content, Offers { samples: Some(samples), ..Offers::default() });
-        let (_, control) = setting(&shown, label).unwrap_or_else(|| panic!("no setting “{label}” in {shown:?}"));
-        choices(&control).into_iter().map(|(field, _)| field).collect()
-    }
-
-    /// The workflow can be anyone's: only what it returned counts.
     #[test]
-    fn fields_come_from_the_rows_a_workflow_returned() {
+    fn columns_offer_the_fields_of_the_content_type() {
+        let types = [json!({ "uid": "book", "schema": { "fields": [{ "name": "title", "label": "Title" }, { "name": "pages" }] } })];
         let mut page = page();
-        for child in [
-            json!({ "id": "chart", "component": "BarChart", "props": { "rows": "{{ data.books.shelf }}", "x": "", "series": [{ "field": "" }] } }),
-            json!({ "id": "pick", "component": "Select", "props": { "name": "pick", "optionRows": "{{ data.books }}" } }),
-            json!({ "id": "cards", "component": "Repeater", "props": { "rows": "{{ data.books }}" }, "children": [
-                { "id": "loans", "component": "DataTable", "props": { "rows": "{{ item.loans }}", "columns": [{ "field": "" }] } },
-            ] }),
-        ] {
-            let child = Arc::new(Node::from_json(child).unwrap());
-            page.edit_node(&page.root.id.clone(), |root| root.children.push(child));
-        }
-        add(&mut page, &node("table"), "/props/columns", json!({ "field": "" })).unwrap();
-        let nothing = HashMap::new();
-        assert_eq!(suggested(&page, "table", "Field", &nothing), Vec::<String>::new(), "nothing is loaded yet");
-
-        let output = json!({ "items": [
-            { "title": "Dune", "stats": { "pages": 412 }, "loans": [{ "who": "Ada" }] },
-            { "title": "Emma", "finished_on": "2026-01-02" },
-        ], "shelf": [{ "room": "Attic", "books": 3 }] });
-        let samples = HashMap::from([(Text::from("books"), Arc::new(output))]);
-        let fields = |id: &str, label: &str| {
-            let mut fields = suggested(&page, id, label, &samples);
-            fields.sort();
-            fields
-        };
-        let books = ["finished_on", "loans", "stats.pages", "title"];
-        assert_eq!(fields("table", "Field"), books);
-        assert_eq!(fields("pick", "Value field"), books);
-        assert_eq!(fields("pick", "Title field"), books);
-        assert_eq!(fields("chart", "Category field"), ["books", "room"]);
-        assert_eq!(fields("chart", "Value field"), ["books", "room"]);
-        assert_eq!(fields("loans", "Field"), ["who"], "a table on a card reads the row of the card");
-        assert_eq!(sources_of(&page, &node("loans")), [&Text::from("books")]);
-        assert_eq!(title_of("stats.finished_on"), "Stats finished on");
-    }
-
-    #[test]
-    fn a_new_column_shows_the_next_field() {
-        let mut page = page();
-        let rows_loaded = Arc::new(json!([{ "author": "Herbert", "title": "Dune" }]));
-        let samples = HashMap::from([(Text::from("books"), rows_loaded)]);
-        for (expected, title) in [("author", "Author"), ("title", "Title")] {
-            let shown = rows(&page, &node("table"), Tab::Content, Offers { samples: Some(&samples), ..Offers::default() });
+        for expected in ["title", "pages"] {
+            let shown = rows(&page, &node("table"), Tab::Content, Offers { content_types: &types, ..Offers::default() });
             let item = shown.iter().find_map(|row| match row {
                 Row::Add { key, item, .. } if key == "/props/columns" => Some(item.clone()),
                 _ => None,
             });
-            assert_eq!(item, Some(json!({ "field": expected, "label": title })));
+            assert_eq!(item.as_ref().unwrap()["field"], expected);
             add(&mut page, &node("table"), "/props/columns", item.unwrap()).unwrap();
         }
-    }
-
-    #[test]
-    fn an_edit_elsewhere_leaves_the_settings_as_they_are() {
-        let before = page();
-        let edited = |edit: &dyn Fn(&mut PageDocument)| {
-            let mut after = before.clone();
-            edit(&mut after);
-            assert_ne!(after, before);
-            after
-        };
-        let same = |after: &PageDocument, id: &str| same_settings(&before, after, &node(id));
-        let retitled = edited(&|page| change(page, &node("title"), Tab::Content, "Text", "All").unwrap());
-        assert!(!same(&retitled, "title"));
-        assert!(same(&retitled, "table") && same(&retitled, "root") && same_settings(&before, &retitled, &Subject::Page));
-
-        // What these name, and whether the node can move, does show in its settings.
-        let source = json!({ "id": "more", "type": "static", "value": [] });
-        let bound = edited(&|page| add(page, &Subject::Page, "/data", source.clone()).unwrap());
-        assert!(!same(&bound, "title") && !same_settings(&before, &bound, &Subject::Page));
-        let shorter = edited(&|page| assert!(page.remove(&"grid".into()).is_some()));
-        assert!(!same(&shorter, "go") && !same(&shorter, "grid"));
-        let renamed = edited(&|page| page.name = "Shelf".into());
-        assert!(same(&renamed, "title") && !same_settings(&before, &renamed, &Subject::Page));
     }
 
     #[test]
@@ -1321,7 +1202,7 @@ mod tests {
         change(&mut page, &at, Tab::Page, "Public", "true").unwrap();
         change(&mut page, &at, Tab::Page, "Starting values (JSON)", "{\n  \"query\": \"\"\n}").unwrap();
         add(&mut page, &at, "/params", json!({ "name": "id" })).unwrap();
-        change(&mut page, &at, Tab::Data, "Kind", "1").unwrap();
+        change(&mut page, &at, Tab::Data, "Kind", "2").unwrap();
         assert_eq!(page.data[0].id.as_str(), "books", "changing the kind keeps the name");
         add(&mut page, &at, "/overlays", json!({ "id": "dialog-1", "kind": "sheet", "title": "Add" })).unwrap();
         let root = page.overlays[0].root.id.clone();

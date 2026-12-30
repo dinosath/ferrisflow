@@ -29,20 +29,19 @@ use gpui_kit::component::{
     h_flex,
     input::{InputEvent, Textarea, TextareaState},
     notification::NotificationType,
-    resizable::{ResizableState, h_resizable, resizable_panel},
+    resizable::{h_resizable, resizable_panel},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Action, AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels, Render, SharedString, Styled as _,
-    Subscription, Task, Window, div,
+    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Render, SharedString, Styled as _,
+    Subscription, Task, Window, div, px,
 };
 use gpui_kit_json::{Breakpoint, NodeId, PageDocument, WidgetRegistry};
-use inspector::InspectorPanel;
+use inspector::{InspectorPanel, UseSource};
 use navigator::NavigatorPanel;
 use serde_json::Value;
-use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
 use store::{DocumentStore, StoreEvent};
@@ -95,16 +94,29 @@ pub fn bind_keys(cx: &mut App) {
 /// What the panels offer to choose from. It loads beside the page, which does not wait for it.
 pub struct Resources {
     pub catalogue: Rc<Catalogue>,
+    pub content_types: Vec<Value>,
     pub widgets: Rc<WidgetRegistry>,
 }
 
 impl Resources {
     pub fn new(backend: Rc<dyn Backend>, cx: &mut Context<Self>) -> Self {
-        let this = Self { catalogue: Catalogue::new(backend.clone()), widgets: Rc::default() };
+        let this = Self { catalogue: Catalogue::new(backend.clone()), content_types: Vec::new(), widgets: Rc::default() };
         let catalogue = this.catalogue.clone();
         cx.spawn(async move |this, cx| {
             if catalogue.load().await.is_ok() {
                 this.update(cx, |_, cx| cx.notify()).ok();
+            }
+        })
+        .detach();
+        let types = backend.clone();
+        cx.spawn(async move |this, cx| {
+            let Ok(mut registry) = types.api_get("/api/content-type-registry").await else { return };
+            if let Value::Array(items) = registry["output"].take() {
+                this.update(cx, |this, cx| {
+                    this.content_types = items;
+                    cx.notify();
+                })
+                .ok();
             }
         })
         .detach();
@@ -141,37 +153,8 @@ enum Panel {
 
 /// A window narrower than this shows one panel at a time.
 const ONE_PANEL: f32 = 62.;
-/// How wide the panels at the sides are at first, and how far they can be dragged, in rems.
-const LAYERS: (f32, Range<f32>) = (15., 12.5..25.);
-const SETTINGS: (f32, Range<f32>) = (18.75, 16.25..30.);
 /// How long to wait for more typing before the page's JSON is read.
 const READ_JSON: Duration = Duration::from_millis(300);
-
-/// How the room is shared between the panels. The panels are measured in pixels, so when the size of the
-/// text changes they are laid out again, each at the width in rems it had.
-struct Sides {
-    state: Entity<ResizableState>,
-    rem: Pixels,
-    layers: f32,
-    settings: f32,
-}
-
-impl Sides {
-    fn new(window: &Window, cx: &mut App) -> Self {
-        Self { state: cx.new(|_| ResizableState::default()), rem: window.rem_size(), layers: LAYERS.0, settings: SETTINGS.0 }
-    }
-
-    fn follow_rem(&mut self, rem: Pixels, cx: &mut App) {
-        if self.rem == rem {
-            return;
-        }
-        if let [layers, _, settings] = self.state.read(cx).sizes()[..] {
-            (self.layers, self.settings) = (layers / self.rem, settings / self.rem);
-        }
-        self.rem = rem;
-        self.state = cx.new(|_| ResizableState::default());
-    }
-}
 
 pub struct PageBuilder {
     backend: Rc<dyn Backend>,
@@ -187,13 +170,13 @@ pub struct PageBuilder {
     reading: Option<Task<()>>,
     mode: Mode,
     panel: Panel,
-    sides: Sides,
     saving: bool,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
 impl EventEmitter<Navigate> for PageBuilder {}
+impl EventEmitter<UseSource> for PageBuilder {}
 
 impl Focusable for PageBuilder {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -230,9 +213,8 @@ impl PageBuilder {
                 backend.clone(), store.clone(), resources.clone(), target, focus.clone(), go, window, cx,
             )
         });
-        let data = canvas.read(cx).page().read(cx).data().clone();
         let inspector =
-            cx.new(|cx| InspectorPanel::new(store.clone(), resources.clone(), data, stored.is_some(), window, cx));
+            cx.new(|cx| InspectorPanel::new(store.clone(), resources.clone(), stored.is_some(), window, cx));
         let json = cx.new(|cx| TextareaState::new(window, cx).rows(24));
         let subscriptions = vec![
             // The header shows whether there is something to undo.
@@ -241,6 +223,7 @@ impl PageBuilder {
                     cx.notify();
                 }
             }),
+            cx.subscribe(&inspector, |_, _, event: &UseSource, cx| cx.emit(UseSource(event.0.clone()))),
             cx.subscribe_in(&json, window, |this, _, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::Change) && this.mode == Mode::Json {
                     this.reading = Some(cx.spawn_in(window, async move |this, cx| {
@@ -264,7 +247,6 @@ impl PageBuilder {
             reading: None,
             mode: Mode::Build,
             panel: Panel::Page,
-            sides: Sides::new(window, cx),
             saving: false,
             focus,
             _subscriptions: subscriptions,
@@ -388,7 +370,7 @@ impl PageBuilder {
         });
         window.open_dialog(cx, move |dialog, window, cx| {
             let (copied, width) = (code.clone(), window.rem_size() * 52.);
-            dialog.title("Rust code").w(width).child(
+                        dialog.title("Rust code").w(width).child(
                 v_flex()
                     .gap_3()
                     .child(
@@ -556,7 +538,7 @@ impl PageBuilder {
             .into_any_element()
     }
 
-    fn workspace(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn workspace(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         if self.mode == Mode::Preview {
             return self.canvas.clone().into_any_element();
         }
@@ -588,16 +570,10 @@ impl PageBuilder {
                 }))
                 .into_any_element();
         }
-        let rem = window.rem_size();
-        self.sides.follow_rem(rem, cx);
-        let side = |width: f32, range: &Range<f32>| {
-            resizable_panel().size(rem * width).size_range(rem * range.start..rem * range.end)
-        };
         h_resizable("page-builder-panels")
-            .with_state(&self.sides.state)
-            .child(side(self.sides.layers, &LAYERS.1).child(self.navigator.clone()))
+            .child(resizable_panel().size(px(240.)).size_range(px(200.)..px(400.)).child(self.navigator.clone()))
             .child(resizable_panel().child(self.canvas.clone()))
-            .child(side(self.sides.settings, &SETTINGS.1).child(self.inspector.clone()))
+            .child(resizable_panel().size(px(300.)).size_range(px(260.)..px(480.)).child(self.inspector.clone()))
             .into_any_element()
     }
 }

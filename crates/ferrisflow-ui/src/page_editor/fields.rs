@@ -183,12 +183,16 @@ fn prop_text(doc: &Value, selected: &str, property: &str) -> String {
 
 /// Writes the text of a line or area control. Returns `None` when the text cannot be used,
 /// such as a number that does not parse, so the document keeps its last good value.
-pub fn write_text(doc: &Value, selected: &str, key: &str, text: &str) -> Option<Value> {
+pub fn write_text(doc: &Value, selected: &str, key: &str, text: &str, editing: bool) -> Option<Value> {
     if selected == PAGE {
         return match key {
             "title" => {
                 let mut next = doc.clone();
                 next["name"] = json!(text);
+                if !editing {
+                    let source = doc.get("source").and_then(Value::as_str).unwrap_or_default();
+                    next["id"] = json!(format!("{source}.pages.{}", pd::page_slug(text)));
+                }
                 Some(next)
             }
             "createLabel" => Some(set_sparse_setting(
@@ -438,27 +442,29 @@ mod tests {
     }
 
     #[test]
-    fn a_new_title_keeps_the_id_the_view_is_stored_with() {
+    fn the_title_of_a_new_page_sets_its_id() {
         let doc = blank_page();
-        let next = write_text(&doc, PAGE, "title", "Team Home").unwrap();
+        let next = write_text(&doc, PAGE, "title", "Team Home", false).unwrap();
         assert_eq!(next["name"], "Team Home");
-        assert_eq!(next["id"], doc["id"]);
+        assert_eq!(next["id"], "core.page.pages.team-home");
+        let saved = write_text(&doc, PAGE, "title", "Team Home", true).unwrap();
+        assert_eq!(saved["id"], doc["id"]);
     }
 
     #[test]
     fn a_filter_is_saved_only_when_it_is_json() {
         let doc = json!({"source": "article"});
-        assert!(write_text(&doc, PAGE, "filters", "{not json").is_none());
-        let next = write_text(&doc, PAGE, "filters", "{\"status\":\"Published\"}").unwrap();
+        assert!(write_text(&doc, PAGE, "filters", "{not json", true).is_none());
+        let next = write_text(&doc, PAGE, "filters", "{\"status\":\"Published\"}", true).unwrap();
         assert_eq!(next["query"]["filters"]["status"], "Published");
     }
 
     #[test]
     fn rows_per_page_are_clamped_and_default_is_not_stored() {
         let doc = json!({"type": "grid"});
-        assert_eq!(write_text(&doc, CONTENT, "rows", "500").unwrap()["query"]["pageSize"], 200);
-        assert_eq!(write_text(&doc, CONTENT, "rows", "20").unwrap(), json!({"type": "grid"}));
-        let garbage = write_text(&json!({"query": {"pageSize": 5}}), CONTENT, "rows", "many").unwrap();
+        assert_eq!(write_text(&doc, CONTENT, "rows", "500", true).unwrap()["query"]["pageSize"], 200);
+        assert_eq!(write_text(&doc, CONTENT, "rows", "20", true).unwrap(), json!({"type": "grid"}));
+        let garbage = write_text(&json!({"query": {"pageSize": 5}}), CONTENT, "rows", "many", true).unwrap();
         assert_eq!(garbage, json!({}));
     }
 
@@ -507,8 +513,8 @@ mod tests {
     #[test]
     fn a_workflow_input_must_be_json_to_be_written() {
         let (doc, id) = add_component(blank_page(), "list", 0);
-        assert!(write_text(&doc, &id, "workflowInput", "{oops").is_none());
-        let next = write_text(&doc, &id, "workflowInput", "{\"page\":2}").unwrap();
+        assert!(write_text(&doc, &id, "workflowInput", "{oops", true).is_none());
+        let next = write_text(&doc, &id, "workflowInput", "{\"page\":2}", true).unwrap();
         assert_eq!(next["workflows"][format!("component-{id}")]["input"]["from"]["page"], 2);
         assert!(text_value(&next, &id, "workflowInput").contains("\"page\""));
     }
@@ -526,9 +532,9 @@ mod tests {
     #[test]
     fn a_height_is_clamped_and_a_bad_one_is_ignored() {
         let (doc, id) = add_component(blank_page(), "spacer", 0);
-        let tall = write_text(&doc, &id, "height", "900").unwrap();
+        let tall = write_text(&doc, &id, "height", "900", true).unwrap();
         assert_eq!(component_property(&tall, &id, "height"), json!(160));
-        assert!(write_text(&doc, &id, "height", "tall").is_none());
+        assert!(write_text(&doc, &id, "height", "tall", true).is_none());
         assert_eq!(text_value(&doc, &id, "height"), "24");
     }
 
@@ -536,7 +542,7 @@ mod tests {
     fn a_text_element_reads_its_default_then_its_override() {
         let (doc, id) = add_component(blank_page(), "heading", 0);
         assert_eq!(text_value(&doc, &id, "text"), "Page heading");
-        let next = write_text(&doc, &id, "text", "Welcome").unwrap();
+        let next = write_text(&doc, &id, "text", "Welcome", true).unwrap();
         assert_eq!(text_value(&next, &id, "text"), "Welcome");
     }
 

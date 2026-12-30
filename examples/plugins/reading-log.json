@@ -2,362 +2,70 @@
   "schemaVersion": 1,
   "id": "example.reading-log",
   "name": "Reading log",
-  "version": "1.1.0",
-  "description": "Keeps track of books. An example of a dashboard, forms and workflow actions made from typed pages, with a table and workflows of its own.",
-  "hooks": {
-    "postInstall": "install"
-  },
-  "workflows": [
+  "version": "1.0.0",
+  "description": "Keeps track of books. An example of a dashboard, forms and workflow actions made from typed pages.",
+  "dependencies": [
     {
-      "document": {
-        "dsl": "1.0.3",
-        "namespace": "example_reading_log",
-        "name": "install",
-        "version": "1.0.0",
-        "title": "Create the reading log’s table",
-        "metadata": {
-          "ferrisflow": {
-            "plugin": "example.reading-log",
-            "description": "Runs when the plugin is installed. A table that is there already is kept."
-          }
-        }
-      },
-      "do": [
-        {
-          "table": {
-            "call": "core.database",
-            "with": {
-              "operation": "createTable",
-              "table": "reading_log_book",
-              "columns": [
-                {
-                  "name": "id",
-                  "type": "integer",
-                  "primaryKey": true
-                },
-                {
-                  "name": "title",
-                  "type": "string",
-                  "required": true
-                },
-                {
-                  "name": "author",
-                  "type": "string",
-                  "required": true
-                },
-                {
-                  "name": "status",
-                  "type": "string",
-                  "required": true
-                },
-                {
-                  "name": "pages",
-                  "type": "integer"
-                },
-                {
-                  "name": "rating",
-                  "type": "integer"
-                },
-                {
-                  "name": "finished_on",
-                  "type": "string"
-                },
-                {
-                  "name": "notes",
-                  "type": "string"
-                }
-              ]
+      "id": "ferrisflow.content-types",
+      "version": "^1.1.0"
+    }
+  ],
+  "resources": [
+    {
+      "type": "content-type",
+      "definition": {
+        "uid": "reading_log_book",
+        "display_name": "Books read",
+        "schema": {
+          "fields": [
+            {
+              "name": "title",
+              "label": "Title",
+              "type": "text",
+              "required": true
+            },
+            {
+              "name": "author",
+              "label": "Author",
+              "type": "text",
+              "required": true
+            },
+            {
+              "name": "status",
+              "label": "Status",
+              "type": "text",
+              "required": true
+            },
+            {
+              "name": "pages",
+              "label": "Pages",
+              "type": "integer",
+              "required": false
+            },
+            {
+              "name": "rating",
+              "label": "Rating",
+              "type": "integer",
+              "required": false
+            },
+            {
+              "name": "finished_on",
+              "label": "Finished on",
+              "type": "text",
+              "required": false
+            },
+            {
+              "name": "notes",
+              "label": "Notes",
+              "type": "richtext",
+              "required": false
             }
-          }
-        }
-      ]
-    },
-    {
-      "document": {
-        "dsl": "1.0.3",
-        "namespace": "example_reading_log",
-        "name": "books",
-        "version": "1.0.0",
-        "title": "List the books",
-        "metadata": {
-          "ferrisflow": {
-            "plugin": "example.reading-log",
-            "description": "Every book in the log, in the order they were added."
-          },
-          "exposedTo": [
-            "view"
           ]
         }
-      },
-      "do": [
-        {
-          "books": {
-            "call": "core.database",
-            "with": {
-              "operation": "select",
-              "table": "reading_log_book",
-              "returnAll": true,
-              "sort": [
-                {
-                  "column": "id"
-                }
-              ]
-            }
-          }
-        }
-      ]
-    },
-    {
-      "document": {
-        "dsl": "1.0.3",
-        "namespace": "example_reading_log",
-        "name": "add",
-        "version": "1.0.0",
-        "title": "Add a book",
-        "metadata": {
-          "ferrisflow": {
-            "plugin": "example.reading-log",
-            "description": "Adds a book. What is not known yet can be left out."
-          }
-        }
-      },
-      "input": {
-        "schema": {
-          "format": "json",
-          "document": {
-            "type": "object",
-            "properties": {
-              "title": {
-                "title": "Title",
-                "type": "string",
-                "minLength": 1
-              },
-              "author": {
-                "title": "Author",
-                "type": "string",
-                "minLength": 1
-              },
-              "status": {
-                "title": "Status",
-                "enum": [
-                  "Want to read",
-                  "Reading",
-                  "Finished"
-                ]
-              },
-              "pages": {
-                "title": "Pages",
-                "type": [
-                  "integer",
-                  "null"
-                ],
-                "minimum": 1
-              },
-              "rating": {
-                "title": "Rating",
-                "type": [
-                  "integer",
-                  "null"
-                ],
-                "minimum": 1,
-                "maximum": 5
-              },
-              "finished_on": {
-                "title": "Finished on",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "notes": {
-                "title": "Notes",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            },
-            "required": [
-              "title",
-              "author",
-              "status"
-            ],
-            "additionalProperties": false
-          }
-        }
-      },
-      "do": [
-        {
-          "add": {
-            "call": "core.database",
-            "with": {
-              "operation": "insert",
-              "table": "reading_log_book",
-              "dataMode": "defineBelow",
-              "valuesToSend": "${ . }"
-            },
-            "output": {
-              "as": "${ .[0] }"
-            }
-          }
-        }
-      ]
-    },
-    {
-      "document": {
-        "dsl": "1.0.3",
-        "namespace": "example_reading_log",
-        "name": "update",
-        "version": "1.0.0",
-        "title": "Change a book",
-        "metadata": {
-          "ferrisflow": {
-            "plugin": "example.reading-log",
-            "description": "Changes what it is given and leaves the rest. Null clears a value."
-          }
-        }
-      },
-      "input": {
-        "schema": {
-          "format": "json",
-          "document": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "title": "Book"
-              },
-              "title": {
-                "title": "Title",
-                "type": "string",
-                "minLength": 1
-              },
-              "author": {
-                "title": "Author",
-                "type": "string",
-                "minLength": 1
-              },
-              "status": {
-                "title": "Status",
-                "enum": [
-                  "Want to read",
-                  "Reading",
-                  "Finished"
-                ]
-              },
-              "pages": {
-                "title": "Pages",
-                "type": [
-                  "integer",
-                  "null"
-                ],
-                "minimum": 1
-              },
-              "rating": {
-                "title": "Rating",
-                "type": [
-                  "integer",
-                  "null"
-                ],
-                "minimum": 1,
-                "maximum": 5
-              },
-              "finished_on": {
-                "title": "Finished on",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "notes": {
-                "title": "Notes",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            },
-            "required": [
-              "id"
-            ],
-            "additionalProperties": false
-          }
-        }
-      },
-      "do": [
-        {
-          "save": {
-            "call": "core.database",
-            "with": {
-              "operation": "update",
-              "table": "reading_log_book",
-              "dataMode": "defineBelow",
-              "columnsToMatchOn": [
-                "id"
-              ],
-              "requireRows": true,
-              "valuesToSend": "${ . + {id: (.id | tonumber)} }"
-            },
-            "output": {
-              "as": "${ .[0] }"
-            }
-          }
-        }
-      ]
-    },
-    {
-      "document": {
-        "dsl": "1.0.3",
-        "namespace": "example_reading_log",
-        "name": "delete",
-        "version": "1.0.0",
-        "title": "Delete a book",
-        "metadata": {
-          "ferrisflow": {
-            "plugin": "example.reading-log",
-            "description": "Takes a book out of the log."
-          }
-        }
-      },
-      "input": {
-        "schema": {
-          "format": "json",
-          "document": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "title": "Book"
-              }
-            },
-            "required": [
-              "id"
-            ],
-            "additionalProperties": false
-          }
-        }
-      },
-      "do": [
-        {
-          "delete": {
-            "call": "core.database",
-            "with": {
-              "operation": "deleteTable",
-              "table": "reading_log_book",
-              "deleteCommand": "delete",
-              "requireRows": true,
-              "where": [
-                {
-                  "column": "id",
-                  "value": "${ .id | tonumber }"
-                }
-              ]
-            },
-            "output": {
-              "as": "${ {id: $input.id} }"
-            }
-          }
-        }
-      ]
-    },
+      }
+    }
+  ],
+  "workflows": [
     {
       "document": {
         "dsl": "1.0.3",
@@ -738,11 +446,8 @@
         },
         {
           "id": "books",
-          "type": "workflow",
-          "workflow": {
-            "namespace": "example_reading_log",
-            "name": "books"
-          }
+          "type": "collection",
+          "collection": "reading_log_book"
         }
       ],
       "root": {
@@ -979,8 +684,8 @@
                   "onClick": {
                     "type": "workflow",
                     "workflow": {
-                      "namespace": "example_reading_log",
-                      "name": "delete"
+                      "namespace": "ferrisflow_core",
+                      "name": "reading_log_book-delete"
                     },
                     "input": {
                       "id": "{{ item.id }}"
@@ -1024,16 +729,14 @@
                   "onSubmit": {
                     "type": "workflow",
                     "workflow": {
-                      "namespace": "example_reading_log",
-                      "name": "add"
+                      "namespace": "ferrisflow_core",
+                      "name": "reading_log_book-create"
                     },
                     "input": {
                       "title": "{{ form.title }}",
                       "author": "{{ form.author }}",
                       "status": "{{ form.status }}",
                       "pages": "{{ form.pages }}",
-                      "rating": "{{ form.rating }}",
-                      "finished_on": "{{ form.finished_on }}",
                       "notes": "{{ form.notes }}"
                     },
                     "then": [
@@ -1144,41 +847,6 @@
                     ]
                   },
                   {
-                    "id": "f-rating",
-                    "component": "Field",
-                    "props": {
-                      "label": "Rating"
-                    },
-                    "children": [
-                      {
-                        "id": "i-rating",
-                        "component": "NumberInput",
-                        "props": {
-                          "name": "rating",
-                          "min": 1,
-                          "max": 5,
-                          "step": 1
-                        }
-                      }
-                    ]
-                  },
-                  {
-                    "id": "f-finished-on",
-                    "component": "Field",
-                    "props": {
-                      "label": "Finished on"
-                    },
-                    "children": [
-                      {
-                        "id": "i-finished-on",
-                        "component": "DatePicker",
-                        "props": {
-                          "name": "finished_on"
-                        }
-                      }
-                    ]
-                  },
-                  {
                     "id": "f-notes",
                     "component": "Field",
                     "props": {
@@ -1241,7 +909,7 @@
                 },
                 "children": [
                   {
-                    "id": "f-stars",
+                    "id": "f-rating",
                     "component": "Field",
                     "props": {
                       "label": "Rating",
@@ -1249,7 +917,7 @@
                     },
                     "children": [
                       {
-                        "id": "i-stars",
+                        "id": "i-rating",
                         "component": "Slider",
                         "props": {
                           "name": "rating",
@@ -1462,8 +1130,8 @@
                       "onSubmit": {
                         "type": "workflow",
                         "workflow": {
-                          "namespace": "example_reading_log",
-                          "name": "update"
+                          "namespace": "ferrisflow_core",
+                          "name": "reading_log_book-update"
                         },
                         "input": {
                           "id": "{{ params.id }}",
@@ -1471,8 +1139,6 @@
                           "author": "{{ form.author }}",
                           "status": "{{ form.status }}",
                           "pages": "{{ form.pages }}",
-                          "rating": "{{ form.rating }}",
-                          "finished_on": "{{ form.finished_on }}",
                           "notes": "{{ form.notes }}"
                         },
                         "then": [
@@ -1577,43 +1243,6 @@
                               "min": 1,
                               "step": 1,
                               "default": "{{ data.book.pages }}"
-                            }
-                          }
-                        ]
-                      },
-                      {
-                        "id": "f-rating",
-                        "component": "Field",
-                        "props": {
-                          "label": "Rating"
-                        },
-                        "children": [
-                          {
-                            "id": "i-rating",
-                            "component": "NumberInput",
-                            "props": {
-                              "name": "rating",
-                              "min": 1,
-                              "max": 5,
-                              "step": 1,
-                              "default": "{{ data.book.rating }}"
-                            }
-                          }
-                        ]
-                      },
-                      {
-                        "id": "f-finished-on",
-                        "component": "Field",
-                        "props": {
-                          "label": "Finished on"
-                        },
-                        "children": [
-                          {
-                            "id": "i-finished-on",
-                            "component": "DatePicker",
-                            "props": {
-                              "name": "finished_on",
-                              "default": "{{ data.book.finished_on }}"
                             }
                           }
                         ]

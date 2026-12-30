@@ -8,7 +8,7 @@
 //! that is not public, so a caller cannot tell private content from content that does not exist.
 
 use super::{
-    page_data::{PageAddress, get_route, input_of, source_of},
+    page_data::{PageAddress, collection_path, get_route, input_of, source_of},
     plugins::MenuItem,
     workflows::{ExecuteRequest, RestCall, RunMode},
 };
@@ -433,6 +433,18 @@ impl<'a> Public<'a> {
                     return Ok(None);
                 }
                 data.run(found, input_of(&source, context)).await?
+            }
+            SourceKind::Collection { collection } => {
+                let Ok(path) = collection_path(collection) else { return Ok(None) };
+                let route = match self.core.workflows().find_rest_route("GET", &path).await {
+                    Ok(route) => route,
+                    Err(CoreError::NotFound(_) | CoreError::Conflict(_)) => return Ok(None),
+                    Err(error) => return Err(error),
+                };
+                if !open(&parse(&route.workflow.definition_json)?) {
+                    return Ok(None);
+                }
+                data.run_route(route.workflow, collection).await?
             }
             _ => return Ok(None),
         };

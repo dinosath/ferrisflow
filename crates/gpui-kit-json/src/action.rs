@@ -177,19 +177,6 @@ mod tests {
         assert_eq!(input, json!({ "note": "", "of": null, "text": "p", "nested": {} }));
     }
 
-    /// Without this a stored value could be changed but never taken away.
-    #[test]
-    fn emptying_a_stored_field_of_the_form_sends_null() {
-        let save = action(json!({
-            "type": "workflow", "workflow": { "name": "save" },
-            "input": { "pages": "{{ form.pages }}", "rating": "{{ form.rating }}", "nested": { "pages": "{{ form.pages }}" } },
-        }));
-        let form = json!({ "pages": null, "rating": null });
-        let stored = std::collections::HashSet::from(["pages".to_owned()]);
-        let scopes = Scopes { form: form.as_object(), stored: Some(&stored), ..Default::default() };
-        assert_eq!(save.workflow_call(&scopes).unwrap().1, json!({ "pages": null, "nested": { "pages": null } }));
-    }
-
     #[test]
     fn an_action_without_input_sends_an_empty_object() {
         let run = action(json!({ "type": "workflow", "workflow": { "name": "sync" } }));

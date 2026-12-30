@@ -10,7 +10,7 @@ use crate::{
 };
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IndexPath, Sizable as _, Size,
+    ActiveTheme as _, Disableable as _, IndexPath, Sizable as _,
     alert::Alert,
     button::{Button, ButtonVariants as _},
     h_flex,
@@ -22,19 +22,16 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Edges, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ListAlignment, ListOffset, ParentElement as _, Pixels, Render, SharedString, Styled as _, Subscription, Task, WeakEntity, Window,
-    div, list, prelude::FluentBuilder as _, rems,
+    AnyElement, App, AppContext as _, Context, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    ListAlignment, ParentElement as _, Pixels, Render, SharedString, Styled as _, Subscription, Task, WeakEntity, Window,
+    div, list, prelude::FluentBuilder as _, px, rems,
 };
 use serde_json::Value;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// The sizes of a table in rems: the table itself only takes pixels, which do not grow with the text.
-const ROW_HEIGHT: f32 = 2.;
-const COLUMN_WIDTH: f32 = 11.;
-/// How far beyond what is in view a repeater draws its cards, in rems.
-const OVERDRAW: f32 = 25.;
+/// The height of a table row, which is what the table draws at its default size.
+const ROW_HEIGHT: f32 = 32.;
 /// How many rows a table shows before it scrolls, when the page does not say how tall it is.
 const ROWS_SHOWN: usize = 12;
 /// Repeaters with more rows than this scroll in a frame of their own and draw only what is in view.
@@ -118,8 +115,6 @@ pub(crate) struct Rows {
     visible: Vec<usize>,
     query: String,
     sort: Option<(usize, bool)>,
-    /// The size of a rem that the columns were made for.
-    rem: Pixels,
 }
 
 impl Rows {
@@ -149,16 +144,9 @@ impl Rows {
             .enumerate()
             .map(|(index, column)| {
                 let name = if column.label.is_empty() { &column.field } else { &column.label };
-                let width = column.width.and_then(Width::rems).unwrap_or(COLUMN_WIDTH);
-                let mut table_column = self.column_of(format!("{index}-{}", column.field), shared(name), width);
-                if column.sortable {
-                    table_column = table_column.sortable();
-                    table_column.sort = Some(match self.sort {
-                        Some((sorted, true)) if sorted == index => ColumnSort::Descending,
-                        Some((sorted, false)) if sorted == index => ColumnSort::Ascending,
-                        _ => ColumnSort::Default,
-                    });
-                }
+                let width = column.width.and_then(Width::rems).unwrap_or(11.) * 16.;
+                let table_column = Column::new(format!("{index}-{}", column.field), shared(name)).width(px(width));
+                let table_column = if column.sortable { table_column.sortable() } else { table_column };
                 match column.align {
                     Some(TextAlign::Right) => table_column.text_right(),
                     Some(TextAlign::Center) => table_column.text_center(),
@@ -168,17 +156,10 @@ impl Rows {
             })
             .collect();
         if !props.row_actions.is_empty() {
-            let width: f32 = props.row_actions.iter().map(|item| 2.75 + 0.5 * item.label.source().chars().count() as f32).sum();
-            columns.push(self.column_of("actions".into(), "".into(), width + 1.).resizable(false).selectable(false));
+            let width: f32 = props.row_actions.iter().map(|item| 44. + 8. * item.label.source().chars().count() as f32).sum();
+            columns.push(Column::new("actions", "").width(px(width + 16.)).resizable(false).selectable(false));
         }
         self.columns = columns;
-    }
-
-    /// A column that is `width` rems wide.
-    fn column_of(&self, key: String, name: SharedString, width: f32) -> Column {
-        let rem = self.rem;
-        let paddings = Edges { top: rem * 0.25, bottom: rem * 0.25, left: rem * 0.5, right: rem * 0.5 };
-        Column::new(key, name).min_width(rem * 1.25).max_width(rem * 75.).width(rem * width).paddings(paddings)
     }
 
     fn row_actions(&self, row: usize, cx: &App) -> AnyElement {
@@ -294,7 +275,6 @@ impl TableView {
             visible: Vec::new(),
             query: String::new(),
             sort: None,
-            rem: window.rem_size(),
         };
         rows.set_columns();
         let table = cx.new(|cx| TableState::new(rows, window, cx).sortable(true).col_selectable(false));
@@ -325,27 +305,6 @@ impl TableView {
             table.refresh(cx);
         });
         cx.notify();
-    }
-
-    /// Makes the columns again when the size of the text changed. They keep the share someone gave them.
-    fn follow_rem(&mut self, rem: Pixels, cx: &mut Context<Self>) {
-        let before = self.table.read(cx).delegate().rem;
-        if before == rem {
-            return;
-        }
-        self.table.update(cx, |table, cx| {
-            let widths: Vec<Option<Pixels>> =
-                (0..table.delegate().columns.len()).map(|index| table.col_width(index)).collect();
-            let rows = table.delegate_mut();
-            rows.rem = rem;
-            rows.set_columns();
-            for (column, width) in rows.columns.iter_mut().zip(widths) {
-                if let Some(width) = width {
-                    column.width = width * (rem / before);
-                }
-            }
-            table.refresh(cx);
-        });
     }
 
     pub fn set_rows(&mut self, items: Vec<Arc<Value>>, state: RowsState, busy: bool, cx: &mut Context<Self>) {
@@ -408,9 +367,7 @@ impl TableView {
 }
 
 impl Render for TableView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let rem = window.rem_size();
-        self.follow_rem(rem, cx);
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let node = self.node.clone();
         let NodeKind::DataTable(props) = &node.kind else { return div().into_any_element() };
         let body = match &self.state {
@@ -419,22 +376,21 @@ impl Render for TableView {
             }
             RowsState::Ready => {
                 let shown = self.table.read(cx).delegate().visible.len().clamp(1, ROWS_SHOWN);
-                // The header, the rows, the borders and room for a sideways scrollbar.
-                let fitting = ROW_HEIGHT * (shown + 1) as f32 + 0.875;
-                let height = node.style.height.and_then(Height::rems).unwrap_or(fitting);
+                let height: Pixels = match node.style.height.and_then(Height::rems) {
+                    Some(height) => px(height * 16.),
+                    // The header, the rows, the borders and room for a sideways scrollbar.
+                    None => px(ROW_HEIGHT * (shown + 1) as f32 + 14.),
+                };
                 let label = self.text(FieldKey("title", 0), &props.title, cx);
                 div()
                     .w_full()
-                    .h(rems(height))
-                    .text_sm()
+                    .h(height)
                     .when(self.busy, |table| table.opacity(0.7))
-                    .child(
-                        DataTable::new(&self.table)
-                            .with_size(Size::Size(rem * ROW_HEIGHT))
-                            .stripe(false)
-                            .bordered(true)
-                            .accessibility_label(if label.is_empty() { "Data table".into() } else { label }),
-                    )
+                    .child(DataTable::new(&self.table).stripe(false).bordered(true).accessibility_label(if label.is_empty() {
+                        "Data table".into()
+                    } else {
+                        label
+                    }))
                     .into_any_element()
             }
             RowsState::Loading => {
@@ -653,13 +609,10 @@ pub(crate) struct RepeaterView {
     state: RowsState,
     columns: usize,
     scroll: gpui_kit::ListState,
-    /// The size of a rem that the cards were measured with.
-    rem: Pixels,
 }
 
 impl RepeaterView {
-    pub fn new(page: WeakEntity<PageView>, node: Arc<Node>, window: &Window) -> Self {
-        let rem = window.rem_size();
+    pub fn new(page: WeakEntity<PageView>, node: Arc<Node>, _: &mut Context<Self>) -> Self {
         Self {
             page,
             node,
@@ -667,23 +620,8 @@ impl RepeaterView {
             cards: Rc::default(),
             state: RowsState::Unbound,
             columns: 1,
-            scroll: gpui_kit::ListState::new(0, ListAlignment::Top, rem * OVERDRAW),
-            rem,
+            scroll: gpui_kit::ListState::new(0, ListAlignment::Top, px(400.)),
         }
-    }
-
-    /// Measures the cards again when the size of the text changed, and stays at the same card.
-    fn follow_rem(&mut self, rem: Pixels) {
-        if self.rem == rem {
-            return;
-        }
-        let top = self.scroll.logical_scroll_top();
-        let offset_in_item = top.offset_in_item * (rem / self.rem);
-        self.rem = rem;
-        self.scroll = gpui_kit::ListState::new(
-            self.items.len().div_ceil(self.columns), ListAlignment::Top, rem * OVERDRAW,
-        );
-        self.scroll.scroll_to(ListOffset { offset_in_item, ..top });
     }
 
     pub fn set_node(&mut self, node: Arc<Node>, cx: &mut Context<Self>) {
@@ -738,7 +676,6 @@ fn card_line(
 
 impl Render for RepeaterView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.follow_rem(window.rem_size());
         let Some(props) = self.props() else { return div().into_any_element() };
         let empty = shared(props.empty.source());
         let breakpoint = self.page.upgrade().map(|page| page.read(cx).breakpoint).unwrap_or(crate::Breakpoint::Expanded);

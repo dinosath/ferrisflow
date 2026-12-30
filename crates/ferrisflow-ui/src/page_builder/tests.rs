@@ -1,7 +1,7 @@
 use super::*;
 use ferrisflow_client::HttpBackend;
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, Bounds, EntityId, MouseButton, TestAppContext, WindowBounds, WindowOptions, px, size};
+use gpui_kit::{AnyWindowHandle, Bounds, EntityId, MouseButton, TestAppContext, WindowBounds, WindowOptions, size};
 use serde_json::json;
 use std::cell::Cell;
 
@@ -49,29 +49,6 @@ impl<'a> Builder<'a> {
         let mut this = Self { cx, window, view };
         this.settle();
         this
-    }
-
-    fn edit(&mut self, edit: impl FnOnce(&mut PageDocument)) {
-        let view = self.view.clone();
-        self.with(|_, cx| {
-            let store = view.read(cx).store.clone();
-            let edited = store.update(cx, |store, cx| store.edit(cx, |page, _| Ok::<_, ()>(edit(page))));
-            edited.unwrap();
-        });
-        // A changed data source waits a moment before it loads.
-        self.cx.executor().advance_clock(Duration::from_secs(1));
-        self.settle();
-    }
-
-    /// Gives the page on the canvas the output of the workflow behind one of its data sources.
-    fn answer(&mut self, source: &str, output: Value) {
-        let view = self.view.clone();
-        self.with(|_, cx| {
-            let page = view.read(cx).canvas.read(cx).page().clone();
-            let data = page.read(cx).data().clone();
-            data.update(cx, |data, cx| data.answer(source, Ok(output), cx));
-        });
-        self.settle();
     }
 
     fn with<R>(&mut self, run: impl FnOnce(&mut Window, &mut App) -> R) -> R {
@@ -331,82 +308,4 @@ async fn hidden_layers_and_new_components_can_be_undone(cx: &mut TestAppContext)
     ui.click("Undo");
     ui.click("Undo");
     assert_eq!(*ui.page(), sample());
-}
-
-fn with_books(page: &mut PageDocument) {
-    let sources = json!([
-        { "id": "books", "type": "workflow", "workflow": { "namespace": "anyone", "name": "whatever" }, "select": "rows" },
-        { "id": "other", "type": "workflow", "workflow": { "namespace": "anyone", "name": "else" } },
-    ]);
-    page.data = serde_json::from_value(sources).unwrap();
-    let table = json!({ "id": "table", "component": "DataTable", "props": { "rows": "{{ data.books }}" } });
-    let table = std::sync::Arc::new(gpui_kit_json::Node::from_json(table).unwrap());
-    page.edit_node(&"root".into(), |root| root.children.push(table));
-}
-
-#[gpui_kit::test]
-async fn columns_offer_the_fields_a_workflow_returned(cx: &mut TestAppContext) {
-    let mut ui = Builder::open(cx).await;
-    ui.edit(with_books);
-    ui.select("table");
-    ui.answer("books", json!({ "rows": [{ "title": "Dune", "stats": { "pages": 412 } }] }));
-    let columns = |ui: &mut Builder| ui.page().node(&"table".into()).unwrap().kind.props_json()["columns"].clone();
-    ui.click("Add column");
-    assert_eq!(columns(&mut ui), json!([{ "field": "title", "label": "Title" }]));
-    ui.click("Choose field");
-    ui.click("Stats pages");
-    assert_eq!(columns(&mut ui)[0]["field"], "stats.pages");
-}
-
-/// Working the settings out writes the selection as JSON, which a large page should not pay for on
-/// every edit.
-#[gpui_kit::test]
-async fn the_settings_rest_while_something_else_changes(cx: &mut TestAppContext) {
-    let mut ui = Builder::open(cx).await;
-    ui.edit(with_books);
-    ui.select("table");
-    let drawn = ui.watch(|builder| builder.inspector.clone());
-    ui.edit(|page| {
-        page.edit_node(&"author".into(), |node| node.name = "Writer".into());
-    });
-    ui.answer("other", json!([{ "x": 1 }]));
-    let view = ui.view.clone();
-    ui.with(|_, cx| view.read(cx).store.clone().update(cx, |store, cx| store.undo(cx)));
-    ui.settle();
-    assert_eq!(drawn.get(), 0, "nothing about the table changed");
-
-    ui.answer("books", json!({ "rows": [{ "title": "Dune" }] }));
-    assert_eq!(drawn.get(), 1, "its fields did");
-    ui.edit(|page| {
-        page.edit_node(&"table".into(), |node| node.name = "Shelf".into());
-    });
-    assert_eq!(drawn.get(), 2);
-    ui.with(|window, _| assert_eq!(window.find_by_label("Name in Layers").value(), Some("Shelf")));
-}
-
-/// The panels at the sides hold text, so they widen with it and keep the share someone gave them.
-#[gpui_kit::test]
-async fn the_side_panels_grow_with_the_text(cx: &mut TestAppContext) {
-    let mut ui = Builder::open(cx).await;
-    let widths = |ui: &mut Builder| {
-        let view = ui.view.clone();
-        ui.with(|_, cx| view.read(cx).sides.state.read(cx).sizes().iter().map(|size| f32::from(*size)).collect::<Vec<_>>())
-    };
-    let before = widths(&mut ui);
-    assert_eq!((before[0], before[2]), (240., 300.));
-    let view = ui.view.clone();
-    ui.with(|window, cx| {
-        let state = view.read(cx).sides.state.clone();
-        state.update(cx, |state, cx| state.resize_panel(0, px(280.), window, cx));
-    });
-    ui.settle();
-    let dragged = widths(&mut ui);
-    ui.with(|window, cx| {
-        gpui_kit::component::Theme::global_mut(cx).font_size = px(20.);
-        window.refresh();
-    });
-    ui.settle();
-    let zoomed = widths(&mut ui);
-    assert!((zoomed[0] - dragged[0] * 1.25).abs() < 1., "{dragged:?} became {zoomed:?}");
-    assert!((zoomed[2] - dragged[2] * 1.25).abs() < 1., "{dragged:?} became {zoomed:?}");
 }

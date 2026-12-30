@@ -638,7 +638,7 @@ mod tests {
     fn typed_pages_and_widgets_are_checked_wherever_they_are_written() {
         let page = |rows: &str| {
             json!({ "schemaVersion": 2, "id": "home", "name": "Home",
-                "data": [{ "id": "books", "type": "workflow", "workflow": { "namespace": "acme", "name": "books" } }],
+                "data": [{ "id": "books", "type": "collection", "collection": "book" }],
                 "root": { "id": "root", "component": "DataTable", "props": { "rows": rows } } })
         };
         let refused = |value: Value| match package_from_value(value) {

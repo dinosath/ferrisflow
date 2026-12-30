@@ -264,6 +264,7 @@ impl PageEditor {
         let muted = cx.theme().muted_foreground;
         let rows: Result<Vec<Value>, String> = if workflow_mode {
             match self.lists.get(id) {
+                _ if !self.is_stored() => Ok(Vec::new()),
                 Some(list) if list.value().is_some() => Ok(list.value().cloned().unwrap_or_default()),
                 Some(list) => match list.error() {
                     Some(message) => Err(message.to_owned()),
@@ -283,6 +284,11 @@ impl PageEditor {
         let mut section = v_flex().gap_2().w_full().child(div().font_weight(gpui_kit::FontWeight::SEMIBOLD).child(title));
         if let Some(search) = search {
             section = section.child(Input::new(&search).aria_label("Search list"));
+        }
+        if workflow_mode && !self.is_stored() {
+            return section
+                .child(div().text_sm().text_color(muted).child("Save this page to preview the workflow-backed list."))
+                .into_any_element();
         }
         match rows {
             Err(message) => section.child(div().text_sm().text_color(cx.theme().danger).child(message)),
@@ -320,7 +326,7 @@ impl PageEditor {
         match action.as_str() {
             "workflow" => {
                 let workflow_set = self.doc.pointer("/workflows/pageAction/workflow").is_some();
-                let enabled = !editable && !self.viewing && workflow_set && !self.action.running;
+                let enabled = !editable && !self.viewing && self.is_stored() && workflow_set && !self.action.running;
                 let entity: Entity<Self> = cx.entity();
                 let column = v_flex().gap_2().items_start().child(base.disabled(!enabled).on_click(
                     move |_, _, cx| {

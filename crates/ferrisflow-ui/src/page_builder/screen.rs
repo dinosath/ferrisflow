@@ -1,9 +1,9 @@
-//! Opens a page in the editor that fits it: a page in the builder, and a view of a content type that was
-//! stored before there were pages in the view editor.
+//! Opens a page in the editor that fits it: a standalone page in the builder, a view of a content type
+//! in the view editor.
 
-use super::{PageBuilder, Resources};
+use super::{PageBuilder, Resources, UseSource};
 use crate::nav::Navigate;
-use crate::page_editor::PageEditor;
+use crate::page_editor::{BlankPage, PageEditor};
 use crate::parts;
 use ferrisflow_client::page_document as pd;
 use ferrisflow_client::{Backend, page_inspector, page_migration};
@@ -26,10 +26,10 @@ enum Body {
 pub struct PageEditing {
     backend: Rc<dyn Backend>,
     record_id: Option<i32>,
-    /// Loads beside the page.
+    /// Loads beside the page, and stays when the other editor opens.
     resources: Entity<Resources>,
     body: Body,
-    leaving: Option<Subscription>,
+    subscriptions: Vec<Subscription>,
 }
 
 impl EventEmitter<Navigate> for PageEditing {}
@@ -51,7 +51,7 @@ fn open(doc: Value) -> Result<Opened, String> {
 impl PageEditing {
     pub fn new(backend: Rc<dyn Backend>, record_id: Option<i32>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let resources = cx.new(|cx| Resources::new(backend.clone(), cx));
-        let mut this = Self { backend, record_id, resources, body: Body::Loading, leaving: None };
+        let mut this = Self { backend, record_id, resources, body: Body::Loading, subscriptions: Vec::new() };
         match record_id {
             Some(id) => this.load(id, window, cx),
             None => this.build(page_inspector::blank_page(), window, cx),
@@ -67,7 +67,7 @@ impl PageEditing {
             let doc = backend.content_view_document(id).await.map_err(|error| error.message().to_owned());
             this.update_in(cx, |this, window, cx| match doc.and_then(open) {
                 Ok(Opened::Page(page)) => this.build(page, window, cx),
-                Ok(Opened::View) => this.edit_view(id, window, cx),
+                Ok(Opened::View) => this.edit_view(None, window, cx),
                 Err(message) => {
                     this.body = Body::Failed(message.into());
                     cx.notify();
@@ -85,15 +85,32 @@ impl PageEditing {
         });
         let (backend, resources) = (self.backend.clone(), self.resources.clone());
         let builder = cx.new(|cx| PageBuilder::new(backend, page, stored, resources, window, cx));
-        self.leaving = Some(cx.subscribe(&builder, |_, _, event: &Navigate, cx| cx.emit(Navigate(event.0.clone()))));
+        self.subscriptions = vec![
+            cx.subscribe(&builder, |_, _, event: &Navigate, cx| cx.emit(Navigate(event.0.clone()))),
+            cx.subscribe_in(&builder, window, |this, _, event: &UseSource, window, cx| {
+                let types = &this.resources.read(cx).content_types;
+                let view = types.iter().find(|kind| kind["uid"].as_str() == Some(event.0.as_str())).map(pd::default_view);
+                if view.is_some() {
+                    this.edit_view(view, window, cx);
+                }
+            }),
+        ];
         self.body = Body::Build(builder);
         cx.notify();
     }
 
-    fn edit_view(&mut self, id: i32, window: &mut Window, cx: &mut Context<Self>) {
-        let backend = self.backend.clone();
-        let editor = cx.new(|cx| PageEditor::new(backend, id, window, cx));
-        self.leaving = Some(cx.subscribe(&editor, |_, _, event: &Navigate, cx| cx.emit(Navigate(event.0.clone()))));
+    fn edit_view(&mut self, new: Option<Value>, window: &mut Window, cx: &mut Context<Self>) {
+        let (backend, id) = (self.backend.clone(), self.record_id);
+        let editor = cx.new(|cx| match new {
+            Some(doc) => PageEditor::starting_with(backend, doc, window, cx),
+            None => PageEditor::new(backend, id, window, cx),
+        });
+        self.subscriptions = vec![
+            cx.subscribe(&editor, |_, _, event: &Navigate, cx| cx.emit(Navigate(event.0.clone()))),
+            cx.subscribe_in(&editor, window, |this, _, _: &BlankPage, window, cx| {
+                this.build(page_inspector::blank_page(), window, cx);
+            }),
+        ];
         self.body = Body::View(editor);
         cx.notify();
     }

@@ -30,8 +30,8 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Pixels, SharedString,
-    Styled as _, StyledImage as _, Window, div, img, prelude::FluentBuilder as _, rems,
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, SharedString,
+    Styled as _, StyledImage as _, Window, div, img, prelude::FluentBuilder as _, px, rems,
 };
 use serde_json::Value;
 use std::sync::Arc;
@@ -117,13 +117,11 @@ impl PageView {
     /// `draw` once per level. The web app's stack is small.
     fn plain(&self, node: &Arc<Node>, row: OnRow, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let children = self.inside(node, row, window, cx);
-        self.draw(node, children, row, window.rem_size(), cx)
+        self.draw(node, children, row, cx)
     }
 
     #[inline(never)]
-    fn draw(
-        &self, node: &Arc<Node>, mut children: Vec<AnyElement>, row: OnRow, rem: Pixels, cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn draw(&self, node: &Arc<Node>, mut children: Vec<AnyElement>, row: OnRow, cx: &mut Context<Self>) -> AnyElement {
         let style = &node.style;
         let element_id = match row {
             Some((row, _)) => SharedString::from(format!("{}-{}", node.id, row.index)),
@@ -208,7 +206,7 @@ impl PageView {
                     Direction::Vertical => v_resizable(element_id),
                 };
                 let panes = children.into_iter().map(|child| {
-                    resizable_panel().size_range(rem * 7.5..rem * 250.).child(div().size_full().p_2().overflow_hidden().child(child))
+                    resizable_panel().size_range(px(120.)..px(4000.)).child(div().size_full().p_2().overflow_hidden().child(child))
                 });
                 let height = style.height.and_then(Height::rems).unwrap_or(20.);
                 framed(style, cx)

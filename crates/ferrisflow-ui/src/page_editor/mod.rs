@@ -83,8 +83,8 @@ impl<S> Held<S> {
 
 pub struct PageEditor {
     backend: Rc<dyn Backend>,
-    /// The stored record being edited.
-    record_id: i32,
+    /// The stored record being edited, or `None` while creating one.
+    record_id: Option<i32>,
     /// The source and id the stored page was saved with. Neither can change once saved.
     stored: Option<(String, String)>,
     status: Remote<()>,
@@ -117,6 +117,11 @@ pub struct PageEditor {
 
 impl EventEmitter<Navigate> for PageEditor {}
 
+/// Someone chose a blank page as the source of a new view. The page builder makes those.
+pub struct BlankPage;
+
+impl EventEmitter<BlankPage> for PageEditor {}
+
 /// A canvas element being dragged to a new position.
 #[derive(Clone)]
 pub(crate) struct DraggedElement(pub String);
@@ -140,8 +145,11 @@ impl Render for DragChip {
 
 /// Fetches what the editor needs: the document, the content types and the workflows that views
 /// may use. A viewer only needs the document, and the content types if they are public.
-async fn load_all(backend: &dyn Backend, record_id: i32, viewing: bool) -> BackendResult<Loaded> {
-    let doc = pd::normalize(backend.content_view_document(record_id).await?);
+async fn load_all(backend: &dyn Backend, record_id: Option<i32>, start: Value, viewing: bool) -> BackendResult<Loaded> {
+    let doc = match record_id {
+        Some(record_id) => pd::normalize(backend.content_view_document(record_id).await?),
+        None => start,
+    };
     let registry = match backend.api_get("/api/content-type-registry").await {
         Err(_) if viewing => Value::Null,
         registry => registry?,
@@ -186,17 +194,23 @@ pub(crate) fn is_json(text: &str) -> bool {
 }
 
 impl PageEditor {
-    pub fn new(backend: Rc<dyn Backend>, record_id: i32, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::open(backend, record_id, false, window, cx)
+    pub fn new(backend: Rc<dyn Backend>, record_id: Option<i32>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::open(backend, record_id, None, false, window, cx)
+    }
+
+    /// A new view that starts as `doc`.
+    pub fn starting_with(backend: Rc<dyn Backend>, doc: Value, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::open(backend, None, Some(doc), false, window, cx)
     }
 
     /// A public page as visitors see it, without anything that edits it.
     pub fn viewer(backend: Rc<dyn Backend>, record_id: i32, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::open(backend, record_id, true, window, cx)
+        Self::open(backend, Some(record_id), None, true, window, cx)
     }
 
     fn open(
-        backend: Rc<dyn Backend>, record_id: i32, viewing: bool, window: &mut Window, cx: &mut Context<Self>,
+        backend: Rc<dyn Backend>, record_id: Option<i32>, start: Option<Value>, viewing: bool, window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Self {
         let json = cx.new(|cx| TextareaState::new(window, cx).rows(24));
         let subscriptions = vec![cx.subscribe_in(&json, window, |this, json, event: &InputEvent, window, cx| {
@@ -209,7 +223,7 @@ impl PageEditor {
             record_id,
             stored: None,
             status: Remote::default(),
-            doc: pd::blank_page(),
+            doc: start.unwrap_or_else(pd::blank_page),
             content_types: Vec::new(),
             workflows: Vec::new(),
             mode: if viewing { Mode::Preview } else { Mode::Build },
@@ -235,9 +249,9 @@ impl PageEditor {
     fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let revision = self.status.begin();
         let backend = self.backend.clone();
-        let (record_id, viewing) = (self.record_id, self.viewing);
+        let (record_id, start, viewing) = (self.record_id, self.doc.clone(), self.viewing);
         cx.spawn_in(window, async move |this, cx| {
-            let result = load_all(backend.as_ref(), record_id, viewing).await;
+            let result = load_all(backend.as_ref(), record_id, start, viewing).await;
             this.update_in(cx, |this, window, cx| {
                 match result {
                     Ok(loaded) => {
@@ -258,14 +272,24 @@ impl PageEditor {
     }
 
     fn show_loaded(&mut self, loaded: Loaded, window: &mut Window, cx: &mut Context<Self>) {
-        let text = |key: &str| loaded.doc.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
-        self.stored = Some((text("source"), text("id")));
+        self.stored = self
+            .record_id
+            .map(|_| {
+                let source = loaded.doc.get("source").and_then(Value::as_str).unwrap_or_default().to_owned();
+                let id = loaded.doc.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
+                (source, id)
+            });
         self.doc = loaded.doc;
         self.content_types = loaded.content_types;
         self.workflows = loaded.workflows;
         self.selected = PAGE.to_owned();
         self.update_controls(window, cx);
         self.refresh_previews(cx);
+    }
+
+    /// The source and id the stored page was saved with, or the current ones while creating.
+    fn is_stored(&self) -> bool {
+        self.record_id.is_some()
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
@@ -415,7 +439,7 @@ impl PageEditor {
     /// Writes a line or area control into the document. Typing does not touch the controls,
     /// so the field keeps its focus.
     fn edit_text(&mut self, key: &str, text: &str, _window: &mut Window, cx: &mut Context<Self>) {
-        let Some(next) = fields::write_text(&self.doc, &self.selected, key, text) else {
+        let Some(next) = fields::write_text(&self.doc, &self.selected, key, text, self.is_stored()) else {
             return;
         };
         if next != self.doc {
@@ -425,6 +449,10 @@ impl PageEditor {
     }
 
     fn edit_choice(&mut self, key: &str, value: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if key == "source" && value == pd::PAGE_TYPE && !self.is_stored() {
+            cx.emit(BlankPage);
+            return;
+        }
         let Some(next) = fields::write_choice(&self.doc, &self.selected, key, value, &self.content_types, &self.workflows)
         else {
             return;
@@ -494,12 +522,11 @@ impl PageEditor {
         self.apply(next, window, cx);
     }
 
-    /// Replaces the stored document with this one.
+    /// Saves the document, creating it or replacing the stored one.
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.saving {
             return;
         }
-        let Some((stored_source, stored_id)) = self.stored.clone() else { return };
         if let Some(message) = self.json_error.clone() {
             window.push_notification((NotificationType::Error, message), cx);
             return;
@@ -527,12 +554,18 @@ impl PageEditor {
         self.saving = true;
         cx.notify();
         let backend = self.backend.clone();
+        let stored = self.stored.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let result = backend.update_content_view(&stored_source, &stored_id, &saved).await;
+            let result = match &stored {
+                Some((stored_source, stored_id)) => {
+                    backend.update_content_view(stored_source, stored_id, &saved).await
+                }
+                None => backend.create_content_view(&source, &saved).await,
+            };
             this.update_in(cx, |this, window, cx| {
                 this.saving = false;
                 match result {
-                    // Like the web app, a saved page returns to the list.
+                    // Like the web app, a saved page returns to the list whether it is new or edited.
                     Ok(()) => this.close(cx),
                     Err(error) => {
                         window.push_notification(
@@ -565,8 +598,9 @@ impl PageEditor {
         let view_id = self.doc.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
         let has_workflow = self.doc.pointer("/workflows/dataSource/workflow").is_some();
         let page_size = self.doc.pointer("/query/pageSize").and_then(Value::as_u64).unwrap_or(20);
+        let stored = self.is_stored();
         cx.spawn(async move |this, cx| {
-            let result = if has_workflow {
+            let result = if stored && has_workflow {
                 let request = json!({
                     "filters": json!({}),
                     "sort": json!([]),
@@ -617,6 +651,9 @@ impl PageEditor {
             })
             .collect();
         self.lists.retain(|id, _| ids.contains(id));
+        if !self.is_stored() {
+            return;
+        }
         let (source, view_id) = match &self.stored {
             Some(stored) => stored.clone(),
             None => return,
@@ -757,7 +794,8 @@ impl Render for PageEditor {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title = match self.doc.get("name").and_then(Value::as_str) {
             Some(name) if self.viewing => SharedString::from(name.to_owned()),
-            _ => "Edit page".into(),
+            _ if self.record_id.is_some() => "Edit page".into(),
+            _ => "New page".into(),
         };
         let body: AnyElement = if self.status.is_first_load() {
             v_flex()

@@ -16,6 +16,8 @@ pub enum SourceKind {
         #[serde(default, skip_serializing_if = "Mapping::is_empty")]
         input: Mapping,
     },
+    /// The entries of a collection the host knows by name.
+    Collection { collection: Text },
     /// Data written in the page.
     Static { value: Value },
 }

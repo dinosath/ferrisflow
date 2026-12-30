@@ -14,7 +14,7 @@ fn books_page() -> Value {
     json!({
         "schemaVersion": 2, "id": "shelf", "name": "Shelf", "source": "core.page", "type": "grid",
         "options": { "showContent": false },
-        "data": [{ "id": "books", "type": "workflow", "workflow": crud("list") }],
+        "data": [{ "id": "books", "type": "collection", "collection": "library_book" }],
         "root": { "id": "root", "component": "v_flex", "style": { "gap": 4 }, "children": [
             { "id": "count", "component": "heading", "props": { "text": "{{ data.books | count }} books" } },
             { "id": "table", "component": "DataTable", "props": {

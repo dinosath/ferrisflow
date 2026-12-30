@@ -378,7 +378,7 @@ mod tests {
             "data": [
                 { "id": "rows", "type": "workflow", "workflow": { "namespace": "a", "name": "b" }, "input": { "q": "{{ state.q }}" }, "select": "items" },
                 { "id": "fixed", "type": "static", "value": [1, 2] },
-                { "id": "books", "type": "workflow", "workflow": { "namespace": "shop", "name": "books" } },
+                { "id": "books", "type": "collection", "collection": "book" },
             ],
             "overlays": [{ "id": "edit", "kind": "sheet", "title": "Edit {{ item.name }}", "root": { "id": "e", "component": "v_flex" } }],
             "root": { "id": "root", "component": "v_flex", "style": { "gap": 4 }, "children": [

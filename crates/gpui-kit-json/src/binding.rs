@@ -7,7 +7,7 @@ use crate::Text;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
@@ -122,9 +122,6 @@ pub struct BindingError {
 pub struct Scopes<'a> {
     pub item: Option<&'a Value>,
     pub form: Option<&'a Map<String, Value>>,
-    /// The controls of the form that opened with a value that is stored somewhere. Emptying one of them
-    /// takes that value away, while one that was empty all along says nothing.
-    pub stored: Option<&'a HashSet<String>>,
     pub params: Option<&'a Map<String, Value>>,
     pub state: Option<&'a Map<String, Value>>,
     pub data: Option<&'a HashMap<Text, Arc<Value>>>,
@@ -532,34 +529,25 @@ impl Mapping {
     }
 
     /// The JSON with every expression replaced by its value. A missing value becomes null.
-    ///
-    /// A control of the form that is empty leaves its field out, because workflows describe optional
-    /// input as a type that may be missing. Emptying a value that is stored sends null, which is how a
-    /// workflow learns that it has to go. See [`Scopes::stored`].
     pub fn resolve(&self, scopes: &Scopes) -> Value {
         match self {
             Self::Literal(value) => value.clone(),
             Self::Template(template) => template.value(scopes),
             Self::Object(fields) => {
                 let resolved = fields.iter().map(|(key, value)| (key, value, value.resolve(scopes)));
-                let says_something = |from: &Mapping, value: &Value| {
-                    let control = if value.is_null() { from.control() } else { None };
-                    control.is_none_or(|name| scopes.stored.is_some_and(|stored| stored.contains(name.as_str())))
-                };
-                let sent = resolved.filter(|(_, from, value)| says_something(from, value));
-                Value::Object(sent.map(|(key, _, value)| (key.to_string(), value)).collect())
+                // A number or a date nobody filled in. Workflows describe optional input as a type
+                // that may be missing, and refuse null for it.
+                let filled = resolved.filter(|(_, from, value)| !(value.is_null() && from.is_form_value()));
+                Value::Object(filled.map(|(key, _, value)| (key.to_string(), value)).collect())
             }
             Self::List(items) => Value::Array(items.iter().map(|item| item.resolve(scopes)).collect()),
         }
     }
 
-    /// The control of the form whose value this is, when it is nothing else.
-    fn control(&self) -> Option<&Text> {
-        let Self::Template(template) = self else { return None };
-        match &*template.parts {
-            [Part::Bound(binding)] if binding.scope() == Scope::Form => binding.path().first(),
-            _ => None,
-        }
+    /// Whether this is what one control of the form holds, and nothing else.
+    fn is_form_value(&self) -> bool {
+        let Self::Template(template) = self else { return false };
+        matches!(&*template.parts, [Part::Bound(binding)] if binding.scope() == Scope::Form)
     }
 
     pub fn visit_bindings(&self, visit: &mut dyn FnMut(&Binding)) {
@@ -655,7 +643,6 @@ mod tests {
         let scopes = Scopes {
             item: Some(&item),
             form: form.as_object(),
-            stored: None,
             params: params.as_object(),
             state: state.as_object(),
             data: Some(&data),
