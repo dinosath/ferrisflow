@@ -54,4 +54,3 @@ strip = "none"
 
 [profile.dist]
 inherits = "release"
-lto = "thin"
