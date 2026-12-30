@@ -116,6 +116,11 @@ impl PageDocument {
         }
     }
 
+    /// Reads a page that is still being made: [`issues`](Self::issues) says what does not work yet.
+    pub fn draft(value: Value) -> Result<Self, DocumentError> {
+        Self::parse(value)
+    }
+
     /// Reads a page without checking how its parts fit together.
     fn parse(value: Value) -> Result<Self, DocumentError> {
         let Value::Object(mut map) = value else { return Err(DocumentError::NotAnObject) };

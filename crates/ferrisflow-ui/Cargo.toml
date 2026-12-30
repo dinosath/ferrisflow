@@ -14,6 +14,8 @@ gpui-kit-json = { workspace = true, features = ["render"] }
 ows-gpui-editor = { git = "https://github.com/dinosath/ows-rs", rev = "b5d7ecacb6c1a824156e1b90737cfe4b6e927174" }
 gpui-kit = { version = "1.2", default-features = false, features = ["gpui-pre", "component", "assets"] }
 serde_json.workspace = true
+# The clock of the standard library does not work in a browser.
+web-time = "1"
 
 # Saving and choosing files, which the browser does itself.
 [target.'cfg(target_family = "wasm")'.dependencies]
@@ -24,3 +26,5 @@ web-sys = { version = "0.3", features = ["Blob", "Document", "Element", "Event",
 
 [dev-dependencies]
 tempfile = "3"
+gpui-kit = { version = "1.2", default-features = false, features = ["test-support"] }
+gpui-kit-json = { workspace = true, features = ["test-support"] }
